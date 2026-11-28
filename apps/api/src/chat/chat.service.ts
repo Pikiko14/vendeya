@@ -120,6 +120,10 @@ export class ChatService {
       },
     });
     this.notify(conv, message.id, 'IN');
+    if (conv.customerId) {
+      // Atribución de respuestas a campañas (ventana de 7 días).
+      await this.prisma.db.campaignRecipient.updateMany({ where: { customerId: conv.customerId, repliedAt: null, sentAt: { gte: new Date(now.getTime() - 7 * 86_400_000) } }, data: { repliedAt: now } });
+    }
 
     // Palabra de baja: actualiza el consentimiento de marketing automáticamente.
     if (OPT_OUT.test(msg.text) && conv.customerId) {
