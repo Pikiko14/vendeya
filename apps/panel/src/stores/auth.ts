@@ -5,6 +5,15 @@ import { authApi, type RegisterInput } from '@/modules/auth/api';
 import type { MeResponse, TokenResponse } from '@/lib/types';
 import { decodeJwtPayload } from '@/lib/utils';
 
+/**
+ * Serializa el refresh entre pestañas (Web Locks API): el refresh token rota en cada uso y el
+ * backend detecta reutilización, así que dos pestañas no deben refrescar a la vez con la misma cookie.
+ */
+function withCrossTabLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
+  return locks ? (locks.request('vendeya-refresh', fn) as Promise<T>) : fn();
+}
+
 export type LoginResult = { ok: true } | { ok: false; mfaToken: string };
 
 /**
@@ -46,8 +55,7 @@ export const useAuthStore = defineStore('auth', () => {
   /** Refresh single-flight: llamadas concurrentes comparten la misma promesa. */
   function refresh(): Promise<string | null> {
     if (!refreshInflight) {
-      refreshInflight = authApi
-        .refresh()
+      refreshInflight = withCrossTabLock(() => authApi.refresh())
         .then((r) => {
           setToken(r.accessToken);
           return r.accessToken;

@@ -9,7 +9,9 @@ Kit de componentes propio (estilo shadcn) en `src/components/ui/`.
 # desde la raíz del monorepo
 corepack pnpm@9.15.9 install
 # API en http://localhost:3000 (ver apps/api)
-corepack pnpm@9.15.9 --filter @vendeya/panel dev     # http://localhost:5173 (proxy /api → :3000)
+corepack pnpm@9.15.9 --filter @vendeya/panel dev     # http://localhost:5173 (proxy /api y /api/socket.io → 127.0.0.1:3000)
+# Otra instancia del API:  VENDEYA_API=http://127.0.0.1:3010 npx vite
+# URL del catálogo público (botón "Ver tienda"): VITE_STOREFRONT_URL (por defecto http://localhost:3001)
 corepack pnpm@9.15.9 --filter @vendeya/panel test    # vitest
 corepack pnpm@9.15.9 --filter @vendeya/panel build   # vue-tsc + vite build → dist/
 ```
@@ -31,8 +33,18 @@ src/
   layouts/             AppLayout (sidebar + barra inferior móvil + banners), AuthLayout, BareLayout
   components/ui/       Button, Input, Select, Dialog/Sheet, Tabs, Table, Toaster, CommandPalette…
   components/          LocationMap (Leaflet/OSM), ScheduleEditor, PaymentMethodsEditor, PlanLock…
+  stores/realtime.ts   Socket.IO (path /api/socket.io, token en `auth`); los eventos traen solo IDs → refetch
+  stores/locations.ts  caché de sedes para filtros y selectores
+  composables/usePaged lista paginada con filtros y búsqueda con debounce
   modules/<área>/      routes.ts (PanelModule) + páginas + api.ts del área
-    auth/  onboarding/  dashboard/  settings/  profile/
+    auth/ onboarding/ dashboard/ settings/ profile/        (fase 1)
+    products/   productos, variantes (matriz), unidades, imágenes, categorías, listas de precios, Excel
+    inventory/  existencias, kardex, entradas, ajustes con aprobación, traslados*, conteos*, alertas, proveedores
+    store/      diseño de la tienda con vista previa en vivo + deshacer, secciones, logo, dominio propio*
+    orders/     pedidos, detalle con pagos/comprobantes/recibo, nuevo pedido con cotización; customers/ (Ley 1581)
+    chat/       Chat Center (3 columnas, tiempo real, plantillas, respuestas rápidas, métricas)
+    whatsapp/   canales QR / Cloud API, plantillas, consumo, simulador (modo simulado)
+    (* funciones con candado según el plan)
 ```
 
 ## Agregar un módulo
@@ -58,7 +70,21 @@ src/
   (cookie httpOnly + `X-Vendeya-Csrf: 1`). Nada sensible en localStorage (solo tema y sidebar).
 - Sin `v-html`. Redirecciones post-login validadas (`safeRedirect`). Inicializador de tema en un
   archivo externo (`public/theme-init.js`) para no requerir `'unsafe-inline'` en la CSP.
-- CSP del host del panel: debe permitir `img-src 'self' data: https://tile.openstreetmap.org`
-  (teselas del mapa y QR de MFA) y `connect-src 'self'`.
+- CSP recomendada para el host del panel (Caddy):
+  ```
+  default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none';
+  img-src 'self' data: blob: https://tile.openstreetmap.org <S3_PUBLIC_ENDPOINT>;
+  connect-src 'self' wss://<host-del-panel>;
+  style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;  font-src 'self' https://fonts.gstatic.com;
+  media-src 'self' blob:;  form-action 'self'
+  ```
+  - `img-src`: `data:` (QR de MFA y de WhatsApp, vista previa blur), `blob:` (PDF/descargas),
+    teselas de OpenStreetMap y el endpoint público de MinIO/S3 de las URLs firmadas
+    (en desarrollo `http://localhost:9000`).
+  - `style-src 'unsafe-inline'`: Vue aplica estilos dinámicos (`:style`) y Leaflet posiciona capas;
+    las fuentes curadas del editor de tienda se cargan desde Google Fonts.
+  - `connect-src`: el WebSocket de Socket.IO va por el mismo host (`/api/socket.io`).
+  - La cámara (lector de códigos) requiere `Permissions-Policy: camera=(self)`.
+- Refresh entre pestañas serializado con Web Locks (el refresh token rota y el backend detecta reutilización).
 - Errores `PLAN_FEATURE_REQUIRED` / `PLAN_LIMIT_REACHED` abren el diálogo de mejora;
   `EMAIL_NOT_VERIFIED` muestra un aviso con "Reenviar correo"; `ACCOUNT_LOCKED` se muestra en el login.

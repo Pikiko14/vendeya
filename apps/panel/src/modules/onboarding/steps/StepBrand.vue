@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { derivePalette, formatCOP, themeTokensSchema } from '@vendeya/shared';
 import { ImagePlus, ShoppingBag } from 'lucide-vue-next';
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { notifyError } from '@/lib/notify';
 import type { Merchant } from '@/lib/types';
 import { initials } from '@/lib/utils';
+import { storeApi } from '../../store/api';
 import StepShell from './StepShell.vue';
 
 const props = defineProps<{ merchant: Merchant; saving: boolean }>();
@@ -22,15 +24,57 @@ const presets = [
 
 // Paleta con contraste AA garantizado (misma lógica que el catálogo público).
 const palette = computed(() => derivePalette(themeTokensSchema.parse({ primary: primary.value, accent: accent.value })));
+
+const logoUrl = ref<string | null>(null);
+const uploading = ref(false);
+const busy = ref(false);
+
+onMounted(async () => {
+  try {
+    const t = await storeApi.theme();
+    primary.value = t.tokens.primary;
+    accent.value = t.tokens.accent;
+  } catch {
+    /* sin tema guardado: valores por defecto */
+  }
+});
+
+async function onLogo(e: Event) {
+  const file = (e.target as HTMLInputElement).files?.[0];
+  (e.target as HTMLInputElement).value = '';
+  if (!file) return;
+  uploading.value = true;
+  try {
+    logoUrl.value = (await storeApi.logo(file)).url;
+  } catch (err) {
+    notifyError(err, 'No se pudo subir el logo');
+  } finally {
+    uploading.value = false;
+  }
+}
+
+/** Guarda los colores en el tema de la tienda y continúa. */
+async function submit() {
+  busy.value = true;
+  try {
+    const current = await storeApi.theme();
+    await storeApi.setTheme({ ...current.tokens, primary: primary.value, accent: accent.value });
+    emit('next');
+  } catch (e) {
+    notifyError(e, 'No se pudieron guardar los colores');
+  } finally {
+    busy.value = false;
+  }
+}
 </script>
 
 <template>
   <StepShell
     title="Dale estilo a tu marca"
     description="Elige los colores de tu tienda. Te mostramos cómo se vería tu catálogo."
-    :saving="saving"
+    :saving="saving || busy"
     show-back
-    @submit="emit('next')"
+    @submit="submit"
     @back="emit('back')"
   >
     <div class="grid gap-6 md:grid-cols-2">
@@ -72,18 +116,24 @@ const palette = computed(() => derivePalette(themeTokensSchema.parse({ primary: 
             </span>
           </label>
         </div>
-        <div class="flex gap-3 rounded-xl border border-dashed border-border p-4">
-          <ImagePlus class="h-5 w-5 shrink-0 text-fg-muted" aria-hidden="true" />
-          <p class="text-sm text-fg-muted">
-            Podrás subir el logo en <span class="font-medium text-fg">Tienda &gt; Diseño</span>, donde también confirmarás estos colores, la tipografía y la
-            plantilla de tu catálogo.
-          </p>
+        <div class="flex items-center gap-3 rounded-xl border border-dashed border-border p-4">
+          <img v-if="logoUrl" :src="logoUrl" alt="Logo" class="h-12 w-12 rounded-lg object-cover" />
+          <ImagePlus v-else class="h-5 w-5 shrink-0 text-fg-muted" aria-hidden="true" />
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-medium text-fg">Logo <span class="font-normal text-fg-muted">(opcional)</span></p>
+            <p class="text-xs text-fg-muted">PNG, JPG o WebP hasta 5 MB. Más opciones en Tienda › Diseño.</p>
+          </div>
+          <label class="inline-flex cursor-pointer items-center rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted">
+            {{ uploading ? 'Subiendo…' : logoUrl ? 'Cambiar' : 'Subir logo' }}
+            <input type="file" accept="image/jpeg,image/png,image/webp" class="sr-only" :disabled="uploading" @change="onLogo" />
+          </label>
         </div>
       </div>
 
       <div class="rounded-2xl border border-border p-3" :style="{ background: palette.background }" aria-label="Vista previa del catálogo">
         <div class="flex items-center gap-2 rounded-xl px-3 py-2.5" :style="{ background: palette.surface, color: palette.text }">
-          <span class="flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold" :style="{ background: palette.primary, color: palette.onPrimary }">
+          <img v-if="logoUrl" :src="logoUrl" alt="" class="h-8 w-8 rounded-lg object-cover" />
+          <span v-else class="flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold" :style="{ background: palette.primary, color: palette.onPrimary }">
             {{ initials(props.merchant.name) }}
           </span>
           <span class="text-sm font-semibold">{{ props.merchant.name }}</span>

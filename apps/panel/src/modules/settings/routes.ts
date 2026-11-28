@@ -20,6 +20,7 @@ export const settingsModule: PanelModule = {
         { path: 'sedes/:id', name: 'settings-location', component: () => import('./pages/LocationDetailPage.vue'), meta: { roles: admins, title: 'Sede' } },
         { path: 'zonas', name: 'settings-zones', component: () => import('./pages/ZonesPage.vue'), meta: { roles: admins, title: 'Zonas de entrega' } },
         { path: 'pagos', name: 'settings-payments', component: () => import('./pages/PaymentsPage.vue'), meta: { roles: admins, title: 'Métodos de pago' } },
+        { path: 'whatsapp', name: 'settings-whatsapp', component: () => import('../whatsapp/WhatsappPage.vue'), meta: { roles: admins, title: 'WhatsApp' } },
         { path: 'equipo', name: 'settings-team', component: () => import('./pages/TeamPage.vue'), meta: { roles: admins, title: 'Equipo' } },
         { path: 'ajustes', name: 'settings-preferences', component: () => import('./pages/PreferencesPage.vue'), meta: { roles: admins, title: 'Ajustes' } },
         { path: 'auditoria', name: 'settings-audit', component: () => import('./pages/AuditPage.vue'), meta: { roles: admins, title: 'Auditoría' } },

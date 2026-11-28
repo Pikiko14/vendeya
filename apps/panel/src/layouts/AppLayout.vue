@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Lock, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-vue-next';
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import Logo from '@/components/Logo.vue';
 import ShortcutsDialog from '@/components/ShortcutsDialog.vue';
@@ -12,6 +12,9 @@ import Sheet from '@/components/ui/Sheet.vue';
 import { useNav, type VisibleNavItem } from '@/composables/useNav';
 import { useShortcuts } from '@/composables/useShortcuts';
 import { cn, isMac } from '@/lib/utils';
+import { useAuthStore } from '@/stores/auth';
+import { useLocationsStore } from '@/stores/locations';
+import { useRealtimeStore } from '@/stores/realtime';
 import { useUiStore } from '@/stores/ui';
 import AppBanners from './parts/AppBanners.vue';
 import MerchantSwitcher from './parts/MerchantSwitcher.vue';
@@ -24,6 +27,22 @@ const router = useRouter();
 const moreOpen = ref(false);
 
 useShortcuts();
+
+// Tiempo real: conecta al entrar al panel y reconecta al cambiar de comercio.
+const auth = useAuthStore();
+const realtime = useRealtimeStore();
+const locations = useLocationsStore();
+onMounted(() => realtime.start());
+onBeforeUnmount(() => realtime.stop());
+watch(
+  () => auth.currentMerchantId,
+  (id, old) => {
+    if (id === old) return;
+    locations.reset();
+    if (id) realtime.restart();
+    else realtime.stop();
+  },
+);
 
 watch(
   () => route.fullPath,
@@ -47,7 +66,7 @@ const moreActive = computed(() => nav.mobileMore.value.some((i: VisibleNavItem) 
 </script>
 
 <template>
-  <div class="min-h-dvh bg-bg">
+  <div class="min-h-dvh bg-bg" :style="{ '--vy-sidebar': ui.sidebarCollapsed ? '68px' : '16rem' }">
     <a href="#contenido" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[70] focus:rounded-lg focus:bg-surface focus:px-4 focus:py-2 focus:shadow-pop">
       Saltar al contenido
     </a>
@@ -111,7 +130,7 @@ const moreActive = computed(() => nav.mobileMore.value.some((i: VisibleNavItem) 
       </div>
     </aside>
 
-    <div :class="cn('flex min-h-dvh flex-col transition-[padding] duration-200', ui.sidebarCollapsed ? 'md:pl-[68px]' : 'md:pl-64')">
+    <div :class="cn('flex flex-col', route.meta.fullHeight ? 'h-dvh' : 'min-h-dvh', ui.sidebarCollapsed ? 'md:pl-[68px]' : 'md:pl-64')">
       <!-- Encabezado -->
       <header class="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border bg-surface/80 px-3 backdrop-blur-md sm:px-4 md:px-6">
         <div class="min-w-0 flex-1 md:hidden">
@@ -136,7 +155,7 @@ const moreActive = computed(() => nav.mobileMore.value.some((i: VisibleNavItem) 
 
       <AppBanners />
 
-      <main id="contenido" class="flex-1 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0" tabindex="-1">
+      <main id="contenido" :class="cn('flex-1 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0', route.meta.fullHeight && 'flex min-h-0 flex-col')" tabindex="-1">
         <slot />
       </main>
     </div>

@@ -16,7 +16,9 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      '/api': { target: 'http://localhost:3000', changeOrigin: false },
+      // VENDEYA_API permite apuntar a otra instancia del API (por defecto 127.0.0.1:3000).
+      '/api/socket.io': { target: process.env.VENDEYA_API ?? 'http://127.0.0.1:3000', ws: true, changeOrigin: false },
+      '/api': { target: process.env.VENDEYA_API ?? 'http://127.0.0.1:3000', changeOrigin: false },
     },
   },
   build: {

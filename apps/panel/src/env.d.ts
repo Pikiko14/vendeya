@@ -17,5 +17,7 @@ declare module 'vue-router' {
     /** Permite entrar aunque el onboarding no haya terminado. */
     allowDuringOnboarding?: boolean;
     title?: string;
+    /** La página ocupa todo el alto disponible (p. ej. Chat Center), sin scroll de la ventana. */
+    fullHeight?: boolean;
   }
 }

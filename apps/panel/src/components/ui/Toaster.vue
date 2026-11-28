@@ -14,7 +14,7 @@ const colors: Record<ToastVariant, string> = {
 
 <template>
   <div
-    class="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 px-4 md:bottom-4 md:left-auto md:right-4 md:items-end"
+    class="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 px-4 md:bottom-auto md:top-16 md:left-auto md:right-4 md:items-end"
     aria-live="polite"
     aria-relevant="additions"
   >
