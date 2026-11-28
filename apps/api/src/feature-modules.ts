@@ -1,5 +1,6 @@
 import { ProductsModule } from './products/products.module';
 import { StorageModule } from './storage/storage.service';
+import { InventoryModule } from './inventory/inventory.module';
 
 /** Módulos de negocio que se agregan por fases. */
-export const FEATURE_MODULES: any[] = [StorageModule, ProductsModule];
+export const FEATURE_MODULES: any[] = [StorageModule, ProductsModule, InventoryModule];
