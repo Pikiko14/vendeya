@@ -51,7 +51,7 @@ const REQ_ID = /^[A-Za-z0-9-]{8,64}$/;
     JwtModule.register({ global: true, secret: env().JWT_ACCESS_SECRET, signOptions: { algorithm: 'HS256' } }),
     ThrottlerModule.forRootAsync({
       useFactory: () => ({
-        throttlers: [{ name: 'default', ttl: 60_000, limit: 240 }],
+        throttlers: [{ name: 'default', ttl: 60_000, limit: Number(process.env.THROTTLE_LIMIT ?? 240) }],
         skipIf: () => env().NODE_ENV === 'test' && process.env.THROTTLE_IN_TESTS !== 'true',
         storage: env().NODE_ENV === 'test' ? undefined : new ThrottlerStorageRedisService(env().REDIS_URL),
       }),

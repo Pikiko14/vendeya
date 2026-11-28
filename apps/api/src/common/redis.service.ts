@@ -15,7 +15,9 @@ export class RedisService implements OnModuleDestroy {
     await this.client.quit().catch(() => undefined);
   }
 
-  /** Caché JSON con TTL (segundos). */
+  private readonly inflight = new Map<string, Promise<unknown>>();
+
+  /** Caché JSON con TTL y "single-flight": peticiones simultáneas de la misma clave comparten una sola carga (evita estampidas). */
   async cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
     try {
       const hit = await this.client.get(key);
@@ -23,9 +25,16 @@ export class RedisService implements OnModuleDestroy {
     } catch {
       /* Redis caído: seguir sin caché */
     }
-    const value = await load();
-    this.client.set(key, JSON.stringify(value), 'EX', ttl).catch(() => undefined);
-    return value;
+    const running = this.inflight.get(key) as Promise<T> | undefined;
+    if (running) return running;
+    const p = load()
+      .then((value) => {
+        this.client.set(key, JSON.stringify(value), 'EX', ttl).catch(() => undefined);
+        return value;
+      })
+      .finally(() => this.inflight.delete(key));
+    this.inflight.set(key, p);
+    return p;
   }
 
   async del(...keys: string[]) {

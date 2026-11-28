@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { requireMerchantId, runAsMerchant } from '../common/context';
 import { locationFilter } from '../common/location-scope';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../common/redis.service';
 
 const SOLD = ['CONFIRMED', 'PREPARING', 'READY', 'SHIPPED', 'DELIVERED'];
 const bogotaDate = (d: Date) => new Date(d.getTime() - 5 * 3600_000).toISOString().slice(0, 10);
@@ -15,10 +16,11 @@ export class ReportsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly redis: RedisService,
   ) {}
 
   /** Precalcula DailyStats de un día (por total, sede, canal, producto y vendedor). */
-  async computeDaily(date: string) {
+  async computeDaily(date: string, persist = true) {
     const merchantId = requireMerchantId();
     const orders = await this.prisma.db.order.findMany({
       where: { status: { in: SOLD }, confirmedAt: dayRange(date) },
@@ -47,11 +49,14 @@ export class ReportsService {
         add('PRODUCT', v ?? i.variantId, i.productName, i.total, Number(i.costAtSale), i.baseQuantity, false);
       }
     }
+    const rows = [...acc.values()].map((r) => ({ ...r, merchantId, date }));
+    if (!persist) return rows;
     await this.prisma.tx(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`daily:${merchantId}:${date}`}))`;
       await tx.dailyStats.deleteMany({ where: { date } });
-      if (acc.size) await tx.dailyStats.createMany({ data: [...acc.values()].map((r) => ({ ...r, merchantId, date })) as never });
+      if (rows.length) await tx.dailyStats.createMany({ data: rows as never });
     });
-    return acc.size;
+    return rows;
   }
 
   private async variantProduct(variantId: string, cache: Map<string, string>) {
@@ -76,8 +81,10 @@ export class ReportsService {
 
   async sales(from: string, to: string, dimension: string) {
     const today = bogotaDate(new Date());
-    if (to >= today) await this.computeDaily(today); // hoy siempre fresco
-    const rows = await this.prisma.db.dailyStats.findMany({ where: { date: { gte: from, lte: to }, dimension }, orderBy: { date: 'asc' } });
+    // Días pasados: precalculados. Hoy: calculado en memoria (un GET nunca escribe), con caché corta.
+    const stored = await this.prisma.db.dailyStats.findMany({ where: { date: { gte: from, lte: to < today ? to : bogotaDate(new Date(Date.now() - 86_400_000)) }, dimension }, orderBy: { date: 'asc' } });
+    const live = to >= today ? (await this.todayLive()).filter((r) => r.dimension === dimension) : [];
+    const rows = [...stored, ...live];
     if (dimension === 'TOTAL') {
       return rows.map((r) => ({ date: r.date, orders: r.orders, revenue: r.revenue, cost: r.cost, margin: r.revenue - r.cost, units: r.units, avgTicket: r.orders ? Math.round(r.revenue / r.orders) : 0 }));
     }
@@ -100,6 +107,11 @@ export class ReportsService {
       list.forEach((l) => (l.label = l.key === 'none' ? 'Catálogo / bot' : members.find((m) => m.userId === l.key)?.user.name ?? 'Usuario'));
     }
     return list.sort((a, b) => b.revenue - a.revenue);
+  }
+
+  private todayLive() {
+    const merchantId = requireMerchantId();
+    return this.redis.cached(`report-today:${merchantId}`, 20, () => this.computeDaily(bogotaDate(new Date()), false));
   }
 
   async noMovement(days: number) {
