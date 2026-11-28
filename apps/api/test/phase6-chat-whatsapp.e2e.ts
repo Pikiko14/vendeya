@@ -114,7 +114,7 @@ describe('Fase 6 — Chat Center y WhatsApp híbrido', () => {
     await http.post(`/api/chat/conversations/${convId}/template`).set(auth(pro.token)).send({ templateId: t.body.id, variables: ['Andrea', '#12'] }).expect(201);
     const usage = await http.get('/api/whatsapp/usage').set(auth(pro.token)).expect(200);
     expect(usage.body.channels[0].templatesUtility).toBe(1);
-    expect(usage.body.channels[0].serviceMessages).toBe(1);
+    expect(usage.body.channels[0].serviceMessages).toBe(2); // respuesta automática del bot + respuesta del agente
   });
 
   it('palabra de baja SALIR revoca el consentimiento de marketing', async () => {
@@ -142,7 +142,10 @@ describe('Fase 6 — Chat Center y WhatsApp híbrido', () => {
     await wa.handleGatewayEvent({ type: 'inbound', merchantId: emp.merchantId, channelId: ch.body.id, from: '573157778899', name: 'Pedro', text: 'Hola', externalId: 'b1' });
     const conv = (await http.get('/api/chat/conversations').set(auth(emp.token))).body.items[0];
     await http.post(`/api/chat/conversations/${conv.id}/messages`).set(auth(emp.token)).send({ text: 'Hola Pedro' }).expect(201);
-    expect(q.testJobs.filter((j) => j.name === 'send')).toHaveLength(1);
+    // El bot saludó automáticamente y luego respondió el agente: ambos dentro de la conversación iniciada por el cliente.
+    const sends = q.testJobs.filter((j) => j.name === 'send') as Array<{ data: { payload: { to: string; text: string } } }>;
+    expect(sends.map((j) => j.data.payload.text)).toContain('Hola Pedro');
+    expect(sends.every((j) => j.data.payload.to === '573157778899')).toBe(true);
     // Una conversación sin mensaje entrante del cliente no puede recibir mensajes por Baileys.
     const prisma = app.get(PrismaService);
     const cold = await prisma.system.conversation.create({ data: { merchantId: emp.merchantId, channelId: ch.body.id, contactPhone: '573009990000', contactName: 'Frío' } });
@@ -158,10 +161,10 @@ describe('Fase 6 — Chat Center y WhatsApp híbrido', () => {
     await http.post('/api/public/chat/messages').set('X-Chat-Token', 'token-falso').send({ content: 'x' }).expect(404);
     await http.post(`/api/chat/conversations/${s.body.conversationId}/messages`).set(auth(pro.token)).send({ text: 'Sí, tenemos talla M' }).expect(201);
     const poll = await http.get('/api/public/chat/messages').set('X-Chat-Token', s.body.sessionToken).expect(200);
-    expect(poll.body.messages.map((m: { direction: string }) => m.direction)).toEqual(['IN', 'OUT']);
+    expect(poll.body.messages.map((m: { senderType: string }) => m.senderType)).toEqual(['CUSTOMER', 'BOT', 'AGENT']);
     await http.post(`/api/chat/conversations/${s.body.conversationId}/notes`).set(auth(pro.token)).send({ text: 'Cliente VIP' }).expect(201);
     const poll2 = await http.get('/api/public/chat/messages').set('X-Chat-Token', s.body.sessionToken).expect(200);
-    expect(poll2.body.messages).toHaveLength(2); // las notas internas nunca llegan al cliente
+    expect(poll2.body.messages).toHaveLength(3); // las notas internas nunca llegan al cliente
   });
 
   it('permisos por sede: un agente solo ve conversaciones de sus sedes', async () => {
