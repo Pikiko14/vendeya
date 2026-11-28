@@ -33,6 +33,16 @@
       "unrs-resolver",
       "@nestjs/core",
       "msgpackr-extract"
-    ]
+    ],
+    "overrides": {
+      "axios": "^1.15.1",
+      "effect": "^3.20.0",
+      "postcss": "^8.5.12",
+      "vitest": "3.2.7",
+      "tinypool": "^2.1.1",
+      "vite@>=7 <8": "^7.3.2",
+      "vue": "^3.5.42",
+      "@vue/server-renderer": "^3.5.42"
+    }
   }
 }
