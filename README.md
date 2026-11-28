@@ -38,10 +38,10 @@ Requisitos: Docker Desktop, Node 22+ y corepack (`corepack enable`).
 ```bash
 docker compose up --build
 ```
-* Panel del comercio: http://localhost:8080
-* App operativa: http://localhost:8080/ops/
-* Catálogo: http://localhost:8080/t/moda-andina · /t/sabor-paisa · /t/el-surtidor
-* API y Swagger: http://localhost:8080/api/docs · Correos (Mailpit): http://localhost:8025
+* Panel del comercio: http://localhost:8088
+* App operativa: http://localhost:8088/ops/
+* Catálogo: http://localhost:8088/t/moda-andina · /t/sabor-paisa · /t/el-surtidor
+* API y Swagger: http://localhost:8088/api/docs · Correos (Mailpit): http://localhost:8025
 
 El servicio `migrate` aplica las migraciones y siembra los datos demo antes de iniciar el API.
 

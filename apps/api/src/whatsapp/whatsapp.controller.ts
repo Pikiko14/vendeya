@@ -21,6 +21,8 @@ import type { Request, Response } from 'express';
 import { Public, RequireFeature, RequireVerifiedEmail, Roles } from '../common/decorators';
 import { QUEUES, QueueService } from '../common/queues';
 import { env } from '../config/env';
+import { RedisService } from '../common/redis.service';
+import { normalizeColombianPhone } from '@vendeya/shared';
 import { ChatService } from '../chat/chat.service';
 import { MetaWebhookService } from './meta-webhook.service';
 import { WaUsageService } from './wa-usage.service';
@@ -75,6 +77,7 @@ export class WhatsappController {
     private readonly wa: WhatsappService,
     private readonly usage: WaUsageService,
     private readonly chat: ChatService,
+    private readonly redis: RedisService,
   ) {}
 
   @Get('channels')
@@ -185,6 +188,9 @@ export class WhatsappController {
     const simulated = channel.provider === 'CLOUD' ? env().META_MODE === 'simulated' : env().WA_GATEWAY_MODE === 'simulated';
     if (!simulated || env().NODE_ENV === 'production') throw new ForbiddenException('Solo disponible en modo simulado');
     if (channel.type !== 'WHATSAPP') throw new BadRequestException('Canal inválido');
+    // Igual que el gateway con mensajes reales: el contacto queda registrado como "escribió primero".
+    const phone = normalizeColombianPhone(dto.from);
+    if (channel.provider === 'BAILEYS' && phone) await this.redis.client.sadd(`wa:inbound:${channel.id}`, phone);
     return this.chat.ingest(channel, { from: dto.from, name: dto.name, text: dto.text, externalId: `sim-${Date.now()}-${Math.random().toString(36).slice(2)}` });
   }
 }

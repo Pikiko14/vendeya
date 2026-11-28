@@ -79,4 +79,5 @@ Internet ─▶ Cloudflare (WAF/CDN/DDoS) ─▶ Caddy (TLS, rate limit, CSP) �
 * Monitoreo externo (Uptime Kuma) y envío de logs a un sistema central con retención.
 * WAF administrado y reglas de Cloudflare (bloqueo por país/bots) ajustadas al tráfico real.
 * Escáner antivirus (ClamAV) para PDFs subidos (las imágenes ya se re-codifican).
+* Dependencias con avisos abiertos (pnpm audit, 28/11/2026): `deepmerge-ts` (solo lo usa la CLI de Prisma durante el build/migraciones, no en tiempo de ejecución) y `zod` 3 (el parche existe solo en zod 4; mitigado con cuerpo máximo de 512 KB y `.max()` en todos los arreglos validados). Migrar a zod 4 y Prisma 7 cuando sea viable.
 * Pruebas de carga para validar p95 < 200 ms en el VPS objetivo (localmente las lecturas típicas responden en ~10–20 ms).
