@@ -11,7 +11,7 @@ corepack pnpm@9.15.9 install
 # API en http://localhost:3000 (ver apps/api)
 corepack pnpm@9.15.9 --filter @vendeya/panel dev     # http://localhost:5173 (proxy /api y /api/socket.io → 127.0.0.1:3000)
 # Otra instancia del API:  VENDEYA_API=http://127.0.0.1:3010 npx vite
-# URL del catálogo público (botón "Ver tienda"): VITE_STOREFRONT_URL (por defecto http://localhost:3001)
+# URL del catálogo público (botón "Ver tienda"): VITE_STOREFRONT_URL (por defecto, el mismo origen del panel; con vite dev usa http://localhost:3001)
 corepack pnpm@9.15.9 --filter @vendeya/panel test    # vitest
 corepack pnpm@9.15.9 --filter @vendeya/panel build   # vue-tsc + vite build → dist/
 ```

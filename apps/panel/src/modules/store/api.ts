@@ -45,7 +45,13 @@ export const storeApi = {
   verifyDomain: () => http.post<DomainStatus>('/store/domain/verify'),
 };
 
-export const STOREFRONT_URL = (import.meta.env.VITE_STOREFRONT_URL as string | undefined) ?? 'http://localhost:3001';
+/**
+ * URL base del catálogo público. Por defecto, el mismo origen del panel: Caddy sirve /t/* desde el
+ * storefront tanto en Docker (localhost:8088) como en el VPS. Solo el desarrollo con `vite dev`
+ * necesita VITE_STOREFRONT_URL (p. ej. http://localhost:3001).
+ */
+export const STOREFRONT_URL =
+  (import.meta.env.VITE_STOREFRONT_URL as string | undefined) || window.location.origin;
 
 /** Familias de distribución de productos (control avanzado). */
 export const TEMPLATE_INFO = {
