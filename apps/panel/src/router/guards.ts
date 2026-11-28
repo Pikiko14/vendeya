@@ -6,6 +6,7 @@ export interface GuardAuth {
   isAuthenticated: boolean;
   onboardingPending: boolean;
   hasMerchant: boolean;
+  isPlatformAdmin?: boolean;
   hasRole: (...roles: Role[]) => boolean;
 }
 
@@ -26,7 +27,10 @@ export function resolveGuard(to: GuardTarget, auth: GuardAuth): true | RouteLoca
   const meta = to.meta ?? {};
 
   if (meta.public) {
-    if (meta.guestOnly && auth.isAuthenticated) return auth.onboardingPending ? { name: 'onboarding' } : { name: 'dashboard' };
+    if (meta.guestOnly && auth.isAuthenticated) {
+      if (!auth.hasMerchant && auth.isPlatformAdmin) return { name: 'platform' };
+      return auth.onboardingPending ? { name: 'onboarding' } : { name: 'dashboard' };
+    }
     return true;
   }
 
@@ -34,7 +38,10 @@ export function resolveGuard(to: GuardTarget, auth: GuardAuth): true | RouteLoca
     return to.fullPath && to.fullPath !== '/' ? { name: 'login', query: { redirect: to.fullPath } } : { name: 'login' };
   }
 
+  if (meta.platformAdmin) return auth.isPlatformAdmin ? true : { name: 'forbidden' };
+
   if (!auth.hasMerchant) {
+    if (auth.isPlatformAdmin && to.name !== 'profile') return { name: 'platform' };
     return to.name === 'no-merchant' || meta.allowDuringOnboarding ? true : { name: 'no-merchant' };
   }
   if (to.name === 'no-merchant') return { name: 'dashboard' };

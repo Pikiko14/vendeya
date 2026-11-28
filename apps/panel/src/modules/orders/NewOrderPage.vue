@@ -21,6 +21,7 @@ import { customersApi, type CustomerListItem } from '@/modules/customers/api';
 import { productsApi, type SaleUnit } from '@/modules/products/api';
 import { merchantApi, zonesApi } from '@/modules/settings/api';
 import { useLocationsStore } from '@/stores/locations';
+import { useDraftsStore } from '@/stores/drafts';
 import { toast } from '@/stores/toast';
 import { CHANNEL_LABELS, ordersApi, type Quote } from './api';
 
@@ -79,6 +80,7 @@ onMounted(async () => {
   if (z.status === 'fulfilled') zones.value = z.value.filter((x) => x.active);
   if (m.status === 'fulfilled') methods.value = m.value.paymentMethods.filter((x) => x.enabled);
   paymentMethod.value = methods.value.find((x) => x.code === 'CASH_ON_DELIVERY')?.code ?? methods.value[0]?.code ?? '';
+  await applyOrderDraft();
   if (typeof route.query.customerId === 'string') {
     try {
       const c = await customersApi.get(route.query.customerId);
@@ -91,6 +93,31 @@ onMounted(async () => {
     newCustomer.value = true;
   }
 });
+
+/** Borrador de IA (pedido desde texto): agrega la primera variante activa de cada producto. */
+const aiDraft = ref(false);
+async function applyOrderDraft() {
+  const d = useDraftsStore().takeOrder();
+  if (!d?.items.length) return;
+  aiDraft.value = true;
+  for (const it of d.items) {
+    const p = await productsApi.get(it.productId).catch(() => null);
+    const v = p?.variants.find((x) => x.active !== false);
+    if (!p || !v) continue;
+    unitCache.set(p.id, p.saleUnits);
+    lines.value.push({
+      key: `${v.id}-${Date.now()}-${Math.random()}`,
+      variantId: v.id,
+      productId: p.id,
+      label: `${p.name}${v.title !== 'Única' ? ` · ${v.title}` : ''}`,
+      sku: v.sku,
+      quantity: it.quantity,
+      saleUnitId: p.saleUnits.find((u) => u.isDefault)?.id ?? '',
+      units: p.saleUnits,
+    });
+  }
+  if (d.items.some((i) => i.note)) notes.value = d.items.filter((i) => i.note).map((i) => i.note).join(' · ').slice(0, 300);
+}
 
 const unitCache = new Map<string, SaleUnit[]>();
 async function add(v: PickedVariant) {
@@ -184,6 +211,7 @@ const lineQuote = (l: Line) => quote.value?.lines.find((q) => q.variantId === l.
     <PageHeader title="Nuevo pedido" description="Venta de mostrador, por chat, WhatsApp o preventa. Los precios y totales siempre los calcula el servidor." :back="{ name: 'orders' }" back-label="Pedidos" />
     <div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
       <div class="min-w-0 space-y-6">
+        <Alert v-if="aiDraft" variant="warning" title="Borrador generado por IA">Revisa productos, variantes y cantidades antes de crear el pedido.</Alert>
         <Card title="Productos">
           <VariantPicker autofocus @pick="add" />
           <ul v-if="lines.length" class="mt-4 divide-y divide-border rounded-xl border border-border">

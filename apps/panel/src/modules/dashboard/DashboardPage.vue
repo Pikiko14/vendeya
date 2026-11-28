@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { formatDate, PLAN_LABELS, ROLE_LABELS } from '@vendeya/shared';
-import { ArrowRight, Check, CreditCard, MapPin, ShieldCheck, Sparkles, Truck, Users } from 'lucide-vue-next';
+import { formatCOP, formatDate, PLAN_LABELS, ROLE_LABELS } from '@vendeya/shared';
+import { AlertTriangle, ArrowRight, Check, Clock, CreditCard, DollarSign, MapPin, MessagesSquare, Receipt, ShieldCheck, Sparkles, Truck, Users } from 'lucide-vue-next';
 import { computed, onMounted, ref, type Component } from 'vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
@@ -10,6 +10,8 @@ import type { DeliveryZone, Location, Merchant } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
+import BarChart from '@/components/BarChart.vue';
+import { reportsApi, shortDay, type DashboardKpis } from '../reports/api';
 import { locationsApi, merchantApi, teamApi, zonesApi } from '../settings/api';
 
 const auth = useAuthStore();
@@ -20,6 +22,9 @@ const locations = ref<Location[]>([]);
 const zones = ref<DeliveryZone[]>([]);
 const teamSize = ref(0);
 const isAdmin = computed(() => auth.hasRole('OWNER', 'ADMIN'));
+const kpis = ref<DashboardKpis | null>(null);
+const showKpis = computed(() => auth.hasRole('OWNER', 'ADMIN', 'READONLY', 'SELLER'));
+const chart = computed(() => (kpis.value?.last7Days ?? []).map((d) => ({ label: shortDay(d.date), value: d.revenue })));
 
 const greeting = computed(() => {
   const h = Number(new Intl.DateTimeFormat('es-CO', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Bogota' }).format(new Date()));
@@ -28,6 +33,7 @@ const greeting = computed(() => {
 const firstName = computed(() => auth.user?.name.split(' ')[0] ?? '');
 
 onMounted(async () => {
+  if (showKpis.value) void reportsApi.dashboard().then((k) => (kpis.value = k)).catch(() => undefined);
   try {
     const [m, l, z, t] = await Promise.allSettled([
       merchantApi.get(),
@@ -121,6 +127,28 @@ const doneCount = computed(() => tasks.value.filter((t) => t.done).length);
       </div>
       <Badge v-if="auth.plan" variant="primary" class="px-3 py-1 text-sm">Plan {{ PLAN_LABELS[auth.plan.code] }}</Badge>
     </div>
+
+    <template v-if="showKpis">
+      <div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <RouterLink v-for="k in [
+            { label: 'Ventas de hoy', value: kpis ? formatCOP(kpis.salesToday) : null, sub: kpis ? `${kpis.confirmedToday} confirmado(s)` : '', icon: DollarSign, to: { name: 'reports' } },
+            { label: 'Pedidos de hoy', value: kpis ? kpis.ordersToday.toLocaleString('es-CO') : null, sub: '', icon: Receipt, to: { name: 'orders' } },
+            { label: 'Pendientes', value: kpis ? kpis.pendingOrders.toLocaleString('es-CO') : null, sub: 'por confirmar', icon: Clock, to: { name: 'orders' } },
+            { label: 'Chats con agente', value: kpis ? kpis.openConversations.toLocaleString('es-CO') : null, sub: 'abiertos', icon: MessagesSquare, to: { name: 'chat' } },
+            { label: 'Stock bajo', value: kpis ? kpis.lowStockItems.toLocaleString('es-CO') : null, sub: 'productos', icon: AlertTriangle, to: { name: 'inventory-alerts' } },
+          ]" :key="k.label" :to="k.to" class="rounded-xl border border-border bg-surface p-4 shadow-card transition-colors hover:border-primary/40">
+          <p class="flex items-center gap-1.5 text-xs text-fg-muted"><component :is="k.icon" class="h-3.5 w-3.5" aria-hidden="true" />{{ k.label }}</p>
+          <p v-if="k.value !== null" class="mt-1 text-xl font-semibold tabular-nums text-fg">{{ k.value }}</p>
+          <Skeleton v-else class="mt-2 h-6 w-20" />
+          <p v-if="k.sub" class="text-xs text-fg-muted">{{ k.sub }}</p>
+        </RouterLink>
+      </div>
+      <Card title="Ventas de los últimos 7 días">
+        <template #actions><Button variant="ghost" size="sm" :to="{ name: 'reports' }">Ver reportes <ArrowRight class="h-4 w-4" /></Button></template>
+        <Skeleton v-if="!kpis" class="h-40" />
+        <BarChart v-else :data="chart" :format="formatCOP" :height="150" label="Ventas de los últimos 7 días" />
+      </Card>
+    </template>
 
     <div class="grid gap-6 lg:grid-cols-3">
       <Card v-if="isAdmin" class="min-w-0 lg:col-span-2" :padded="false">

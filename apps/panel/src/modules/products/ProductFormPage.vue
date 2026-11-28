@@ -25,6 +25,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useLocationsStore } from '@/stores/locations';
 import { toast } from '@/stores/toast';
 import { useUiStore } from '@/stores/ui';
+import { useDraftsStore } from '@/stores/drafts';
 import {
   attrsKey,
   categoriesApi,
@@ -50,6 +51,8 @@ const router = useRouter();
 const auth = useAuthStore();
 const locations = useLocationsStore();
 const ui = useUiStore();
+const drafts = useDraftsStore();
+const aiDraft = ref(false);
 const id = computed(() => (route.params.id as string | undefined) ?? null);
 const isNew = computed(() => !id.value);
 const canEdit = computed(() => auth.hasRole('OWNER', 'ADMIN', 'WAREHOUSE'));
@@ -178,6 +181,7 @@ async function load() {
     categories.value = cats;
     priceLists.value = pls.filter((p) => !p.isDefault);
     if (id.value) fill(await productsApi.get(id.value));
+    else applyDraft();
   } catch (e) {
     notifyError(e, 'No pudimos cargar el producto');
   } finally {
@@ -186,6 +190,22 @@ async function load() {
 }
 onMounted(load);
 watch(id, (v, old) => v && v !== old && load());
+
+/** Sugerencia de IA (producto desde foto): se precarga y el usuario la revisa antes de guardar. */
+function applyDraft() {
+  const d = drafts.takeProduct();
+  if (!d) return;
+  aiDraft.value = true;
+  form.name = d.name;
+  form.brand = d.brand ?? '';
+  form.description = d.description ?? '';
+  if (d.category) {
+    const match = flattenCategories(categories.value).find((c) => c.name.toLowerCase() === d.category!.toLowerCase());
+    if (match) form.categoryId = match.id;
+  }
+  if (d.attributes?.length) form.attributes = d.attributes.slice(0, 3).map((a) => ({ name: a.name, values: [...a.values] }));
+  if (d.barcode && form.variants.length === 1) form.variants[0]!.barcode = d.barcode;
+}
 
 // ── Matriz de atributos → variantes ──
 function syncMatrix() {
@@ -464,7 +484,10 @@ const margin = (v: VariantRow) => (v.cost && v.price ? Math.round(((v.price - v.
 <template>
   <div class="page-container max-w-5xl pb-28">
     <PageHeader :title="isNew ? 'Nuevo producto' : form.name || 'Producto'" :back="{ name: 'products' }" back-label="Productos">
-      <template v-if="!isNew && canEdit && auth.hasRole('OWNER', 'ADMIN')" #actions>
+      <template v-if="isNew && auth.can('ai')" #actions>
+        <Button variant="outline" size="sm" :to="{ name: 'ai' }"><Sparkles class="h-4 w-4" /> Crear desde foto (IA)</Button>
+      </template>
+      <template v-else-if="!isNew && canEdit && auth.hasRole('OWNER', 'ADMIN')" #actions>
         <Button variant="outline" size="sm" @click="remove"><Trash2 class="h-4 w-4" /> Eliminar</Button>
       </template>
     </PageHeader>
@@ -477,6 +500,7 @@ const margin = (v: VariantRow) => (v.cost && v.price ? Math.round(((v.price - v.
         </ul>
       </Alert>
       <Alert v-if="!canEdit" variant="info">Tu rol permite ver el producto, no modificarlo.</Alert>
+      <Alert v-if="aiDraft" variant="warning" :icon="Sparkles" title="Sugerencia de IA, revisa antes de guardar">Completamos nombre, descripción y variantes a partir de la foto. Agrega precios y verifica los datos.</Alert>
 
       <fieldset :disabled="!canEdit" class="space-y-6">
         <Card v-if="isNew" title="¿Tiene código de barras?" description="Búscalo en la biblioteca de VendeYa para completar los datos automáticamente.">

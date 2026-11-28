@@ -19,5 +19,7 @@ declare module 'vue-router' {
     title?: string;
     /** La página ocupa todo el alto disponible (p. ej. Chat Center), sin scroll de la ventana. */
     fullHeight?: boolean;
+    /** Solo administradores de la plataforma (no requiere comercio). */
+    platformAdmin?: boolean;
   }
 }

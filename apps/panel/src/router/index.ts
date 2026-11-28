@@ -43,6 +43,7 @@ router.beforeEach(async (to) => {
     isAuthenticated: auth.isAuthenticated,
     onboardingPending: auth.onboardingPending,
     hasMerchant: !!auth.currentMerchantId,
+    isPlatformAdmin: !!auth.user?.isPlatformAdmin,
     hasRole: auth.hasRole,
   });
 });

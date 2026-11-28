@@ -32,7 +32,9 @@ const mfaForm = useForm({ validationSchema: toTypedSchema(z.object({ code: otpSc
 const [code, codeAttrs] = mfaForm.defineField('code', { validateOnModelUpdate: false });
 
 function goNext() {
-  void router.replace(safeRedirect(route.query.redirect));
+  const target = safeRedirect(route.query.redirect);
+  if (!auth.currentMerchantId && auth.user?.isPlatformAdmin && target === '/') return void router.replace({ name: 'platform' });
+  void router.replace(target);
 }
 
 function handleError(e: unknown) {

@@ -32,7 +32,8 @@ function onInput(e: Event) {
   <div
     :class="
       cn(
-        'flex h-9 w-full items-center rounded-lg border bg-surface text-sm shadow-sm transition-colors',
+        'flex h-9 items-center rounded-lg border bg-surface text-sm shadow-sm transition-colors',
+        !/(^|\s)(w-|flex-1)/.test(props.class ?? '') && 'w-full',
         'focus-within:ring-2 focus-within:ring-ring/60 focus-within:border-ring',
         invalid ? 'border-danger focus-within:ring-danger/40' : 'border-border',
         props.class,

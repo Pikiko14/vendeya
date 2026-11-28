@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatCOP, formatDateTime, ORDER_STATUS_LABELS, ORDER_TRANSITIONS, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, type OrderStatus, type PaymentMethodCode } from '@vendeya/shared';
-import { Check, ExternalLink, FileText, MapPin, MessageCircle, Phone, Plus, Repeat, Store, Truck, User, X } from 'lucide-vue-next';
+import { Check, ExternalLink, FileText, MapPin, MessageCircle, Phone, Plus, Repeat, Sparkles, Store, Truck, User, X } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import PageHeader from '@/components/PageHeader.vue';
@@ -22,6 +22,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useLocationsStore } from '@/stores/locations';
 import { useRealtime } from '@/stores/realtime';
 import { toast } from '@/stores/toast';
+import { aiApi, type ReceiptResult } from '@/modules/ai/api';
 import { CHANNEL_LABELS, ordersApi, PAYMENT_ROW_LABELS, PAYMENT_STATUS_LABELS, statusVariant, type Order, type OrderPayment } from './api';
 
 const route = useRoute();
@@ -123,6 +124,21 @@ async function viewProof(p: OrderPayment) {
   }
 }
 
+// Lectura de comprobante con IA (plan Distribuidor)
+const reading = ref<string | null>(null);
+const aiResult = ref<Record<string, ReceiptResult>>({});
+async function readReceipt(p: OrderPayment) {
+  reading.value = p.id;
+  try {
+    aiResult.value = { ...aiResult.value, [p.id]: await aiApi.receipt(p.id) };
+    await load();
+  } catch (e) {
+    notifyError(e, 'No se pudo leer el comprobante');
+  } finally {
+    reading.value = null;
+  }
+}
+
 async function receipt() {
   try {
     await openFile(`/orders/${order.value!.id}/receipt.pdf`);
@@ -218,6 +234,10 @@ const reached = (s: OrderStatus) => order.value?.history.some((h) => h.toStatus 
                 <p class="text-xs text-fg-muted">{{ formatDateTime(p.createdAt) }}{{ p.reference ? ` · ${p.reference}` : '' }}</p>
               </div>
               <Button v-if="p.proofKey" variant="ghost" size="sm" @click="viewProof(p)"><ExternalLink class="h-4 w-4" /> Comprobante</Button>
+              <Button v-if="p.proofKey && auth.can('ai') && canSell" variant="ghost" size="sm" :loading="reading === p.id" @click="readReceipt(p)"><Sparkles class="h-4 w-4" /> Leer con IA</Button>
+              <p v-if="aiResult[p.id]" :class="['w-full rounded-lg p-2 text-xs', aiResult[p.id]!.result === 'CONFIRMED' ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning']">
+                IA: {{ aiResult[p.id]!.reason }}{{ aiResult[p.id]!.extracted.reference ? ` · ref. ${aiResult[p.id]!.extracted.reference}` : '' }}{{ aiResult[p.id]!.extracted.bank ? ` · ${aiResult[p.id]!.extracted.bank}` : '' }} (confianza {{ Math.round(aiResult[p.id]!.extracted.confidence * 100) }}%). {{ aiResult[p.id]!.result === 'CONFIRMED' ? 'Pago confirmado automáticamente.' : 'Quedó en revisión: confírmalo tú.' }}
+              </p>
               <Badge :variant="p.status === 'CONFIRMED' ? 'success' : p.status === 'REJECTED' ? 'danger' : 'warning'">{{ PAYMENT_ROW_LABELS[p.status] }}</Badge>
               <template v-if="canSell && (p.status === 'PENDING' || p.status === 'REVIEW')">
                 <Button size="sm" @click="decidePayment(p, true)"><Check class="h-4 w-4" /> Confirmar</Button>

@@ -13,7 +13,7 @@ export function useNav() {
 
   const items = computed<VisibleNavItem[]>(() =>
     navItems
-      .filter((i) => !i.roles || auth.hasRole(...i.roles))
+      .filter((i) => (i.platformAdmin ? !!auth.user?.isPlatformAdmin : !i.roles || auth.hasRole(...i.roles)))
       .map((i) => ({ ...i, locked: !!i.feature && !auth.can(i.feature) })),
   );
 

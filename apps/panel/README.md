@@ -44,6 +44,12 @@ src/
     orders/     pedidos, detalle con pagos/comprobantes/recibo, nuevo pedido con cotización; customers/ (Ley 1581)
     chat/       Chat Center (3 columnas, tiempo real, plantillas, respuestas rápidas, métricas)
     whatsapp/   canales QR / Cloud API, plantillas, consumo, simulador (modo simulado)
+    assistant/  asistente de ventas: configuración, FAQs, sinónimos y simulador con botones
+    ai/         IA (Distribuidor): producto desde foto, listas de precios, pedido desde texto, marketing, créditos
+    campaigns/  campañas Cloud API: asistente de 3 pasos con costo en vivo, confirmación y resultados (embudo)
+    billing/    retorno de la pasarela (/plan/pago-simulado); el plan está en Configuración › Plan
+    reports/    reportes de ventas/margen, inventario, embudo del catálogo, campañas y exportación a Excel
+    platform/   panel de plataforma (/plataforma, solo isPlatformAdmin): métricas, comercios, planes, ajustes, alertas, costos
     (* funciones con candado según el plan)
 ```
 
@@ -88,3 +94,27 @@ src/
 - Refresh entre pestañas serializado con Web Locks (el refresh token rota y el backend detecta reutilización).
 - Errores `PLAN_FEATURE_REQUIRED` / `PLAN_LIMIT_REACHED` abren el diálogo de mejora;
   `EMAIL_NOT_VERIFIED` muestra un aviso con "Reenviar correo"; `ACCOUNT_LOCKED` se muestra en el login.
+
+## Despliegue detrás de Caddy
+
+El build (`dist/`) es estático y usa `base: '/'`: se sirve en la raíz del host del panel.
+
+```caddyfile
+panel.vendeya.co {
+  encode zstd gzip
+  handle /api/* {
+    reverse_proxy api:3000      # incluye /api/socket.io (Caddy hace el upgrade a WebSocket solo)
+  }
+  handle {
+    root * /srv/panel
+    try_files {path} /index.html   # SPA: todas las rutas sirven index.html
+    file_server
+    @assets path /assets/*
+    header @assets Cache-Control "public, max-age=31536000, immutable"
+    header /index.html Cache-Control "no-cache"
+  }
+}
+```
+
+El cliente de Socket.IO se conecta al mismo origen en `/api/socket.io` (WebSocket con
+respaldo de long-polling), así que no requiere CORS ni otra configuración en el panel.

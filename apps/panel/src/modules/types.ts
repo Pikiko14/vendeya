@@ -17,6 +17,8 @@ export interface NavItem {
   feature?: PlanFeature;
   /** Aparece en la barra inferior del celular (si no, va en "Más"). */
   mobile?: boolean;
+  /** Solo para administradores de plataforma. */
+  platformAdmin?: boolean;
   /** Oculto en el sidebar (p. ej. Perfil, que ya está en el menú de usuario). */
   hideInSidebar?: boolean;
   /** Atajo de teclado "g + tecla". */

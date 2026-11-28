@@ -52,3 +52,12 @@ describe('safeRedirect', () => {
     expect(safeRedirect(['/a'])).toBe('/');
   });
 });
+
+describe('plataforma', () => {
+  it('lleva al administrador sin comercio al panel de plataforma', () => {
+    const admin = session({ hasMerchant: false, isPlatformAdmin: true });
+    expect(resolveGuard(route({}, '/', 'dashboard'), admin)).toEqual({ name: 'platform' });
+    expect(resolveGuard(route({ platformAdmin: true }, '/plataforma', 'platform'), admin)).toBe(true);
+    expect(resolveGuard(route({ platformAdmin: true }, '/plataforma', 'platform'), session())).toEqual({ name: 'forbidden' });
+  });
+});

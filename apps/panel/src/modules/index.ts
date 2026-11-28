@@ -1,5 +1,11 @@
 import type { CommandAction, NavItem, PanelModule } from './types';
+import { aiModule } from './ai/routes';
+import { assistantModule } from './assistant/routes';
 import { authModule } from './auth/routes';
+import { billingModule } from './billing/routes';
+import { campaignsModule } from './campaigns/routes';
+import { platformModule } from './platform/routes';
+import { reportsModule } from './reports/routes';
 import { chatModule } from './chat/routes';
 import { dashboardModule } from './dashboard/routes';
 import { onboardingModule } from './onboarding/routes';
@@ -15,7 +21,7 @@ import { storeModule } from './store/routes';
  *   1. Crea `src/modules/<area>/routes.ts` exportando un `PanelModule`.
  *   2. Impórtalo y agrégalo a esta lista. Rutas, navegación y comandos se conectan solos.
  */
-export const modules: PanelModule[] = [authModule, onboardingModule, dashboardModule, ordersModule, chatModule, productsModule, inventoryModule, storeModule, settingsModule, profileModule];
+export const modules: PanelModule[] = [authModule, onboardingModule, dashboardModule, ordersModule, chatModule, productsModule, inventoryModule, storeModule, assistantModule, campaignsModule, reportsModule, aiModule, billingModule, settingsModule, profileModule, platformModule];
 
 export const navItems: NavItem[] = modules.flatMap((m) => m.nav ?? []).sort((a, b) => a.order - b.order);
 
