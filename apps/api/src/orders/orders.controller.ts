@@ -30,7 +30,7 @@ import { AlertService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { uploadOptions } from '../products/products.controller';
 import { PublicCatalogService } from '../store/public-catalog.service';
-import { CreateOrderDto, OrderQueryDto, PaymentDto, PublicOrderDto, QuoteDto, TransitionDto } from './orders.dto';
+import { CreateOrderDto, OrderQueryDto, PanelQuoteDto, PaymentDto, PublicOrderDto, QuoteDto, TransitionDto } from './orders.dto';
 import { OrderPricingService } from './order-pricing.service';
 import { OrdersService } from './orders.service';
 import { PaymentsService } from './payments.service';
@@ -56,8 +56,12 @@ export class OrdersController {
 
   @Roles(...SELL)
   @Post('quote')
-  quote(@Body() dto: QuoteDto & { priceListId?: string; channel?: 'CATALOG' | 'BOT' | 'B2B' }) {
-    return this.orders.quote(dto.items, dto.delivery, 'B2B');
+  async quote(@Body() dto: PanelQuoteDto) {
+    let priceListId = dto.priceListId ?? null;
+    if (!priceListId && dto.customerId) {
+      priceListId = (await this.prisma.db.customer.findFirst({ where: { id: dto.customerId }, select: { priceListId: true } }))?.priceListId ?? null;
+    }
+    return this.orders.quote(dto.items, dto.delivery, 'B2B', priceListId);
   }
 
   @Roles(...SELL, 'WAREHOUSE')

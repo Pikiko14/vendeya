@@ -81,7 +81,7 @@ export class CustomersService {
         skip,
         take,
         orderBy: { lastOrderAt: { sort: 'desc', nulls: 'last' } },
-        select: { id: true, name: true, phone: true, neighborhood: true, tags: true, ordersCount: true, totalSpent: true, lastOrderAt: true, priceListId: true, createdAt: true },
+        select: { id: true, name: true, phone: true, neighborhood: true, tags: true, visitDays: true, ordersCount: true, totalSpent: true, lastOrderAt: true, priceListId: true, creditLimit: true, createdAt: true },
       }),
       this.prisma.db.customer.count({ where }),
     ]);

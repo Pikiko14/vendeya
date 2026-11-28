@@ -54,6 +54,12 @@ export class QuoteDto {
   @IsOptional() @IsString() @Matches(PHONE) phone?: string;
 }
 
+/** Cotización desde el panel/app operativa: puede usar la lista de precios del cliente. */
+export class PanelQuoteDto extends QuoteDto {
+  @IsOptional() @IsUUID() priceListId?: string;
+  @IsOptional() @IsUUID() customerId?: string;
+}
+
 /** Pedido desde el catálogo público: el cliente NUNCA envía precios ni totales. */
 export class PublicOrderDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(LIMITS.maxItemsPerOrder) @ValidateNested({ each: true }) @Type(() => OrderItemDto) items: OrderItemDto[];
