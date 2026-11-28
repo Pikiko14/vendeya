@@ -203,6 +203,18 @@ services:
     networks: [internal]
     deploy: { resources: { limits: { cpus: "0.75", memory: 768M } } }
 
+  # Monitoreo (perfil "monitoring"): Uptime Kuma sobre /api/health, el catálogo y el panel, con alertas por
+  # correo/Telegram. Solo accesible por túnel SSH: ssh -L 3001:127.0.0.1:3001 -p <puerto> vendeya@<vps>
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    ports: ["127.0.0.1:3001:3001"]
+    volumes: [uptimekuma:/app/data]
+    networks: [internal, egress]
+    profiles: ["monitoring"]
+    deploy: { resources: { limits: { cpus: "0.25", memory: 256M } } }
+
 networks:
   edge: {}
   # Red interna SIN salida a internet (PostgreSQL, Redis, MinIO, Gotenberg).
@@ -217,3 +229,4 @@ volumes:
   wasessions:
   caddy_data:
   caddy_config:
+  uptimekuma:
