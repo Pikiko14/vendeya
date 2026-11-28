@@ -1,0 +1,32 @@
+# Desarrollo local: todo en http://localhost:8080
+{
+	order rate_limit before basicauth
+	admin off
+}
+import /etc/caddy/security-headers.caddy
+
+:8080 {
+	import rate_limits
+	request_body {
+		max_size 10MB
+	}
+
+	handle /api/* {
+		reverse_proxy api:3000 {
+			header_up X-Request-Id {http.request.uuid}
+		}
+	}
+	handle_path /ops/* {
+		root * /srv/ops
+		import static_spa
+	}
+	@store path /t/* /_nuxt/* /__nuxt* /robots.txt /healthz
+	handle @store {
+		reverse_proxy storefront:3001
+	}
+	handle {
+		import panel_csp
+		root * /srv/panel
+		import static_spa
+	}
+}

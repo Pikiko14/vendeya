@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Despliegue con caída mínima: build → backup → migraciones → reinicio servicio por servicio.
+#   cd /opt/vendeya && bash infra/scripts/deploy.sh [git-ref]
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+REF="${1:-main}"
+COMPOSE="docker compose -f docker-compose.prod.yml --env-file .env"
+
+[ -f .env ] || { echo "Falta .env"; exit 1; }
+[ "$(stat -c %a .env)" = "600" ] || { echo "El archivo .env debe tener permisos 600 (chmod 600 .env)"; exit 1; }
+
+git fetch --tags origin && git checkout -q "$REF" && git pull -q --ff-only origin "$REF" || true
+export TAG="$(git rev-parse --short HEAD)"
+
+echo "▶ Construyendo imágenes ($TAG)…"
+$COMPOSE build --pull api worker wa-gateway storefront caddy
+
+echo "▶ Copia de seguridad previa…"
+bash infra/scripts/backup.sh || { echo "La copia falló: se aborta el despliegue"; exit 1; }
+
+echo "▶ Infraestructura…"
+$COMPOSE up -d postgres redis minio gotenberg
+
+echo "▶ Migraciones (prisma migrate deploy; solo migraciones aditivas y probadas)…"
+$COMPOSE run --rm migrate
+
+echo "▶ Reinicio por servicio…"
+for svc in api worker wa-gateway storefront; do
+  $COMPOSE up -d --no-deps "$svc"
+  for i in $(seq 1 30); do
+    status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}' "$($COMPOSE ps -q "$svc")" 2>/dev/null || echo starting)"
+    [ "$status" = "healthy" ] || [ "$status" = "running" ] && break
+    sleep 2
+  done
+  echo "  ✔ $svc ($status)"
+done
+$COMPOSE up -d --no-deps caddy
+docker image prune -f >/dev/null
+echo "✔ Desplegado $TAG"

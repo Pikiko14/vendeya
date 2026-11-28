@@ -1,0 +1,8 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":pinAllExceptPeerDependencies", "docker:pinDigests"],
+  "timezone": "America/Bogota",
+  "schedule": ["before 6am on monday"],
+  "vulnerabilityAlerts": { "labels": ["security"], "schedule": ["at any time"] },
+  "packageRules": [{ "matchUpdateTypes": ["minor", "patch"], "groupName": "dependencias menores" }]
+}

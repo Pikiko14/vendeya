@@ -1,0 +1,87 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_PASSWORD: postgres_dev_pw, POSTGRES_DB: vendeya, APP_DB_PASSWORD: app_dev_pw, SYSTEM_DB_PASSWORD: system_dev_pw }
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: corepack enable && corepack prepare pnpm@9.15.9 --activate
+      - run: pnpm install --frozen-lockfile
+      - name: Roles de base de datos (RLS)
+        run: |
+          docker cp infra/postgres/01-roles.sh ${{ job.services.postgres.id }}:/tmp/r.sh
+          docker exec -e POSTGRES_USER=postgres -e POSTGRES_DB=vendeya -e APP_DB_PASSWORD=app_dev_pw -e SYSTEM_DB_PASSWORD=system_dev_pw ${{ job.services.postgres.id }} sh /tmp/r.sh
+      - run: pnpm --filter @vendeya/shared build && pnpm --filter @vendeya/shared test
+      - name: API (lint + tests e2e)
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://vendeya_app:app_dev_pw@127.0.0.1:5433/vendeya
+          DATABASE_URL_SYSTEM: postgresql://vendeya_system:system_dev_pw@127.0.0.1:5433/vendeya
+          DATABASE_URL_MIGRATE: postgresql://postgres:postgres_dev_pw@127.0.0.1:5433/vendeya
+          REDIS_URL: redis://127.0.0.1:6379
+          JWT_ACCESS_SECRET: ci_access_secret_0123456789abcdef0123456789
+          APP_ENCRYPTION_KEY: Y2lfZW5jcnlwdGlvbl9rZXlfMDEyMzQ1Njc4OTAxMjM=
+          INTERNAL_QUEUE_SECRET: ci_internal_queue_secret_0123456789
+        run: npx prisma generate && pnpm lint && pnpm test
+      - run: pnpm --filter @vendeya/wa-gateway build && pnpm --filter @vendeya/wa-gateway test
+      - run: pnpm --filter @vendeya/panel build && pnpm --filter @vendeya/panel test
+      - run: pnpm --filter @vendeya/storefront build && pnpm --filter @vendeya/storefront test
+      - run: pnpm --filter @vendeya/ops build && pnpm --filter @vendeya/ops test
+      - name: Auditoría de dependencias
+        run: pnpm audit --audit-level high
+
+  images:
+    needs: test
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        image: [api, worker, wa-gateway, storefront, web]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          case "${{ matrix.image }}" in
+            api) f=apps/api/Dockerfile ;; worker) f=apps/worker/Dockerfile ;; wa-gateway) f=apps/wa-gateway/Dockerfile ;;
+            storefront) f=apps/storefront/Dockerfile ;; web) f=infra/caddy/Dockerfile ;;
+          esac
+          docker build -f "$f" -t vendeya/${{ matrix.image }}:${{ github.sha }} .
+      - name: Escaneo Trivy (falla con vulnerabilidades críticas/altas corregibles)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: vendeya/${{ matrix.image }}:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+  deploy:
+    needs: images
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production   # requiere aprobación manual en GitHub
+    steps:
+      - name: Desplegar por SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          port: ${{ secrets.VPS_SSH_PORT }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: cd /opt/vendeya && bash infra/scripts/deploy.sh ${{ github.sha }}

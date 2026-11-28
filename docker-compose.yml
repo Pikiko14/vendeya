@@ -129,7 +129,10 @@ services:
     environment:
       NUXT_API_INTERNAL_URL: http://api:3000/api
       NUXT_PUBLIC_API_URL: /api
-      NUXT_PUBLIC_ASSETS_URL: http://localhost:9000/vendeya
+      NUXT_PUBLIC_ASSETS_ORIGIN: http://localhost:9000
+      NUXT_PUBLIC_SITE_URL: http://localhost:8080
+      NUXT_PUBLIC_MAIN_HOSTS: localhost,127.0.0.1
+      NUXT_PROXY_API: "false"
     depends_on: [api]
 
   web:

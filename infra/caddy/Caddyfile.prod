@@ -1,0 +1,79 @@
+# Producción (VPS). Variables: DOMAIN (vendeya.co), ACME_EMAIL, ASSETS_ORIGIN (https://files.DOMAIN).
+# Cloudflare va delante (DNS, CDN, WAF básico); Caddy obtiene certificados y limita tasa por IP real.
+{
+	email {$ACME_EMAIL}
+	order rate_limit before basicauth
+	admin off
+	servers {
+		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22
+		client_ip_headers CF-Connecting-IP X-Forwarded-For
+		timeouts {
+			read_body 15s
+			read_header 10s
+			write 60s
+			idle 2m
+		}
+	}
+	# TLS bajo demanda para dominios propios: solo si el API confirma que el dominio está verificado.
+	on_demand_tls {
+		ask http://api:3000/api/public/domains/ask
+	}
+}
+import /etc/caddy/security-headers.caddy
+
+# Panel del comercio + API + app operativa
+app.{$DOMAIN} {
+	import security_headers
+	import rate_limits
+	request_body {
+		max_size 10MB
+	}
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+	handle_path /ops/* {
+		root * /srv/ops
+		import static_spa
+	}
+	handle {
+		import panel_csp
+		root * /srv/panel
+		import static_spa
+	}
+}
+
+# Archivos (URLs firmadas de MinIO; el bucket es privado y MinIO valida cada firma)
+files.{$DOMAIN} {
+	import security_headers
+	@get method GET HEAD
+	handle @get {
+		reverse_proxy minio:9000
+	}
+	respond 405
+}
+
+# Catálogo público: vendeya.co/t/{slug} y {slug}.vendeya.co
+{$DOMAIN}, *.{$DOMAIN} {
+	import security_headers
+	import rate_limits
+	tls {
+		dns cloudflare {$CLOUDFLARE_API_TOKEN}
+	}
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+	reverse_proxy storefront:3001
+}
+
+# Dominios propios de comercios (Pro y Distribuidor)
+https:// {
+	import security_headers
+	import rate_limits
+	tls {
+		on_demand
+	}
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+	reverse_proxy storefront:3001
+}
