@@ -9,6 +9,7 @@ export const QUEUES = {
   metaWebhooks: 'meta-webhooks',
   campaigns: 'campaigns',
   maintenance: 'maintenance',
+  aiBatch: 'ai-batch',
 } as const;
 
 export type SignedEnvelope<T> = { payload: T; ts: number; sig: string };

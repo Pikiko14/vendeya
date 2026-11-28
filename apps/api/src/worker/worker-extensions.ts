@@ -10,4 +10,6 @@ export interface WorkerExtension {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const WORKER_EXTENSIONS: any[] = [];
+import { AiWorkerExtension } from '../ai/ai.controller';
+
+export const WORKER_EXTENSIONS: any[] = [AiWorkerExtension];
