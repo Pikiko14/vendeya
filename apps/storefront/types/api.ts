@@ -1,0 +1,217 @@
+/** Formas de las respuestas del API público (ver apps/api/src/store y apps/api/src/orders). */
+
+export type Availability = 'AVAILABLE' | 'LAST_UNITS' | 'SOLD_OUT' | 'ON_DEMAND' | 'PRESALE';
+
+export interface StoreSection {
+  id: string;
+  type: 'hero' | 'featured' | 'categories' | 'offers' | 'bestsellers' | 'testimonials' | 'info' | 'faq' | 'products';
+  enabled?: boolean;
+  title?: string;
+  subtitle?: string;
+  mediaUrl?: string | null;
+  ctaLabel?: string;
+  endsAt?: string;
+  items?: Array<{ title: string; body?: string; author?: string }>;
+}
+
+export interface StoreCategory {
+  id: string;
+  name: string;
+  slug: string;
+  parentId: string | null;
+}
+
+export interface DeliveryZone {
+  id: string;
+  name: string;
+  type?: string;
+  neighborhoods: string[];
+  cost: number;
+  minOrder: number;
+  etaMinutes: number | null;
+}
+
+export interface Schedule {
+  weekday: number; // 0 = domingo
+  opensAt: number; // minutos desde medianoche
+  closesAt: number;
+}
+
+export interface StoreLocation {
+  id: string;
+  name: string;
+  address: string | null;
+  city?: string | null;
+  neighborhood: string | null;
+  phone?: string | null;
+  schedules: Schedule[];
+  openNow: boolean;
+}
+
+export interface PaymentMethod {
+  code: 'BRE_B' | 'NEQUI' | 'DAVIPLATA' | 'TRANSFER' | 'CASH_ON_DELIVERY' | 'ONLINE';
+  label: string;
+  accountName?: string;
+  accountKey?: string;
+  instructions?: string;
+}
+
+export interface StoreInfo {
+  name: string;
+  slug: string;
+  city?: string | null;
+  businessType?: string;
+  logoUrl: string | null;
+  whatsappPhone: string | null;
+  theme: { tokens: Record<string, unknown>; palette?: Record<string, string> };
+  sections: StoreSection[];
+  categories: StoreCategory[];
+  zones: DeliveryZone[];
+  locations: StoreLocation[];
+  paymentMethods: PaymentMethod[];
+  closedBehavior: 'SCHEDULED' | 'CLOSED' | string;
+  features: { watermark: boolean; webChat: boolean; bot: boolean; whatsappOrder: boolean };
+  botName: string;
+}
+
+export interface ProductImage {
+  url: string;
+  blurDataUrl: string | null;
+  width: number | null;
+  height: number | null;
+}
+
+export interface ProductCard {
+  id: string;
+  name: string;
+  slug: string;
+  brand: string | null;
+  categoryId?: string | null;
+  featured?: boolean;
+  price: number;
+  compareAtPrice: number | null;
+  hasVariants: boolean;
+  availability: Availability;
+  waitlist: boolean;
+  onDemandDays?: number | null;
+  image: ProductImage | null;
+}
+
+export interface ProductList {
+  items: ProductCard[];
+  total: number;
+  page: number;
+  pageSize?: number;
+  pages: number;
+}
+
+export interface ProductVariant {
+  id: string;
+  title: string;
+  attributes: Record<string, string>;
+  price: number;
+  compareAtPrice: number | null;
+  saleEndsAt: string | null;
+  availability: Availability;
+}
+
+export interface SaleUnit {
+  id: string;
+  name: string;
+  factor: number;
+  price: number | null;
+  isDefault?: boolean;
+}
+
+export interface ProductDetail {
+  id: string;
+  name: string;
+  slug: string;
+  brand: string | null;
+  description: string | null;
+  category: { id: string; name: string; slug: string } | null;
+  taxRate: number;
+  attributes: Array<{ name: string; values: string[] }>;
+  availability: Availability;
+  waitlist: boolean;
+  onDemandDays: number | null;
+  presaleUntil: string | null;
+  images: Array<ProductImage & { id: string; thumbUrl: string }>;
+  saleUnits: SaleUnit[];
+  variants: ProductVariant[];
+}
+
+export interface QuoteLine {
+  variantId: string;
+  productId: string;
+  productName: string;
+  variantTitle: string;
+  saleUnitId: string | null;
+  saleUnitName: string;
+  factor: number;
+  quantity: number;
+  unitPrice: number;
+  taxRate: number;
+  total: number;
+  available: boolean;
+  availability: string;
+  issue?: string;
+}
+
+export interface Quote {
+  lines: QuoteLine[];
+  subtotal: number;
+  taxTotal: number;
+  deliveryCost: number;
+  total: number;
+  scheduled: boolean;
+  pickupOnly: boolean;
+  minOrder: number;
+  issues: string[];
+}
+
+export interface DeliveryInput {
+  type: 'DELIVERY' | 'PICKUP';
+  zoneId?: string;
+  neighborhood?: string;
+  address?: string;
+  locationId?: string;
+  scheduledFor?: string;
+}
+
+export interface CreatedOrder {
+  token: string;
+  number: number | string;
+  total: number;
+  status: string;
+  reservationExpiresAt: string | null;
+}
+
+export interface OrderStatusData {
+  number: number | string;
+  status: string;
+  createdAt: string;
+  store: { name: string; slug: string; whatsappPhone: string | null };
+  customerName: string | null;
+  deliveryType: 'DELIVERY' | 'PICKUP' | string;
+  items: Array<{ productName: string; variantTitle: string; saleUnitName: string | null; quantity: number; unitPrice: number; total: number }>;
+  subtotal: number;
+  deliveryCost: number;
+  total: number;
+  paidTotal: number;
+  paymentStatus: string;
+  paymentMethod: PaymentMethod['code'] | null;
+  paymentInstructions: { accountName?: string; accountKey?: string; instructions?: string } | null;
+  reservationExpiresAt: string | null;
+  history: Array<{ status: string; at: string }>;
+  proofUploaded: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  direction: 'IN' | 'OUT';
+  content: string;
+  senderType: 'CUSTOMER' | 'BOT' | 'AGENT';
+  createdAt: string;
+  actions?: Array<{ id: string; title: string }>;
+}

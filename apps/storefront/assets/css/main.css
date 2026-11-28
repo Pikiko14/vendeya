@@ -1,0 +1,121 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Valores por defecto con especificidad 0 (:where) para que el tema de la tienda (utils/theme.ts) siempre gane. */
+:where(:root) {
+  --c-bg: 255 255 255;
+  --c-surface: 247 247 248;
+  --c-text: 17 24 39;
+  --c-muted: 107 114 128;
+  --c-primary: 79 70 229;
+  --c-on-primary: 255 255 255;
+  --c-primary-text: 79 70 229;
+  --c-primary-soft: 238 237 252;
+  --c-accent: 245 158 11;
+  --c-on-accent: 17 24 39;
+  --c-border: 229 231 235;
+  --c-danger: 185 28 28;
+  --radius: 12px;
+  --radius-sm: 6px;
+  --radius-lg: 18px;
+  --space: 1rem;
+  --font-heading: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-bg text-ink font-body antialiased;
+    min-height: 100dvh;
+  }
+  h1, h2, h3, h4 {
+    @apply font-heading text-ink;
+    letter-spacing: -0.015em;
+  }
+  :focus-visible {
+    outline: 3px solid rgb(var(--c-primary));
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  [hidden] { display: none !important; }
+}
+
+@layer components {
+  .wrap {
+    @apply mx-auto w-full max-w-6xl px-4 sm:px-6;
+  }
+  .btn, .btn-primary, .btn-accent, .btn-ghost, .btn-outline, .btn-whatsapp {
+    @apply inline-flex items-center justify-center gap-2 rounded-theme px-4 py-2.5 text-sm font-semibold transition
+      active:scale-[.97] disabled:cursor-not-allowed disabled:opacity-60 select-none;
+    min-height: 44px;
+  }
+  .btn-primary { @apply bg-primary text-on-primary hover:brightness-110 shadow-sm; }
+  .btn-accent { @apply bg-accent text-on-accent hover:brightness-105; }
+  .btn-ghost { @apply bg-transparent text-ink hover:bg-ink/5; }
+  .btn-outline { @apply border border-line bg-bg text-ink hover:bg-surface; }
+  .btn-whatsapp { @apply text-white hover:brightness-110; background: #128c4b; }
+  .icon-btn {
+    @apply inline-flex h-11 w-11 items-center justify-center rounded-full text-ink transition hover:bg-ink/5 active:scale-95;
+  }
+  .chip {
+    @apply inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-bg px-3.5 py-2 text-sm font-medium text-ink transition hover:border-primary/60;
+    min-height: 40px;
+  }
+  .chip[aria-pressed='true'], .chip[aria-current='page'] {
+    @apply border-primary bg-primary text-on-primary;
+  }
+  .input {
+    @apply block w-full rounded-theme border border-line bg-bg px-3.5 py-2.5 text-base text-ink placeholder:text-muted
+      focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30;
+    min-height: 46px;
+  }
+  .label { @apply mb-1.5 block text-sm font-medium text-ink; }
+  .field-error { @apply mt-1 text-sm font-medium text-danger; }
+  .badge, .badge-ok, .badge-warn, .badge-off, .badge-info, .badge-sale { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold; }
+  .badge-ok { @apply bg-emerald-100 text-emerald-900; }
+  .badge-warn { @apply bg-amber-100 text-amber-900; }
+  .badge-off { @apply bg-zinc-200 text-zinc-800; }
+  .badge-info { @apply bg-sky-100 text-sky-900; }
+  .badge-sale { @apply bg-accent text-on-accent; }
+  .section-title { @apply font-heading text-2xl font-bold tracking-tight sm:text-3xl; }
+  .panel { @apply rounded-theme-lg border border-line bg-bg p-d2; }
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+
+  /* Estilos de tarjeta de producto (token cardStyle) */
+  .card-minimal, .card-shadow, .card-border, .card-full-image {
+    @apply relative flex flex-col overflow-hidden rounded-theme bg-bg transition duration-300;
+  }
+  .card-shadow { @apply bg-surface shadow-[0_1px_2px_rgba(0,0,0,.06),0_8px_24px_-12px_rgba(0,0,0,.18)] hover:-translate-y-0.5 hover:shadow-[0_2px_4px_rgba(0,0,0,.06),0_16px_32px_-12px_rgba(0,0,0,.25)]; }
+  .card-border { @apply border border-line hover:border-primary/50; }
+
+  .skeleton {
+    @apply relative overflow-hidden rounded-theme bg-ink/[.07];
+  }
+  .skeleton::after {
+    content: '';
+    @apply absolute inset-0 -translate-x-full animate-shimmer;
+    background: linear-gradient(90deg, transparent, rgb(var(--c-bg) / .55), transparent);
+  }
+}
+
+/* View Transitions */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
