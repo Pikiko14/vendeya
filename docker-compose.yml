@@ -1,0 +1,146 @@
+# VendeYa — entorno de DESARROLLO local.  `docker compose up --build`
+# Puertos publicados solo en 127.0.0.1. Para el VPS usa docker-compose.prod.yml.
+name: vendeya
+
+x-app-env: &app-env
+  NODE_ENV: development
+  APP_URL: http://localhost:8080
+  PANEL_URL: http://localhost:8080
+  STOREFRONT_URL: http://localhost:8080
+  CORS_ORIGINS: http://localhost:8080,http://localhost:5173,http://localhost:3001,http://localhost:5174
+  DATABASE_URL: postgresql://vendeya_app:${APP_DB_PASSWORD:-app_dev_pw}@postgres:5432/vendeya?connection_limit=20
+  DATABASE_URL_SYSTEM: postgresql://vendeya_system:${SYSTEM_DB_PASSWORD:-system_dev_pw}@postgres:5432/vendeya?connection_limit=10
+  DATABASE_URL_MIGRATE: postgresql://postgres:${POSTGRES_PASSWORD:-postgres_dev_pw}@postgres:5432/vendeya
+  REDIS_URL: redis://:${REDIS_PASSWORD:-redis_dev_pw}@redis:6379
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev_access_secret_change_me_0123456789abcdef}
+  APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-ZGV2X2VuY3J5cHRpb25fa2V5X2NoYW5nZV9tZV8zMmI=}
+  INTERNAL_QUEUE_SECRET: ${INTERNAL_QUEUE_SECRET:-dev_internal_queue_secret_0123456789}
+  S3_ENDPOINT: http://minio:9000
+  S3_PUBLIC_ENDPOINT: http://localhost:9000
+  S3_REGION: us-east-1
+  S3_BUCKET: vendeya
+  S3_ACCESS_KEY: ${MINIO_ROOT_USER:-vendeya}
+  S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minio_dev_pw_123}
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+  MAIL_FROM: "VendeYa <no-reply@vendeya.local>"
+  GOTENBERG_URL: http://gotenberg:3000
+  META_MODE: simulated
+  META_APP_SECRET: ${META_APP_SECRET:-dev_meta_app_secret}
+  META_VERIFY_TOKEN: ${META_VERIFY_TOKEN:-dev_meta_verify_token}
+  AI_MODE: ${AI_MODE:-simulated}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  PAYMENTS_MODE: simulated
+  TURNSTILE_MODE: simulated
+  WA_GATEWAY_MODE: ${WA_GATEWAY_MODE:-simulated}
+  SWAGGER_ENABLED: "true"
+  TZ: America/Bogota
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: vendeya
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_dev_pw}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-app_dev_pw}
+      SYSTEM_DB_PASSWORD: ${SYSTEM_DB_PASSWORD:-system_dev_pw}
+      TZ: America/Bogota
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/01-roles.sh:/docker-entrypoint-initdb.d/01-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d vendeya"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-redis_dev_pw}", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redis_dev_pw}", "ping"]
+      interval: 5s
+      retries: 20
+
+  minio:
+    image: pgsty/minio@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372  # fork comunitario de MinIO (la imagen oficial dejó de publicarse)
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-vendeya}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio_dev_pw_123}
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: [miniodata:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      retries: 20
+
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    command: ["gotenberg", "--chromium-disable-javascript=true", "--chromium-allow-list=file:///tmp/.*"]
+    ports: ["127.0.0.1:3005:3000"]
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
+
+  migrate:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/prisma/seed.js"]
+    environment:
+      <<: *app-env
+      SEED_DEMO: "true"
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    environment: *app-env
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      minio: { condition: service_healthy }
+
+  worker:
+    build: { context: ., dockerfile: apps/worker/Dockerfile }
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  wa-gateway:
+    build: { context: ., dockerfile: apps/wa-gateway/Dockerfile }
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD:-redis_dev_pw}@redis:6379
+      INTERNAL_QUEUE_SECRET: ${INTERNAL_QUEUE_SECRET:-dev_internal_queue_secret_0123456789}
+      WA_SESSION_KEY: ${WA_SESSION_KEY:-ZGV2X3dhX3Nlc3Npb25fa2V5X2NoYW5nZV9tZV8zMmI=}
+      WA_GATEWAY_MODE: ${WA_GATEWAY_MODE:-simulated}
+      TZ: America/Bogota
+    volumes: [wasessions:/data/sessions]
+    depends_on:
+      redis: { condition: service_healthy }
+
+  storefront:
+    build: { context: ., dockerfile: apps/storefront/Dockerfile }
+    environment:
+      NUXT_API_INTERNAL_URL: http://api:3000/api
+      NUXT_PUBLIC_API_URL: /api
+      NUXT_PUBLIC_ASSETS_URL: http://localhost:9000/vendeya
+    depends_on: [api]
+
+  web:
+    # Caddy sirve panel y ops estáticos y hace de proxy del API y del catálogo.
+    build: { context: ., dockerfile: infra/caddy/Dockerfile }
+    environment:
+      SITE_ADDRESS: ":8080"
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: [api, storefront]
+
+volumes:
+  pgdata:
+  miniodata:
+  wasessions:

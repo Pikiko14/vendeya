@@ -1,0 +1,1078 @@
+// VendeYa — modelo de datos (PostgreSQL + Prisma)
+// Todas las tablas de negocio llevan merchantId + índices compuestos y RLS (ver migración rls).
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_MIGRATE")
+}
+
+// ───────────────────────────── Plataforma ─────────────────────────────
+
+model Plan {
+  id                        String         @id @default(uuid()) @db.Uuid
+  code                      String         @unique
+  name                      String
+  priceMonthly              Int
+  priceYearly               Int
+  maxLocations              Int
+  maxSkus                   Int? // null = ilimitado
+  maxUsers                  Int
+  maxPriceLists             Int?
+  maxWhatsappNumbers        Int            @default(0)
+  campaignRecipientsMonthly Int            @default(0)
+  aiCreditsMonthly          Int            @default(0)
+  features                  String[]
+  active                    Boolean        @default(true)
+  sortOrder                 Int            @default(0)
+  updatedAt                 DateTime       @updatedAt
+  subscriptions             Subscription[]
+}
+
+model Subscription {
+  id               String    @id @default(uuid()) @db.Uuid
+  merchantId       String    @unique @db.Uuid
+  planId           String    @db.Uuid
+  status           String    @default("ACTIVE") // ACTIVE | PAST_DUE | CANCELLED
+  billingCycle     String    @default("MONTHLY") // MONTHLY | YEARLY
+  currentPeriodEnd DateTime
+  gatewayRef       String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  merchant         Merchant  @relation(fields: [merchantId], references: [id])
+  plan             Plan      @relation(fields: [planId], references: [id])
+  invoices         SubscriptionInvoice[]
+}
+
+model SubscriptionInvoice {
+  id             String       @id @default(uuid()) @db.Uuid
+  merchantId     String       @db.Uuid
+  subscriptionId String       @db.Uuid
+  concept        String
+  amount         Int
+  status         String       @default("PENDING") // PENDING | PAID | FAILED
+  gatewayRef     String?      @unique
+  createdAt      DateTime     @default(now())
+  paidAt         DateTime?
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
+
+  @@index([merchantId, createdAt])
+}
+
+model PlatformSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+// ───────────────────────────── Comercios ─────────────────────────────
+
+model Merchant {
+  id                   String        @id @default(uuid()) @db.Uuid
+  name                 String
+  slug                 String        @unique
+  legalIdType          String        @default("NIT") // NIT | CC
+  legalId              String?
+  businessType         String        @default("RETAIL")
+  logoKey              String?
+  phone                String?
+  email                String?
+  whatsappPhone        String?
+  city                 String?
+  status               String        @default("ACTIVE") // ACTIVE | SUSPENDED
+  onboardingStep       Int           @default(1)
+  onboardingDone       Boolean       @default(false)
+  paymentMethods       Json          @default("[]")
+  settings             Json          @default("{}")
+  botSettings          Json          @default("{}")
+  paymentGatewayEnc    String?
+  customDomain         String?       @unique
+  customDomainVerified Boolean       @default(false)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  deletedAt            DateTime?
+  subscription         Subscription?
+  locations            Location[]
+  memberships          Membership[]
+}
+
+model MerchantCounter {
+  merchantId String @id @db.Uuid
+  orderSeq   Int    @default(0)
+}
+
+model Location {
+  id            String    @id @default(uuid()) @db.Uuid
+  merchantId    String    @db.Uuid
+  name          String
+  type          String    @default("STORE") // STORE | WAREHOUSE
+  sellsToPublic Boolean   @default(true)
+  address       String?
+  city          String?
+  neighborhood  String?
+  lat           Float?
+  lng           Float?
+  phone         String?
+  openOnHolidays Boolean  @default(false)
+  active        Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+  merchant      Merchant  @relation(fields: [merchantId], references: [id])
+  schedules     Schedule[]
+  closures      LocationClosure[]
+
+  @@index([merchantId, active])
+}
+
+model Schedule {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  locationId String   @db.Uuid
+  weekday    Int // 0 = domingo
+  opensAt    Int // minutos desde medianoche
+  closesAt   Int
+  location   Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, locationId])
+}
+
+model LocationClosure {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  locationId String   @db.Uuid
+  startsAt   DateTime
+  endsAt     DateTime
+  reason     String?
+  location   Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, locationId, startsAt])
+}
+
+model DeliveryZone {
+  id            String    @id @default(uuid()) @db.Uuid
+  merchantId    String    @db.Uuid
+  locationId    String?   @db.Uuid
+  name          String
+  type          String    @default("NEIGHBORHOODS") // NEIGHBORHOODS | RADIUS
+  neighborhoods String[]
+  centerLat     Float?
+  centerLng     Float?
+  radiusKm      Float?
+  cost          Int       @default(0)
+  minOrder      Int       @default(0)
+  etaMinutes    Int       @default(60)
+  active        Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  deletedAt     DateTime?
+
+  @@index([merchantId, active])
+}
+
+// ───────────────────────────── Usuarios y auth ─────────────────────────────
+
+model User {
+  id              String       @id @default(uuid()) @db.Uuid
+  email           String       @unique
+  passwordHash    String
+  name            String
+  phone           String?
+  emailVerifiedAt DateTime?
+  mfaSecretEnc    String?
+  mfaEnabled      Boolean      @default(false)
+  isPlatformAdmin Boolean      @default(false)
+  failedLogins    Int          @default(0)
+  lockedUntil     DateTime?
+  lastLoginAt     DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  deletedAt       DateTime?
+  memberships     Membership[]
+  sessions        AuthSession[]
+}
+
+model Membership {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @db.Uuid
+  merchantId   String   @db.Uuid
+  role         String // OWNER | ADMIN | SELLER | WAREHOUSE | CHAT_AGENT | READONLY
+  allLocations Boolean  @default(false)
+  locationIds  String[]
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id])
+  merchant     Merchant @relation(fields: [merchantId], references: [id])
+
+  @@unique([userId, merchantId])
+  @@index([merchantId])
+}
+
+model Invitation {
+  id          String    @id @default(uuid()) @db.Uuid
+  merchantId  String    @db.Uuid
+  email       String
+  role        String
+  locationIds String[]
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  invitedById String    @db.Uuid
+  createdAt   DateTime  @default(now())
+
+  @@index([merchantId])
+}
+
+model AuthSession {
+  id         String         @id @default(uuid()) @db.Uuid
+  userId     String         @db.Uuid
+  merchantId String?        @db.Uuid
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime       @default(now())
+  lastUsedAt DateTime       @default(now())
+  revokedAt  DateTime?
+  revokeReason String?
+  user       User           @relation(fields: [userId], references: [id])
+  tokens     RefreshToken[]
+
+  @@index([userId])
+}
+
+model RefreshToken {
+  id        String      @id @default(uuid()) @db.Uuid
+  sessionId String      @db.Uuid
+  tokenHash String      @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime    @default(now())
+  session   AuthSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+model EmailToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  type      String // VERIFY | RESET
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, type])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String?  @db.Uuid
+  userId     String?  @db.Uuid
+  action     String
+  entity     String
+  entityId   String?
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([merchantId, createdAt])
+}
+
+model SecurityAlert {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String?  @db.Uuid
+  type       String
+  severity   String   @default("MEDIUM")
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+// ───────────────────────────── Productos ─────────────────────────────
+
+model Category {
+  id         String     @id @default(uuid()) @db.Uuid
+  merchantId String     @db.Uuid
+  parentId   String?    @db.Uuid
+  name       String
+  slug       String
+  sortOrder  Int        @default(0)
+  createdAt  DateTime   @default(now())
+  deletedAt  DateTime?
+  parent     Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children   Category[] @relation("CategoryTree")
+  products   Product[]
+
+  @@unique([merchantId, slug])
+  @@index([merchantId, parentId])
+}
+
+model Product {
+  id                String         @id @default(uuid()) @db.Uuid
+  merchantId        String         @db.Uuid
+  categoryId        String?        @db.Uuid
+  name              String
+  slug              String
+  brand             String?
+  description       String?
+  tags              String[]
+  attributes        Json           @default("[]") // [{ name: 'Talla', values: ['S','M'] }]
+  status            String         @default("ACTIVE") // ACTIVE | HIDDEN | SOLD_OUT | ON_DEMAND | PRESALE
+  onDemandDays      Int?
+  presaleUntil      DateTime?
+  taxRate           Int            @default(0)
+  soldOutBehavior   String         @default("SHOW") // HIDE | SHOW | WAITLIST
+  lowStockThreshold Int?
+  trackLots         Boolean        @default(false)
+  channels          String[]       @default(["CATALOG", "BOT", "B2B"])
+  availableDays     Int[]
+  availableFrom     Int?
+  availableTo       Int?
+  locationIds       String[]
+  featured          Boolean        @default(false)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  deletedAt         DateTime?
+  category          Category?      @relation(fields: [categoryId], references: [id])
+  variants          Variant[]
+  images            ProductImage[]
+  saleUnits         SaleUnit[]
+
+  @@unique([merchantId, slug])
+  @@index([merchantId, status, deletedAt])
+  @@index([merchantId, categoryId])
+}
+
+model ProductImage {
+  id          String   @id @default(uuid()) @db.Uuid
+  merchantId  String   @db.Uuid
+  productId   String   @db.Uuid
+  key         String
+  thumbKey    String
+  width       Int
+  height      Int
+  blurDataUrl String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, productId])
+}
+
+model Variant {
+  id             String       @id @default(uuid()) @db.Uuid
+  merchantId     String       @db.Uuid
+  productId      String       @db.Uuid
+  sku            String
+  barcode        String?
+  title          String       @default("Única")
+  attributes     Json         @default("{}")
+  price          Int
+  salePrice      Int?
+  saleStartsAt   DateTime?
+  saleEndsAt     DateTime?
+  cost           Decimal?     @db.Decimal(14, 2)
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  deletedAt      DateTime?
+  product        Product      @relation(fields: [productId], references: [id])
+  stockLevels    StockLevel[]
+  prices         Price[]
+
+  @@unique([merchantId, sku])
+  @@index([merchantId, barcode])
+  @@index([merchantId, productId])
+}
+
+model SaleUnit {
+  id         String    @id @default(uuid()) @db.Uuid
+  merchantId String    @db.Uuid
+  productId  String    @db.Uuid
+  name       String
+  factor     Int       @default(1)
+  price      Int? // precio por la unidad de venta (si no, precio × factor)
+  barcode    String?
+  isDefault  Boolean   @default(false)
+  deletedAt  DateTime?
+  product    Product   @relation(fields: [productId], references: [id])
+
+  @@index([merchantId, productId])
+}
+
+model PriceList {
+  id         String    @id @default(uuid()) @db.Uuid
+  merchantId String    @db.Uuid
+  name       String
+  code       String
+  isDefault  Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  deletedAt  DateTime?
+  prices     Price[]
+
+  @@unique([merchantId, code])
+}
+
+model Price {
+  id          String    @id @default(uuid()) @db.Uuid
+  merchantId  String    @db.Uuid
+  priceListId String    @db.Uuid
+  variantId   String    @db.Uuid
+  price       Int
+  priceList   PriceList @relation(fields: [priceListId], references: [id])
+  variant     Variant   @relation(fields: [variantId], references: [id])
+
+  @@unique([priceListId, variantId])
+  @@index([merchantId, variantId])
+}
+
+model GlobalProduct {
+  id          String   @id @default(uuid()) @db.Uuid
+  barcode     String   @unique
+  name        String
+  brand       String?
+  description String?
+  category    String?
+  createdAt   DateTime @default(now())
+}
+
+// ───────────────────────────── Inventario ─────────────────────────────
+
+model StockLevel {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  variantId  String   @db.Uuid
+  locationId String   @db.Uuid
+  onHand     Int      @default(0)
+  reserved   Int      @default(0)
+  minStock   Int      @default(0)
+  avgCost    Decimal  @default(0) @db.Decimal(14, 2)
+  version    Int      @default(0)
+  updatedAt  DateTime @updatedAt
+  variant    Variant  @relation(fields: [variantId], references: [id])
+
+  @@unique([variantId, locationId])
+  @@index([merchantId, locationId])
+}
+
+model InventoryMovement {
+  id            String   @id @default(uuid()) @db.Uuid
+  merchantId    String   @db.Uuid
+  variantId     String   @db.Uuid
+  locationId    String   @db.Uuid
+  type          String
+  quantity      Int // con signo
+  unitCost      Decimal? @db.Decimal(14, 2)
+  balanceAfter  Int
+  referenceType String?
+  referenceId   String?
+  lot           String?
+  lotExpiresAt  DateTime?
+  userId        String?  @db.Uuid
+  note          String?
+  createdAt     DateTime @default(now())
+
+  @@index([merchantId, variantId, locationId, createdAt])
+  @@index([merchantId, createdAt])
+}
+
+model Reservation {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  orderId    String   @db.Uuid
+  variantId  String   @db.Uuid
+  locationId String   @db.Uuid
+  quantity   Int
+  status     String   @default("ACTIVE") // ACTIVE | CONSUMED | RELEASED
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  @@index([status, expiresAt])
+  @@index([merchantId, orderId])
+}
+
+model StockLot {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  variantId  String   @db.Uuid
+  locationId String   @db.Uuid
+  lot        String
+  expiresAt  DateTime?
+  quantity   Int
+  createdAt  DateTime @default(now())
+
+  @@unique([variantId, locationId, lot])
+  @@index([merchantId, expiresAt])
+}
+
+model Supplier {
+  id         String    @id @default(uuid()) @db.Uuid
+  merchantId String    @db.Uuid
+  name       String
+  nit        String?
+  phone      String?
+  email      String?
+  createdAt  DateTime  @default(now())
+  deletedAt  DateTime?
+
+  @@index([merchantId])
+}
+
+model StockEntry {
+  id         String           @id @default(uuid()) @db.Uuid
+  merchantId String           @db.Uuid
+  locationId String           @db.Uuid
+  supplierId String?          @db.Uuid
+  reference  String?
+  notes      String?
+  total      Int              @default(0)
+  userId     String?          @db.Uuid
+  createdAt  DateTime         @default(now())
+  items      StockEntryItem[]
+
+  @@index([merchantId, createdAt])
+}
+
+model StockEntryItem {
+  id         String     @id @default(uuid()) @db.Uuid
+  merchantId String     @db.Uuid
+  entryId    String     @db.Uuid
+  variantId  String     @db.Uuid
+  quantity   Int
+  unitCost   Decimal    @db.Decimal(14, 2)
+  lot        String?
+  expiresAt  DateTime?
+  entry      StockEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, entryId])
+}
+
+model StockAdjustment {
+  id            String    @id @default(uuid()) @db.Uuid
+  merchantId    String    @db.Uuid
+  locationId    String    @db.Uuid
+  variantId     String    @db.Uuid
+  quantity      Int
+  type          String    @default("ADJUSTMENT") // ADJUSTMENT | WASTE
+  reason        String
+  status        String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  countId       String?   @db.Uuid
+  requestedById String?   @db.Uuid
+  approvedById  String?   @db.Uuid
+  createdAt     DateTime  @default(now())
+  decidedAt     DateTime?
+
+  @@index([merchantId, status])
+}
+
+model Transfer {
+  id             String         @id @default(uuid()) @db.Uuid
+  merchantId     String         @db.Uuid
+  fromLocationId String         @db.Uuid
+  toLocationId   String         @db.Uuid
+  status         String         @default("IN_TRANSIT") // IN_TRANSIT | RECEIVED | CANCELLED
+  notes          String?
+  createdById    String?        @db.Uuid
+  receivedById   String?        @db.Uuid
+  createdAt      DateTime       @default(now())
+  receivedAt     DateTime?
+  items          TransferItem[]
+
+  @@index([merchantId, status])
+}
+
+model TransferItem {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  transferId String   @db.Uuid
+  variantId  String   @db.Uuid
+  quantity   Int
+  transfer   Transfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, transferId])
+}
+
+model StockCount {
+  id          String           @id @default(uuid()) @db.Uuid
+  merchantId  String           @db.Uuid
+  locationId  String           @db.Uuid
+  status      String           @default("OPEN") // OPEN | CLOSED
+  notes       String?
+  createdById String?          @db.Uuid
+  createdAt   DateTime         @default(now())
+  closedAt    DateTime?
+  items       StockCountItem[]
+
+  @@index([merchantId, status])
+}
+
+model StockCountItem {
+  id         String     @id @default(uuid()) @db.Uuid
+  merchantId String     @db.Uuid
+  countId    String     @db.Uuid
+  variantId  String     @db.Uuid
+  expected   Int
+  counted    Int?
+  count      StockCount @relation(fields: [countId], references: [id], onDelete: Cascade)
+
+  @@unique([countId, variantId])
+  @@index([merchantId, countId])
+}
+
+model WaitlistEntry {
+  id         String    @id @default(uuid()) @db.Uuid
+  merchantId String    @db.Uuid
+  productId  String    @db.Uuid
+  variantId  String?   @db.Uuid
+  phone      String
+  name       String?
+  notifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([merchantId, productId, phone])
+}
+
+// ───────────────────────────── Clientes y pedidos ─────────────────────────────
+
+model Customer {
+  id           String    @id @default(uuid()) @db.Uuid
+  merchantId   String    @db.Uuid
+  name         String
+  phone        String
+  email        String?
+  documentEnc  String? // cifrado a nivel de campo
+  addresses    Json      @default("[]")
+  neighborhood String?
+  priceListId  String?   @db.Uuid
+  creditLimit  Int       @default(0)
+  visitDays    Int[]
+  tags         String[]
+  notes        String?
+  locationId   String?   @db.Uuid
+  totalSpent   Int       @default(0)
+  ordersCount  Int       @default(0)
+  lastOrderAt  DateTime?
+  anonymizedAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+  consents     Consent[]
+
+  @@unique([merchantId, phone])
+  @@index([merchantId, lastOrderAt])
+}
+
+model Consent {
+  id          String   @id @default(uuid()) @db.Uuid
+  merchantId  String   @db.Uuid
+  customerId  String   @db.Uuid
+  type        String // ORDER_DATA | MARKETING
+  granted     Boolean
+  source      String // CATALOG | WHATSAPP | PANEL | OPT_OUT | WEBCHAT
+  text        String
+  textVersion String   @default("v1")
+  ip          String?
+  createdAt   DateTime @default(now())
+  customer    Customer @relation(fields: [customerId], references: [id])
+
+  @@index([merchantId, customerId, type, createdAt])
+}
+
+model Order {
+  id                   String               @id @default(uuid()) @db.Uuid
+  merchantId           String               @db.Uuid
+  number               Int
+  publicToken          String               @unique
+  channel              String
+  status               String               @default("PENDING")
+  customerId           String?              @db.Uuid
+  locationId           String               @db.Uuid
+  sellerId             String?              @db.Uuid
+  conversationId       String?              @db.Uuid
+  campaignId           String?              @db.Uuid
+  deliveryType         String               @default("PICKUP")
+  zoneId               String?              @db.Uuid
+  address              String?
+  neighborhood         String?
+  deliveryCost         Int                  @default(0)
+  subtotal             Int                  @default(0)
+  taxTotal             Int                  @default(0)
+  discountTotal        Int                  @default(0)
+  total                Int                  @default(0)
+  paidTotal            Int                  @default(0)
+  paymentMethod        String?
+  paymentStatus        String               @default("UNPAID")
+  priceListId          String?              @db.Uuid
+  notes                String?
+  scheduledFor         DateTime?
+  idempotencyKey       String?
+  reservationExpiresAt DateTime?
+  confirmedAt          DateTime?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  items                OrderItem[]
+  history              OrderStatusHistory[]
+  payments             Payment[]
+
+  @@unique([merchantId, number])
+  @@unique([merchantId, idempotencyKey])
+  @@index([merchantId, status, createdAt])
+  @@index([merchantId, customerId])
+  @@index([merchantId, createdAt])
+}
+
+model OrderItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  merchantId   String   @db.Uuid
+  orderId      String   @db.Uuid
+  variantId    String   @db.Uuid
+  productName  String
+  variantTitle String
+  saleUnitId   String?  @db.Uuid
+  saleUnitName String   @default("Unidad")
+  factor       Int      @default(1)
+  quantity     Int
+  baseQuantity Int
+  unitPrice    Int
+  taxRate      Int      @default(0)
+  total        Int
+  costAtSale   Decimal  @default(0) @db.Decimal(14, 2)
+  order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, orderId])
+  @@index([merchantId, variantId])
+}
+
+model OrderStatusHistory {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  orderId    String   @db.Uuid
+  fromStatus String?
+  toStatus   String
+  userId     String?  @db.Uuid
+  note       String?
+  createdAt  DateTime @default(now())
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, orderId])
+}
+
+model Payment {
+  id            String    @id @default(uuid()) @db.Uuid
+  merchantId    String    @db.Uuid
+  orderId       String    @db.Uuid
+  method        String
+  amount        Int
+  status        String    @default("PENDING") // PENDING | CONFIRMED | REJECTED | REVIEW
+  proofKey      String?
+  reference     String?
+  gatewayRef    String?   @unique
+  aiExtracted   Json?
+  confirmedById String?   @db.Uuid
+  createdAt     DateTime  @default(now())
+  confirmedAt   DateTime?
+  order         Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, orderId])
+}
+
+// ───────────────────────────── Catálogo público ─────────────────────────────
+
+model StoreTheme {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @unique @db.Uuid
+  tokens     Json
+  updatedAt  DateTime @updatedAt
+}
+
+model StorePage {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @unique @db.Uuid
+  sections   Json
+  updatedAt  DateTime @updatedAt
+}
+
+model FunnelDaily {
+  id         String @id @default(uuid()) @db.Uuid
+  merchantId String @db.Uuid
+  date       String // YYYY-MM-DD (Bogotá)
+  visits     Int    @default(0)
+  carts      Int    @default(0)
+  checkouts  Int    @default(0)
+  orders     Int    @default(0)
+
+  @@unique([merchantId, date])
+}
+
+// ───────────────────────────── Chat Center y WhatsApp ─────────────────────────────
+
+model Channel {
+  id               String    @id @default(uuid()) @db.Uuid
+  merchantId       String    @db.Uuid
+  type             String // WHATSAPP | WEBCHAT | INSTAGRAM | EMAIL
+  provider         String // BAILEYS | CLOUD | WEB
+  name             String
+  locationId       String?   @db.Uuid
+  phoneNumber      String?
+  externalId       String? // phone_number_id de Meta
+  wabaId           String?
+  credentialsEnc   String?
+  status           String    @default("DISCONNECTED") // CONNECTED | QR | CONNECTING | DISCONNECTED | PENDING
+  riskAcceptedAt   DateTime?
+  riskAcceptedById String?   @db.Uuid
+  lastError        String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  deletedAt        DateTime?
+
+  @@index([merchantId, type])
+  @@index([externalId])
+}
+
+model Conversation {
+  id              String    @id @default(uuid()) @db.Uuid
+  merchantId      String    @db.Uuid
+  channelId       String    @db.Uuid
+  customerId      String?   @db.Uuid
+  contactPhone    String?
+  contactName     String?
+  webTokenHash    String?   @unique
+  locationId      String?   @db.Uuid
+  status          String    @default("OPEN") // OPEN | PENDING | RESOLVED
+  assignedToId    String?   @db.Uuid
+  botActive       Boolean   @default(true)
+  botState        Json      @default("{}")
+  windowExpiresAt DateTime?
+  lastMessageAt   DateTime  @default(now())
+  lastInboundAt   DateTime?
+  firstResponseAt DateTime?
+  unreadCount     Int       @default(0)
+  tags            String[]
+  referral        Json?
+  resolvedBy      String? // BOT | HUMAN
+  createdAt       DateTime  @default(now())
+  messages        Message[]
+
+  @@index([merchantId, status, lastMessageAt])
+  @@index([merchantId, channelId, contactPhone])
+  @@index([merchantId, assignedToId])
+}
+
+model Message {
+  id             String       @id @default(uuid()) @db.Uuid
+  merchantId     String       @db.Uuid
+  conversationId String       @db.Uuid
+  direction      String // IN | OUT | NOTE
+  type           String       @default("TEXT") // TEXT | IMAGE | AUDIO | DOCUMENT | INTERACTIVE | TEMPLATE | SYSTEM
+  content        String
+  mediaKey       String?
+  interactive    Json?
+  senderType     String // CUSTOMER | BOT | AGENT | SYSTEM
+  senderUserId   String?      @db.Uuid
+  deliveryStatus String       @default("SENT")
+  metaMessageId  String?
+  error          String?
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, conversationId, createdAt])
+  @@index([metaMessageId])
+}
+
+model QuickReply {
+  id         String    @id @default(uuid()) @db.Uuid
+  merchantId String    @db.Uuid
+  shortcut   String
+  content    String
+  createdAt  DateTime  @default(now())
+  deletedAt  DateTime?
+
+  @@unique([merchantId, shortcut])
+}
+
+model Tag {
+  id         String @id @default(uuid()) @db.Uuid
+  merchantId String @db.Uuid
+  name       String
+  color      String @default("#6366f1")
+
+  @@unique([merchantId, name])
+}
+
+model Template {
+  id              String    @id @default(uuid()) @db.Uuid
+  merchantId      String    @db.Uuid
+  channelId       String?   @db.Uuid
+  name            String
+  category        String // UTILITY | MARKETING
+  language        String    @default("es")
+  body            String
+  variables       String[]
+  buttons         Json      @default("[]")
+  status          String    @default("DRAFT") // DRAFT | PENDING | APPROVED | REJECTED
+  metaTemplateId  String?
+  rejectionReason String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  @@unique([merchantId, name])
+}
+
+model BotFaq {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  question   String
+  variants   String[]
+  answer     String
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  @@index([merchantId, active])
+}
+
+model Synonym {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  term       String
+  synonyms   String[]
+
+  @@unique([merchantId, term])
+}
+
+model WebhookEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  provider    String
+  externalId  String
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+
+  @@unique([provider, externalId])
+}
+
+// ───────────────────────────── Campañas ─────────────────────────────
+
+model Campaign {
+  id              String              @id @default(uuid()) @db.Uuid
+  merchantId      String              @db.Uuid
+  channelId       String              @db.Uuid
+  templateId      String              @db.Uuid
+  name            String
+  segment         Json                @default("{}")
+  variables       Json                @default("{}")
+  status          String              @default("DRAFT") // DRAFT | SCHEDULED | SENDING | SENT | CANCELLED
+  scheduledAt     DateTime?
+  budgetCap       Int                 @default(0)
+  estimatedCost   Int                 @default(0)
+  recipientsCount Int                 @default(0)
+  confirmedById   String?             @db.Uuid
+  confirmedAt     DateTime?
+  sentAt          DateTime?
+  createdAt       DateTime            @default(now())
+  recipients      CampaignRecipient[]
+
+  @@index([merchantId, status])
+}
+
+model CampaignRecipient {
+  id            String    @id @default(uuid()) @db.Uuid
+  merchantId    String    @db.Uuid
+  campaignId    String    @db.Uuid
+  customerId    String    @db.Uuid
+  phone         String
+  name          String?
+  status        String    @default("PENDING") // PENDING | SENT | DELIVERED | READ | FAILED | OPTED_OUT
+  metaMessageId String?
+  error         String?
+  attempts      Int       @default(0)
+  sentAt        DateTime?
+  deliveredAt   DateTime?
+  readAt        DateTime?
+  repliedAt     DateTime?
+  clickedAt     DateTime?
+  campaign      Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, customerId])
+  @@index([merchantId, campaignId, status])
+  @@index([metaMessageId])
+}
+
+// ───────────────────────────── IA y consumo ─────────────────────────────
+
+model CreditLedger {
+  id           String   @id @default(uuid()) @db.Uuid
+  merchantId   String   @db.Uuid
+  delta        Int
+  reason       String // MONTHLY_GRANT | PURCHASE | USAGE | REFUND
+  reference    String?
+  balanceAfter Int
+  createdAt    DateTime @default(now())
+
+  @@index([merchantId, createdAt])
+}
+
+model AiUsageLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  merchantId   String   @db.Uuid
+  feature      String
+  model        String
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  cachedTokens Int      @default(0)
+  costUsd      Decimal  @default(0) @db.Decimal(12, 6)
+  credits      Int      @default(0)
+  success      Boolean
+  cacheHit     String? // EXACT | SEMANTIC | LIBRARY
+  error        String?
+  createdAt    DateTime @default(now())
+
+  @@index([merchantId, createdAt])
+}
+
+model AiCache {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  feature    String
+  kind       String // EXACT | SEMANTIC
+  keyHash    String
+  response   Json
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  @@unique([merchantId, feature, kind, keyHash])
+}
+
+model WaUsageMonthly {
+  id                 String    @id @default(uuid()) @db.Uuid
+  merchantId         String    @db.Uuid
+  channelId          String    @db.Uuid
+  month              String // YYYY-MM
+  serviceMessages    Int       @default(0)
+  templatesUtility   Int       @default(0)
+  templatesMarketing Int       @default(0)
+  referralConversations Int    @default(0)
+  estimatedCostCOP   Int       @default(0)
+  alert80SentAt      DateTime?
+
+  @@unique([channelId, month])
+  @@index([merchantId, month])
+}
+
+model DailyStats {
+  id         String @id @default(uuid()) @db.Uuid
+  merchantId String @db.Uuid
+  date       String // YYYY-MM-DD
+  dimension  String // TOTAL | LOCATION | CHANNEL | PRODUCT | SELLER
+  key        String
+  label      String?
+  orders     Int    @default(0)
+  revenue    Int    @default(0)
+  cost       Int    @default(0)
+  units      Int    @default(0)
+
+  @@unique([merchantId, date, dimension, key])
+}

@@ -1,0 +1,87 @@
+import { z } from 'zod';
+
+const bool = z
+  .string()
+  .optional()
+  .transform((v) => v === 'true' || v === '1');
+
+const schema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().default(3000),
+    APP_URL: z.string().url().default('http://localhost:5173'),
+    PANEL_URL: z.string().url().default('http://localhost:5173'),
+    STOREFRONT_URL: z.string().url().default('http://localhost:3001'),
+    CORS_ORIGINS: z.string().default('http://localhost:5173'),
+    DATABASE_URL: z.string().min(1),
+    DATABASE_URL_SYSTEM: z.string().min(1),
+    REDIS_URL: z.string().default('redis://localhost:6379'),
+    JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET debe tener al menos 32 caracteres'),
+    APP_ENCRYPTION_KEY: z.string().min(32, 'APP_ENCRYPTION_KEY debe ser base64 de 32 bytes'),
+    APP_ENCRYPTION_KEY_PREVIOUS: z.string().optional(),
+    INTERNAL_QUEUE_SECRET: z.string().min(24),
+    S3_ENDPOINT: z.string().default('http://localhost:9000'),
+    S3_PUBLIC_ENDPOINT: z.string().default('http://localhost:9000'),
+    S3_REGION: z.string().default('us-east-1'),
+    S3_BUCKET: z.string().default('vendeya'),
+    S3_ACCESS_KEY: z.string().default(''),
+    S3_SECRET_KEY: z.string().default(''),
+    SMTP_HOST: z.string().default('localhost'),
+    SMTP_PORT: z.coerce.number().default(1025),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASS: z.string().optional(),
+    MAIL_FROM: z.string().default('VendeYa <no-reply@vendeya.co>'),
+    GOTENBERG_URL: z.string().default('http://localhost:3005'),
+    META_MODE: z.enum(['simulated', 'live']).default('simulated'),
+    META_APP_ID: z.string().optional(),
+    META_APP_SECRET: z.string().default(''),
+    META_VERIFY_TOKEN: z.string().default(''),
+    META_GRAPH_VERSION: z.string().default('v21.0'),
+    AI_MODE: z.enum(['simulated', 'live']).default('simulated'),
+    ANTHROPIC_API_KEY: z.string().optional(),
+    PAYMENTS_MODE: z.enum(['simulated', 'live']).default('simulated'),
+    WOMPI_EVENTS_SECRET: z.string().optional(),
+    TURNSTILE_MODE: z.enum(['simulated', 'live']).default('simulated'),
+    TURNSTILE_SECRET: z.string().optional(),
+    WA_GATEWAY_MODE: z.enum(['simulated', 'live']).default('simulated'),
+    SWAGGER_ENABLED: bool,
+    SWAGGER_USER: z.string().optional(),
+    SWAGGER_PASSWORD: z.string().optional(),
+    MFA_ENFORCED: bool,
+    ALERT_TELEGRAM_BOT_TOKEN: z.string().optional(),
+    ALERT_TELEGRAM_CHAT_ID: z.string().optional(),
+    LOG_LEVEL: z.string().default('info'),
+    COOKIE_SECURE: z.string().optional(),
+  })
+  .superRefine((env, ctx) => {
+    if (env.NODE_ENV !== 'production') return;
+    const weak = (v: string) => /dev_|change_me|changeme|secret$/i.test(v);
+    for (const key of ['JWT_ACCESS_SECRET', 'INTERNAL_QUEUE_SECRET', 'APP_ENCRYPTION_KEY'] as const) {
+      if (weak(env[key])) ctx.addIssue({ code: 'custom', path: [key], message: 'Secreto de desarrollo en producción' });
+    }
+    if (env.META_MODE === 'live' && !env.META_APP_SECRET)
+      ctx.addIssue({ code: 'custom', path: ['META_APP_SECRET'], message: 'Requerido con META_MODE=live' });
+    if (env.AI_MODE === 'live' && !env.ANTHROPIC_API_KEY)
+      ctx.addIssue({ code: 'custom', path: ['ANTHROPIC_API_KEY'], message: 'Requerido con AI_MODE=live' });
+    if (env.SWAGGER_ENABLED && (!env.SWAGGER_USER || !env.SWAGGER_PASSWORD))
+      ctx.addIssue({ code: 'custom', path: ['SWAGGER_USER'], message: 'Swagger en producción requiere usuario y clave' });
+  });
+
+export type Env = z.infer<typeof schema>;
+
+let cached: Env | null = null;
+
+/** Valida variables de entorno al arrancar (falla rápido, sin exponer valores). */
+export function env(): Env {
+  if (cached) return cached;
+  const parsed = schema.safeParse(process.env);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n');
+    throw new Error(`Configuración inválida:\n${issues}`);
+  }
+  cached = parsed.data;
+  return cached;
+}
+
+export const isProd = () => env().NODE_ENV === 'production';
+export const isTest = () => env().NODE_ENV === 'test';

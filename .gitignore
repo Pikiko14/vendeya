@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.output/
+.nuxt/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+wa-sessions/
+uploads/
+.DS_Store
+playwright-report/
+test-results/
+*.tsbuildinfo

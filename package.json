@@ -1,0 +1,38 @@
+{
+  "name": "vendeya",
+  "private": true,
+  "version": "0.1.0",
+  "description": "VendeYa — SaaS de gestión comercial y venta por WhatsApp para comercios colombianos",
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm --filter @vendeya/shared build && pnpm -r --filter \"./apps/**\" build",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "dev:infra": "docker compose up -d postgres redis minio gotenberg mailpit",
+    "db:migrate": "pnpm --filter @vendeya/api prisma:deploy",
+    "db:seed": "pnpm --filter @vendeya/api seed"
+  },
+  "devDependencies": {
+    "prettier": "3.6.2",
+    "typescript": "5.9.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "prisma",
+      "argon2",
+      "sharp",
+      "esbuild",
+      "@parcel/watcher",
+      "vue-demi",
+      "protobufjs",
+      "unrs-resolver",
+      "@nestjs/core",
+      "msgpackr-extract"
+    ]
+  }
+}

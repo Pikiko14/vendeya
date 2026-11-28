@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/.output
+**/.nuxt
+**/.env
+**/.env.*
+!**/.env.example
+.git
+**/coverage
+**/wa-sessions
+**/*.log
