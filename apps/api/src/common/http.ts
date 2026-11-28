@@ -1,0 +1,39 @@
+import { env } from '../config/env';
+
+/**
+ * A10 SSRF: lista blanca de destinos salientes. El sistema NUNCA hace fetch de URLs enviadas por
+ * usuarios; todas las integraciones pasan por aquí.
+ */
+const ALLOWED_HOSTS = new Set([
+  'graph.facebook.com',
+  'api.anthropic.com',
+  'challenges.cloudflare.com',
+  'production.wompi.co',
+  'sandbox.wompi.co',
+  'secure.epayco.co',
+  'apify.epayco.co',
+  'api.telegram.org',
+]);
+
+function internalHosts() {
+  const hosts = new Set<string>();
+  try {
+    hosts.add(new URL(env().GOTENBERG_URL).hostname);
+  } catch {
+    /* ignore */
+  }
+  return hosts;
+}
+
+export class EgressBlockedError extends Error {}
+
+export async function safeFetch(url: string, init: RequestInit & { timeoutMs?: number } = {}) {
+  const u = new URL(url);
+  const internal = internalHosts();
+  if (!ALLOWED_HOSTS.has(u.hostname) && !internal.has(u.hostname)) {
+    throw new EgressBlockedError(`Destino saliente no permitido: ${u.hostname}`);
+  }
+  if (!internal.has(u.hostname) && u.protocol !== 'https:') throw new EgressBlockedError('Solo HTTPS');
+  const { timeoutMs = 10_000, ...rest } = init;
+  return fetch(u, { ...rest, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+}

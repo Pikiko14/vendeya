@@ -24,7 +24,8 @@ export function ctx(): RequestContext {
 /** Ejecuta `fn` en el contexto de un comercio (jobs, webhooks, bot, tests). */
 export function runAsMerchant<T>(merchantId: string, fn: () => Promise<T>, extra: Partial<RequestContext> = {}) {
   const parent = als.getStore() ?? {};
-  return als.run({ ...parent, ...extra, merchantId, inTx: false }, fn);
+  // `await` dentro del contexto: las consultas de Prisma son perezosas y deben ejecutarse aquí.
+  return als.run({ ...parent, ...extra, merchantId, inTx: false }, async () => await fn());
 }
 
 export function requireMerchantId(): string {
