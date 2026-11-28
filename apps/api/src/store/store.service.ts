@@ -54,8 +54,17 @@ export class StoreService {
     return { sections: await this.withMedia(page.sections) };
   }
 
-  async withMedia<T extends { mediaKey?: string }>(sections: T[]) {
-    return Promise.all(sections.map(async (s) => ({ ...s, mediaUrl: await this.storage.signedUrl(s.mediaKey) })));
+  /** Firma las imágenes de cada sección y de sus elementos (galería, marcas). Nunca expone la clave. */
+  async withMedia<T extends { mediaKey?: string; items?: Array<{ mediaKey?: string }> }>(sections: T[]) {
+    return Promise.all(
+      sections.map(async (s) => ({
+        ...s,
+        mediaUrl: await this.storage.signedUrl(s.mediaKey),
+        ...(s.items
+          ? { items: await Promise.all(s.items.map(async (i) => (i.mediaKey ? { ...i, mediaUrl: await this.storage.signedUrl(i.mediaKey) } : i))) }
+          : {}),
+      })),
+    );
   }
 
   async setPage(input: unknown) {
@@ -63,8 +72,10 @@ export class StoreService {
     const merchantId = requireMerchantId();
     const ids = page.sections.map((s) => s.id);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Hay secciones con el mismo identificador');
+    // Solo imágenes subidas por este comercio (evita referenciar archivos de otro tenant).
+    const own = (k?: string) => !k || k.startsWith(`m/${merchantId}/store/`);
     for (const s of page.sections) {
-      if (s.mediaKey && !s.mediaKey.startsWith(`m/${merchantId}/`)) throw new BadRequestException('Imagen inválida');
+      if (!own(s.mediaKey) || !(s.items ?? []).every((i) => own(i.mediaKey))) throw new BadRequestException('Imagen inválida');
     }
     const before = await this.prisma.db.storePage.findFirst();
     if (before) await this.prisma.db.storePage.update({ where: { id: before.id }, data: { sections: page.sections } });

@@ -1,17 +1,22 @@
 /** Formas de las respuestas del API público (ver apps/api/src/store y apps/api/src/orders). */
+import type { StoreSection as SharedStoreSection } from '@vendeya/shared';
+
+export type { SectionBackground, SectionType, BenefitIcon } from '@vendeya/shared';
 
 export type Availability = 'AVAILABLE' | 'LAST_UNITS' | 'SOLD_OUT' | 'ON_DEMAND' | 'PRESALE';
 
-export interface StoreSection {
-  id: string;
-  type: 'hero' | 'featured' | 'categories' | 'offers' | 'bestsellers' | 'testimonials' | 'info' | 'faq' | 'products';
-  enabled?: boolean;
-  title?: string;
-  subtitle?: string;
+/** Elemento de una sección (testimonio, beneficio, foto de galería, marca, pregunta). */
+export type StoreSectionItem = NonNullable<SharedStoreSection['items']>[number] & {
+  /** URL firmada por el API para `mediaKey` (galería, marcas). */
   mediaUrl?: string | null;
-  ctaLabel?: string;
-  endsAt?: string;
-  items?: Array<{ title: string; body?: string; author?: string }>;
+};
+
+/** Sección tal como la entrega el API público: datos validados + URLs firmadas (nunca la clave). */
+export interface StoreSection extends Omit<SharedStoreSection, 'enabled' | 'items' | 'mediaKey'> {
+  enabled?: boolean;
+  mediaKey?: string;
+  mediaUrl?: string | null;
+  items?: StoreSectionItem[];
 }
 
 export interface StoreCategory {

@@ -79,7 +79,7 @@ export function useToast() {
 /** Tema calculado (tokens validados + paleta AA) de la tienda actual. */
 export function useStoreTheme() {
   const info = useStoreInfo();
-  return computed(() => buildTheme(info.value?.theme?.tokens));
+  return computed(() => buildThemeCached(info.value?.theme?.tokens));
 }
 
 /** JSON-LD seguro: se escapan '<', '>' y '&' para que el texto del comercio no cierre el <script>. */

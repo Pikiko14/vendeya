@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { ArrowRight, Flame, Sparkles, Trophy } from 'lucide-vue-next';
+import { sectionVariant } from '@vendeya/shared';
 import type { ProductList, StoreInfo, StoreSection } from '~/types/api';
 
-/** Destacados / Más vendidos / Ofertas (con cuenta regresiva). Se oculta si no hay productos. */
+/**
+ * Destacados / Más vendidos / Ofertas (con cuenta regresiva). Se oculta si no hay productos.
+ * Variantes: grid (cuadrícula), carousel (desplazamiento horizontal con botones),
+ * showcase (un producto protagonista + otros más pequeños).
+ */
 const props = defineProps<{ section: StoreSection; store: StoreInfo }>();
 const slug = useStoreSlug();
 const { get } = useApi();
@@ -20,10 +25,19 @@ const ended = ref(false);
 const title = computed(() => props.section.title || (kind.value === 'offers' ? 'Ofertas' : kind.value === 'bestsellers' ? 'Más vendidos' : 'Destacados'));
 const icon = computed(() => (kind.value === 'offers' ? Flame : kind.value === 'bestsellers' ? Trophy : Sparkles));
 const template = computed(() => theme.value.tokens.template);
+const tokens = computed(() => theme.value.tokens);
+// En mayorista las filas con cantidad rápida funcionan mejor que cualquier vitrina.
+const variant = computed(() => (template.value === 'wholesale' ? 'grid' : sectionVariant(props.section)));
+const cardTemplate = computed(() => (template.value === 'menu' ? 'grid' : template.value));
+const ratio = (feature: boolean) => productImageRatio(cardTemplate.value, tokens.value.imageRatio, feature);
+// Ofertas sin fondo definido conservan el fondo suave histórico.
+const fallbackBg = computed(() => (kind.value === 'offers' && !props.section.background ? 'soft' : undefined));
+const gridItems = computed(() => (template.value === 'wholesale' ? items.value.slice(0, 6) : items.value.slice(0, template.value === 'boutique' ? 5 : 10)));
+const showcaseRest = computed(() => items.value.slice(1, 5));
 </script>
 
 <template>
-  <section v-if="items.length && !ended" class="py-d4" :class="kind === 'offers' && 'bg-primary-soft/60'" :aria-labelledby="`s-${section.id}`">
+  <SectionShell v-if="items.length && !ended" :section="section" :fallback="fallbackBg" class="py-d4" :class="(section.background ?? fallbackBg ?? 'default') !== 'default' && 'py-d6'">
     <div class="wrap">
       <div class="mb-d2 flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -36,18 +50,38 @@ const template = computed(() => theme.value.tokens.template);
         <div v-if="kind === 'offers' && section.endsAt" class="rounded-full bg-accent px-4 py-2 text-on-accent shadow-sm">
           <CountdownTimer :ends-at="section.endsAt" @done="ended = true" />
         </div>
-        <a v-else href="#productos" class="inline-flex items-center gap-1 text-sm font-semibold text-primary-text hover:underline">
+        <a v-else href="#productos" class="inline-flex min-h-[44px] items-center gap-1 text-sm font-semibold text-primary-text hover:underline">
           Ver todo <ArrowRight class="h-4 w-4" aria-hidden="true" />
         </a>
       </div>
+
+      <!-- Carrusel -->
+      <ScrollRow v-if="variant === 'carousel'" :label="title">
+        <li v-for="(p, i) in items" :key="p.id" class="shrink-0" :class="carouselItemClass(tokens.gridColumns)">
+          <ProductCard :product="p" :template="cardTemplate" :card-style="tokens.cardStyle" :eager="kind === 'featured' && i < 2" :ratio="ratio(false)" class="h-full" />
+        </li>
+      </ScrollRow>
+
+      <!-- Vitrina: un protagonista + 4 -->
+      <div v-else-if="variant === 'showcase'" class="grid gap-3 sm:gap-5 lg:grid-cols-2">
+        <ProductCard :product="items[0]!" :template="cardTemplate" :card-style="tokens.cardStyle" eager feature :ratio="ratio(true)" class="h-full" />
+        <ul v-if="showcaseRest.length" class="grid grid-cols-2 content-start gap-3 sm:gap-5">
+          <li v-for="p in showcaseRest" :key="p.id">
+            <ProductCard :product="p" :template="cardTemplate" :card-style="tokens.cardStyle" :ratio="ratio(false)" class="h-full" />
+          </li>
+        </ul>
+      </div>
+
+      <!-- Cuadrícula -->
       <ProductCollection
-        :items="template === 'wholesale' ? items.slice(0, 6) : items.slice(0, template === 'boutique' ? 5 : 10)"
+        v-else
+        :items="gridItems"
         :template="template"
-        :card-style="theme.tokens.cardStyle"
+        :card-style="tokens.cardStyle"
         :loading="status === 'pending'"
         :editorial="template === 'boutique' && kind === 'featured'"
         :eager-first="kind === 'featured' ? 2 : 0"
       />
     </div>
-  </section>
+  </SectionShell>
 </template>

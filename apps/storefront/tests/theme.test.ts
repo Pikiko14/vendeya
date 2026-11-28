@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { contrastRatio } from '@vendeya/shared';
-import { buildTheme, googleFontsHref, hexToTriplet, parseTokens } from '../utils/theme';
+import { contrastRatio, sectionPalette } from '@vendeya/shared';
+import {
+  buildTheme,
+  buildThemeCached,
+  fontStack,
+  googleFontsHref,
+  hexToTriplet,
+  parseTokens,
+  sectionBackgroundCss,
+  sectionBgClass,
+  themeAttrs,
+} from '../utils/theme';
+import { productGridClass, productImageRatio } from '../utils/layout';
 
 describe('motor de temas', () => {
   it('convierte tokens en variables CSS', () => {
@@ -48,5 +59,74 @@ describe('motor de temas', () => {
   it('hexToTriplet rechaza valores inválidos', () => {
     expect(hexToTriplet('#047857')).toBe('4 120 87');
     expect(hexToTriplet('url(x)')).toBe('0 0 0');
+  });
+});
+
+describe('tokens de diseño ampliados', () => {
+  it('usa pila con serifa para todas las fuentes SERIF_FONTS', () => {
+    for (const f of ['Lora', 'Cormorant Garamond', 'Playfair Display', 'Fraunces']) expect(fontStack(f)).toContain('serif');
+    expect(fontStack('Syne')).toContain('sans-serif');
+    expect(fontStack('Comic Sans')).toContain('"Inter"');
+  });
+
+  it('expone atributos de <html> para botones, mayúsculas y cabecera', () => {
+    const t = buildTheme({ buttonStyle: 'pill', headingCase: 'upper', headerStyle: 'split', template: 'menu' });
+    expect(themeAttrs(t.tokens)).toMatchObject({ 'data-buttons': 'pill', 'data-heading-case': 'upper', 'data-header': 'split', 'data-template': 'menu' });
+    // Datos antiguos (sin los tokens nuevos) toman los valores por defecto.
+    expect(themeAttrs(buildTheme({ template: 'grid' }).tokens)).toMatchObject({ 'data-buttons': 'rounded', 'data-heading-case': 'normal', 'data-header': 'classic' });
+  });
+
+  it('descarta valores fuera de la lista blanca en los tokens nuevos', () => {
+    const tokens = parseTokens({ buttonStyle: 'blob', pattern: 'url(x)', gridColumns: '9', imageRatio: '16/9', headerStyle: 'bold' });
+    expect(tokens.buttonStyle).toBe('rounded');
+    expect(tokens.pattern).toBe('dots');
+    expect(tokens.gridColumns).toBe('auto');
+    expect(tokens.imageRatio).toBe('auto');
+    expect(tokens.headerStyle).toBe('bold');
+  });
+
+  it('genera clases de fondo de sección con contraste AA', () => {
+    const t = buildTheme({ primary: '#a3e635', accent: '#f97316', background: '#0b0b0b', mode: 'dark' });
+    for (const bg of ['soft', 'primary', 'accent', 'dark']) expect(t.css).toContain(`.vy-bg-${bg}{`);
+    const main = t.dark;
+    for (const bg of ['soft', 'primary', 'accent', 'dark'] as const) {
+      const p = sectionPalette(main, bg)!;
+      expect(contrastRatio(p.text, p.background)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(p.onPrimary, p.primary)).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(sectionBackgroundCss(main)).not.toMatch(/[<>]/);
+  });
+
+  it('en modo automático repite los fondos de sección dentro de la media query oscura', () => {
+    const css = buildTheme({ mode: 'auto' }).css;
+    const dark = css.slice(css.indexOf('@media'));
+    expect(dark).toContain('.vy-bg-soft{');
+  });
+
+  it('mapea fondos de sección a clases seguras', () => {
+    expect(sectionBgClass('surface')).toBe('bg-surface');
+    expect(sectionBgClass('primary')).toBe('vy-bg-primary');
+    expect(sectionBgClass('default')).toBe('');
+    expect(sectionBgClass(undefined)).toBe('');
+    expect(sectionBgClass('x}body{display:none')).toBe('');
+  });
+
+  it('respeta gridColumns e imageRatio y conserva el comportamiento automático por plantilla', () => {
+    expect(productGridClass('grid', 'auto')).toContain('xl:grid-cols-5');
+    expect(productGridClass('boutique', 'auto')).toContain('lg:grid-cols-3');
+    expect(productGridClass('grid', '2')).not.toContain('lg:grid-cols-3');
+    expect(productGridClass('boutique', '4')).toContain('lg:grid-cols-4');
+    expect(productGridClass('menu', '4')).toContain('grid-cols-1');
+    expect(productImageRatio('boutique', 'auto')).toBe('3/4');
+    expect(productImageRatio('grid', 'auto')).toBe('1/1');
+    expect(productImageRatio('grid', 'portrait')).toBe('3/4');
+    expect(productImageRatio('boutique', 'landscape')).toBe('4/3');
+    expect(productImageRatio('boutique', 'square', true)).toBe('1/1');
+  });
+
+  it('memoriza el tema por contenido de los tokens', () => {
+    const a = buildThemeCached({ primary: '#111111' });
+    expect(buildThemeCached({ primary: '#111111' })).toBe(a);
+    expect(buildThemeCached({ primary: '#222222' })).not.toBe(a);
   });
 });

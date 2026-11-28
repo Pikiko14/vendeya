@@ -23,12 +23,16 @@ watch(store, (s) => s && (info.value = s));
 
 const theme = useStoreTheme();
 const isCheckout = computed(() => /\/checkout$/.test(route.path));
+// La barra de anuncio va sobre la cabecera en todo el catálogo (no en checkout ni en el estado del pedido).
+const announcement = computed(() =>
+  isCheckout.value || /\/pedido(\/|$)/.test(route.path) ? null : (store.value?.sections ?? []).find((s) => s.type === 'announcement' && s.enabled !== false && s.title),
+);
 
 useHead(() => ({
   htmlAttrs: {
     lang: 'es-CO',
     'data-mode': theme.value.mode === 'dark' ? 'dark' : undefined,
-    'data-template': theme.value.tokens.template,
+    ...themeAttrs(theme.value.tokens),
   },
   style: [{ key: 'vy-theme', textContent: theme.value.css }],
   link: theme.value.fontsHref ? [{ key: 'vy-fonts', rel: 'stylesheet', href: theme.value.fontsHref }] : [],
@@ -56,6 +60,7 @@ onMounted(() => {
 <template>
   <div v-if="store" class="flex min-h-dvh flex-col">
     <a href="#main" class="sr-only z-50 rounded-theme bg-primary px-4 py-2 text-on-primary focus:not-sr-only focus:fixed focus:left-3 focus:top-3">Saltar al contenido</a>
+    <SectionAnnouncement v-if="announcement" :section="announcement" />
     <StoreHeader :store="store" :hide-cart="isCheckout" />
     <main id="main" class="flex-1">
       <NuxtPage />

@@ -2,8 +2,10 @@
 import { money } from '~/utils/format';
 import { WEEK_ORDER, WEEKDAYS, dayLabel } from '~/utils/schedule';
 import { Clock, MapPin, Truck, Wallet, Bike, Banknote, Smartphone, Landmark, CreditCard } from 'lucide-vue-next';
+import { sectionVariant } from '@vendeya/shared';
 import type { StoreInfo, StoreSection } from '~/types/api';
 
+/** Horarios, domicilios y medios de pago. Variantes: columns (paneles), compact (resumen en una franja), cards (tarjetas con ícono destacado). */
 const props = defineProps<{ section: StoreSection; store: StoreInfo }>();
 const today = ref<number | null>(null);
 onMounted(() => (today.value = todayWeekday()));
@@ -11,16 +13,85 @@ onMounted(() => (today.value = todayWeekday()));
 const weekday = computed(() => today.value ?? todayWeekday());
 const payIcon = (code: string) => (code === 'CASH_ON_DELIVERY' ? Banknote : code === 'TRANSFER' ? Landmark : code === 'ONLINE' ? CreditCard : Smartphone);
 const hasAny = computed(() => props.store.locations.length || props.store.zones.length || props.store.paymentMethods.length);
+const variant = computed(() => sectionVariant(props.section));
+const fallbackBg = computed(() => (variant.value === 'compact' ? 'default' : 'surface'));
+const cards = computed(() => variant.value === 'cards');
+const panelClass = computed(() =>
+  cards.value ? 'rounded-theme-lg bg-bg p-d3 shadow-[0_1px_2px_rgb(0_0_0/.05),0_12px_32px_-18px_rgb(0_0_0/.3)] ring-1 ring-line/60' : 'panel',
+);
+const minCost = computed(() => (props.store.zones.length ? Math.min(...props.store.zones.map((z) => z.cost)) : 0));
+const minEta = computed(() => {
+  const etas = props.store.zones.map((z) => z.etaMinutes).filter((n): n is number => !!n);
+  return etas.length ? Math.min(...etas) : null;
+});
+const firstLocation = computed(() => props.store.locations[0]);
 </script>
 
 <template>
-  <section v-if="hasAny" id="info" class="scroll-mt-20 bg-surface py-d6" :aria-labelledby="`s-${section.id}`">
+  <SectionShell v-if="hasAny" id="info" :section="section" :fallback="fallbackBg" class="scroll-mt-20" :class="variant === 'compact' ? 'border-t border-line py-d4' : 'py-d6'">
     <div class="wrap">
-      <h2 :id="`s-${section.id}`" class="section-title mb-d3">{{ section.title || 'Información' }}</h2>
+      <!-- Resumen compacto -->
+      <template v-if="variant === 'compact'">
+        <h2 :id="`s-${section.id}`" class="section-title mb-d2 !text-xl sm:!text-2xl">{{ section.title || 'Información' }}</h2>
+        <dl class="grid gap-px overflow-hidden rounded-theme-lg border border-line bg-line sm:grid-cols-3">
+          <div v-if="firstLocation" class="flex gap-3 bg-bg p-d2">
+            <Clock class="mt-0.5 h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
+            <div class="min-w-0">
+              <dt class="text-sm font-semibold">Hoy · {{ WEEKDAYS[weekday] }}</dt>
+              <dd class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
+                <span :class="firstLocation.openNow ? 'badge-ok' : 'badge-off'">{{ firstLocation.openNow ? 'Abierto ahora' : 'Cerrado' }}</span>
+                <span class="tabular-nums">{{ dayLabel(firstLocation.schedules, weekday) }}</span>
+              </dd>
+            </div>
+          </div>
+          <div v-if="store.zones.length" class="flex gap-3 bg-bg p-d2">
+            <Truck class="mt-0.5 h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
+            <div>
+              <dt class="text-sm font-semibold">Domicilios</dt>
+              <dd class="mt-0.5 text-sm text-muted">
+                {{ minCost > 0 ? `Desde ${money(minCost)}` : 'Gratis en algunas zonas' }} · {{ store.zones.length }} {{ store.zones.length === 1 ? 'zona' : 'zonas' }}<template v-if="minEta"> · ~{{ minEta }} min</template>
+              </dd>
+            </div>
+          </div>
+          <div v-if="store.paymentMethods.length" class="flex gap-3 bg-bg p-d2">
+            <Wallet class="mt-0.5 h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
+            <div>
+              <dt class="text-sm font-semibold">Medios de pago</dt>
+              <dd class="mt-0.5 text-sm text-muted">{{ store.paymentMethods.map((p) => p.label).join(' · ') }}</dd>
+            </div>
+          </div>
+        </dl>
+        <details v-if="store.locations.length || store.zones.length" class="mt-3">
+          <summary class="inline-flex min-h-[44px] cursor-pointer list-none items-center gap-1 text-sm font-semibold text-primary-text hover:underline [&::-webkit-details-marker]:hidden">
+            Ver horarios completos y zonas de entrega
+          </summary>
+          <div class="mt-3 grid gap-d2 md:grid-cols-2">
+            <div v-for="l in store.locations" :key="l.id" class="panel">
+              <p class="font-semibold">{{ l.name }}</p>
+              <p v-if="l.address" class="mt-0.5 text-sm text-muted">{{ l.address }}<template v-if="l.neighborhood">, {{ l.neighborhood }}</template></p>
+              <dl class="mt-2 space-y-0.5 text-sm">
+                <div v-for="d in WEEK_ORDER" :key="d" class="flex justify-between gap-3 px-1 py-0.5" :class="d === weekday ? 'font-semibold text-ink' : 'text-muted'">
+                  <dt>{{ WEEKDAYS[d] }}<span v-if="d === weekday" class="sr-only"> (hoy)</span></dt>
+                  <dd class="text-right tabular-nums">{{ dayLabel(l.schedules, d) }}</dd>
+                </div>
+              </dl>
+            </div>
+            <ul v-if="store.zones.length" class="panel space-y-2 text-sm">
+              <li v-for="z in store.zones" :key="z.id" class="flex justify-between gap-3">
+                <span><span class="font-semibold">{{ z.name }}</span><span v-if="z.neighborhoods.length" class="block text-muted">{{ z.neighborhoods.join(' · ') }}</span></span>
+                <span class="font-bold tabular-nums">{{ z.cost > 0 ? money(z.cost) : 'Gratis' }}</span>
+              </li>
+            </ul>
+          </div>
+        </details>
+      </template>
+
+      <template v-else>
+      <h2 :id="`s-${section.id}`" class="section-title mb-d3" :class="cards && 'text-center'">{{ section.title || 'Información' }}</h2>
       <div class="grid gap-d2 lg:grid-cols-3">
         <!-- Horarios por sede -->
-        <div v-if="store.locations.length" class="panel">
-          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><Clock class="h-5 w-5 text-primary-text" aria-hidden="true" /> Horarios</h3>
+        <div v-if="store.locations.length" :class="panelClass">
+          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><span :class="cards && 'vy-ico'"><Clock class="h-5 w-5" :class="!cards && 'text-primary-text'" aria-hidden="true" /></span> Horarios</h3>
           <div v-for="l in store.locations" :key="l.id" class="mb-4 last:mb-0">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <p class="font-semibold">{{ l.name }}</p>
@@ -45,8 +116,8 @@ const hasAny = computed(() => props.store.locations.length || props.store.zones.
         </div>
 
         <!-- Zonas de entrega -->
-        <div v-if="store.zones.length" class="panel">
-          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><Truck class="h-5 w-5 text-primary-text" aria-hidden="true" /> Domicilios</h3>
+        <div v-if="store.zones.length" :class="panelClass">
+          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><span :class="cards && 'vy-ico'"><Truck class="h-5 w-5" :class="!cards && 'text-primary-text'" aria-hidden="true" /></span> Domicilios</h3>
           <ul class="space-y-3">
             <li v-for="z in store.zones" :key="z.id" class="rounded-theme border border-line p-3">
               <div class="flex items-start justify-between gap-2">
@@ -64,8 +135,8 @@ const hasAny = computed(() => props.store.locations.length || props.store.zones.
         </div>
 
         <!-- Métodos de pago -->
-        <div v-if="store.paymentMethods.length" class="panel">
-          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><Wallet class="h-5 w-5 text-primary-text" aria-hidden="true" /> Medios de pago</h3>
+        <div v-if="store.paymentMethods.length" :class="panelClass">
+          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><span :class="cards && 'vy-ico'"><Wallet class="h-5 w-5" :class="!cards && 'text-primary-text'" aria-hidden="true" /></span> Medios de pago</h3>
           <ul class="space-y-2">
             <li v-for="p in store.paymentMethods" :key="p.code" class="flex items-center gap-3 rounded-theme bg-surface px-3 py-2.5">
               <span class="flex h-9 w-9 items-center justify-center rounded-full bg-primary-soft text-primary-text">
@@ -77,6 +148,20 @@ const hasAny = computed(() => props.store.locations.length || props.store.zones.
           <p class="mt-3 text-sm text-muted">Los datos para pagar aparecen al confirmar tu pedido.</p>
         </div>
       </div>
+      </template>
     </div>
-  </section>
+  </SectionShell>
 </template>
+
+<style scoped>
+.vy-ico {
+  display: inline-flex;
+  height: 2.5rem;
+  width: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: rgb(var(--c-primary));
+  color: rgb(var(--c-on-primary));
+}
+</style>

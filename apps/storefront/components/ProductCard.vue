@@ -1,11 +1,13 @@
 <script setup lang="ts">
+// Plantillas: "menu" = fila horizontal con imagen a la derecha; resto = tarjeta vertical (grid/boutique).
+// Sin comentarios en la raíz del template: en desarrollo convertirían el componente en fragmento y se perderían los atributos heredados (class).
 import { money } from '~/utils/format';
 import { Plus, Loader2, ChevronRight } from 'lucide-vue-next';
 import type { ProductCard } from '~/types/api';
 
 const props = withDefaults(
-  defineProps<{ product: ProductCard; template?: string; cardStyle?: string; eager?: boolean; feature?: boolean }>(),
-  { template: 'grid', cardStyle: 'shadow', eager: false, feature: false },
+  defineProps<{ product: ProductCard; template?: string; cardStyle?: string; eager?: boolean; feature?: boolean; ratio?: string }>(),
+  { template: 'grid', cardStyle: 'shadow', eager: false, feature: false, ratio: undefined },
 );
 
 const { to } = useStoreLinks();
@@ -13,14 +15,13 @@ const { quickAdd, busy } = useQuickAdd();
 const href = computed(() => to(`/p/${props.product.slug}`));
 const soldOut = computed(() => props.product.availability === 'SOLD_OUT');
 const full = computed(() => props.cardStyle === 'full-image');
-const ratio = computed(() => (props.template === 'boutique' ? (props.feature ? '4/5' : '3/4') : '1/1'));
+const ratio = computed(() => props.ratio || productImageRatio(props.template, 'auto', props.feature));
 const sizes = computed(() => (props.template === 'boutique' ? '(max-width: 640px) 50vw, 33vw' : '(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw'));
 const cardClass = computed(() => `card-${props.cardStyle}`);
 const addLabel = computed(() => (props.product.hasVariants ? `Ver opciones de ${props.product.name}` : `Agregar ${props.product.name} al carrito`));
 </script>
 
 <template>
-  <!-- Menú (restaurante): fila horizontal con imagen a la derecha -->
   <article v-if="template === 'menu'" :class="cardClass" class="group !flex-row items-stretch gap-3 p-3">
     <NuxtLink :to="href" class="flex min-w-0 flex-1 flex-col justify-between gap-2 rounded-theme-sm focus-visible:outline-offset-4">
       <div>
@@ -50,7 +51,7 @@ const addLabel = computed(() => (props.product.hasVariants ? `Ver opciones de ${
     </div>
   </article>
 
-  <!-- Grid / Boutique -->
+
   <article v-else :class="cardClass" class="group">
     <div class="relative">
       <NuxtLink :to="href" class="block" :aria-label="product.name">
@@ -99,7 +100,7 @@ const addLabel = computed(() => (props.product.hasVariants ? `Ver opciones de ${
     </div>
     <NuxtLink v-if="!full" :to="href" class="flex flex-1 flex-col gap-1" :class="cardStyle === 'minimal' ? 'px-0.5 pt-2.5' : 'p-3'">
       <p v-if="product.brand && template === 'boutique'" class="text-[11px] font-medium uppercase tracking-[.14em] text-muted">{{ product.brand }}</p>
-      <h3 class="line-clamp-2 font-heading font-semibold leading-snug text-ink" :class="template === 'boutique' ? 'text-base sm:text-lg' : 'text-sm sm:text-[15px]'">{{ product.name }}</h3>
+      <h3 class="line-clamp-2 font-heading font-semibold leading-snug text-ink" :class="feature ? 'text-lg sm:text-2xl' : template === 'boutique' ? 'text-base sm:text-lg' : 'text-sm sm:text-[15px]'">{{ product.name }}</h3>
       <PriceTag class="mt-auto pt-1" :price="product.price" :compare-at="product.compareAtPrice" :from="product.hasVariants" :size="template === 'boutique' ? 'md' : 'sm'" />
     </NuxtLink>
     <span v-else class="sr-only">{{ product.name }}, {{ money(product.price) }}</span>

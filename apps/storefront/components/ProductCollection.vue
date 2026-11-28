@@ -6,17 +6,11 @@ const props = withDefaults(
   { template: 'grid', cardStyle: 'shadow', loading: false, skeletons: 8, editorial: false, eagerFirst: 0 },
 );
 
-const gridClass = computed(() => {
-  switch (props.template) {
-    case 'boutique':
-      return 'grid grid-cols-2 gap-x-3 gap-y-8 sm:gap-x-5 lg:grid-cols-3';
-    case 'menu':
-      return 'grid grid-cols-1 gap-3 md:grid-cols-2';
-    default:
-      return 'grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5';
-  }
-});
-const skeletonRatio = computed(() => (props.template === 'boutique' ? 'aspect-[3/4]' : 'aspect-square'));
+const theme = useStoreTheme();
+// gridColumns / imageRatio en 'auto' conservan el comportamiento histórico de cada plantilla.
+const gridClass = computed(() => productGridClass(props.template, theme.value.tokens.gridColumns));
+const ratioFor = (feature: boolean) => productImageRatio(props.template, theme.value.tokens.imageRatio, feature);
+const skeletonRatio = computed(() => ratioFor(false));
 </script>
 
 <template>
@@ -37,7 +31,7 @@ const skeletonRatio = computed(() => (props.template === 'boutique' ? 'aspect-[3
             <div class="skeleton h-24 w-24" />
           </template>
           <template v-else>
-            <div class="skeleton w-full" :class="skeletonRatio" />
+            <div class="skeleton w-full" :style="{ aspectRatio: skeletonRatio }" />
             <div class="skeleton h-3.5 w-3/4" />
             <div class="skeleton h-3.5 w-1/3" />
           </template>
@@ -57,7 +51,7 @@ const skeletonRatio = computed(() => (props.template === 'boutique' ? 'aspect-[3
           class="animate-fade-up"
           :class="editorial && template === 'boutique' && i === 0 ? 'col-span-2 lg:row-span-2' : ''"
         >
-          <ProductCard :product="p" :template="template" :card-style="cardStyle" :eager="i < eagerFirst" :feature="editorial && i === 0" class="h-full" />
+          <ProductCard :product="p" :template="template" :card-style="cardStyle" :eager="i < eagerFirst" :feature="editorial && i === 0" :ratio="ratioFor(editorial && i === 0)" class="h-full" />
         </li>
       </ul>
     </template>

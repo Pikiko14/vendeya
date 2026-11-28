@@ -6,7 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { DEFAULT_SECTIONS, slugify, themeTokensSchema } from '@vendeya/shared';
+import { initialDesign, slugify } from '@vendeya/shared';
 import * as argon2 from 'argon2';
 import { authenticator } from 'otplib';
 import QRCode from 'qrcode';
@@ -90,8 +90,10 @@ export class AuthService {
       });
       await tx.merchantCounter.create({ data: { merchantId: merchant.id } });
       await tx.priceList.create({ data: { merchantId: merchant.id, name: 'Público', code: 'PUBLIC', isDefault: true } });
-      await tx.storeTheme.create({ data: { merchantId: merchant.id, tokens: themeTokensSchema.parse({}) } });
-      await tx.storePage.create({ data: { merchantId: merchant.id, sections: DEFAULT_SECTIONS } });
+      // Diseño inicial: plantilla recomendada para su tipo de negocio (la puede cambiar en el panel).
+      const design = initialDesign(merchant.businessType);
+      await tx.storeTheme.create({ data: { merchantId: merchant.id, tokens: design.tokens } });
+      await tx.storePage.create({ data: { merchantId: merchant.id, sections: design.sections } });
       await tx.channel.create({ data: { merchantId: merchant.id, type: 'WEBCHAT', provider: 'WEB', name: 'Chat web', status: 'CONNECTED' } });
       return { user, merchant };
     });

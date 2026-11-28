@@ -6,7 +6,8 @@ const store = useStoreInfo();
 const canonical = useCanonical('');
 
 const sections = computed<StoreSection[]>(() => {
-  const list = (store.value?.sections ?? []).filter((s) => s.enabled !== false);
+  // El anuncio se dibuja sobre la cabecera (layout de la tienda), no entre las secciones.
+  const list = (store.value?.sections ?? []).filter((s) => s.enabled !== false && s.type !== 'announcement');
   if (!list.length) return [{ id: 'hero', type: 'hero' }, { id: 'products', type: 'products' }, { id: 'info', type: 'info' }];
   // Siempre debe existir el listado de productos (el botón del banner apunta a #productos).
   return list.some((s) => s.type === 'products') ? list : [...list, { id: 'products', type: 'products' }];
@@ -62,6 +63,11 @@ useJsonLd(() => ({
       <SectionTestimonials v-else-if="sec.type === 'testimonials'" :section="sec" />
       <SectionInfo v-else-if="sec.type === 'info'" :section="sec" :store="store" />
       <SectionFaq v-else-if="sec.type === 'faq'" :section="sec" />
+      <SectionBanner v-else-if="sec.type === 'banner'" :section="sec" :store="store" />
+      <SectionBenefits v-else-if="sec.type === 'benefits'" :section="sec" />
+      <SectionGallery v-else-if="sec.type === 'gallery'" :section="sec" />
+      <SectionBrands v-else-if="sec.type === 'brands'" :section="sec" />
+      <SectionWhatsapp v-else-if="sec.type === 'whatsapp'" :section="sec" :store="store" />
     </template>
   </div>
 </template>

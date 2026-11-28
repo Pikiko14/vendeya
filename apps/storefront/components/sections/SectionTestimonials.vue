@@ -1,31 +1,84 @@
 <script setup lang="ts">
 import { initials } from '~/utils/availability';
 import { Quote, Star } from 'lucide-vue-next';
+import { sectionVariant } from '@vendeya/shared';
 import type { StoreSection } from '~/types/api';
 
-defineProps<{ section: StoreSection }>();
+/**
+ * Testimonios reales del comercio (si no hay, la sección no se muestra).
+ * Variantes: cards (tarjetas con estrellas), quote (cita grande protagonista), grid (muro de reseñas).
+ */
+const props = defineProps<{ section: StoreSection }>();
+const variant = computed(() => sectionVariant(props.section));
+const items = computed(() => props.section.items ?? []);
+const title = computed(() => props.section.title || 'Lo que dicen nuestros clientes');
 </script>
 
 <template>
-  <section v-if="section.items?.length" class="py-d4" :aria-labelledby="`s-${section.id}`">
+  <SectionShell v-if="items.length" :section="section" class="py-d4" :class="(section.background ?? 'default') !== 'default' && 'py-d6'">
     <div class="wrap">
-      <h2 :id="`s-${section.id}`" class="section-title mb-d2">{{ section.title || 'Lo que dicen nuestros clientes' }}</h2>
-      <ul class="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-3">
-        <li v-for="(t, i) in section.items" :key="i" class="w-[82%] shrink-0 snap-center sm:w-auto">
-          <figure class="relative h-full rounded-theme-lg bg-surface p-d3">
-            <Quote class="absolute right-4 top-4 h-8 w-8 text-primary/15" aria-hidden="true" />
-            <div class="mb-2 flex gap-0.5 text-accent" aria-label="5 de 5 estrellas">
-              <Star v-for="n in 5" :key="n" class="h-4 w-4 fill-current" aria-hidden="true" />
-            </div>
-            <p class="font-heading text-lg font-semibold leading-snug">{{ t.title }}</p>
-            <blockquote v-if="t.body" class="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-muted">{{ t.body }}</blockquote>
-            <figcaption v-if="t.author" class="mt-4 flex items-center gap-2 text-sm font-semibold">
-              <span class="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-xs text-on-primary" aria-hidden="true">{{ initials(t.author) }}</span>
-              {{ t.author }}
-            </figcaption>
-          </figure>
-        </li>
-      </ul>
+      <!-- Cita protagonista -->
+      <template v-if="variant === 'quote'">
+        <h2 :id="`s-${section.id}`" class="vy-eyebrow mb-d2 text-center text-muted">{{ title }}</h2>
+        <ScrollRow :label="title" :edge="false">
+          <li v-for="(t, i) in items" :key="i" class="w-full shrink-0">
+            <figure class="mx-auto max-w-3xl px-2 text-center sm:px-12">
+              <Quote class="mx-auto mb-4 h-10 w-10 text-primary-text opacity-60" aria-hidden="true" />
+              <blockquote>
+                <p class="font-heading text-2xl font-semibold leading-snug sm:text-4xl">“{{ t.title }}”</p>
+                <p v-if="t.body" class="mx-auto mt-4 max-w-2xl whitespace-pre-line text-base leading-relaxed text-muted sm:text-lg">{{ t.body }}</p>
+              </blockquote>
+              <figcaption v-if="t.author" class="mt-6 inline-flex items-center gap-3 text-sm font-semibold">
+                <span class="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-xs text-on-primary" aria-hidden="true">{{ initials(t.author) }}</span>
+                {{ t.author }}
+              </figcaption>
+              <p v-if="items.length > 1" class="mt-4 text-xs tabular-nums text-muted">{{ i + 1 }} / {{ items.length }}</p>
+            </figure>
+          </li>
+        </ScrollRow>
+      </template>
+
+      <!-- Muro (columnas tipo mampostería) -->
+      <template v-else-if="variant === 'grid'">
+        <h2 :id="`s-${section.id}`" class="section-title mb-d3">{{ title }}</h2>
+        <ul class="columns-1 gap-4 sm:columns-2 lg:columns-3">
+          <li v-for="(t, i) in items" :key="i" class="mb-4 break-inside-avoid">
+            <figure class="rounded-theme-lg border border-line bg-bg p-d2">
+              <blockquote>
+                <p class="font-semibold leading-snug">{{ t.title }}</p>
+                <p v-if="t.body" class="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-muted">{{ t.body }}</p>
+              </blockquote>
+              <figcaption v-if="t.author" class="mt-4 flex items-center gap-2 border-t border-line pt-3 text-sm font-medium">
+                <span class="flex h-8 w-8 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary-text" aria-hidden="true">{{ initials(t.author) }}</span>
+                {{ t.author }}
+              </figcaption>
+            </figure>
+          </li>
+        </ul>
+      </template>
+
+      <!-- Tarjetas -->
+      <template v-else>
+        <h2 :id="`s-${section.id}`" class="section-title mb-d2">{{ title }}</h2>
+        <ul class="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-3">
+          <li v-for="(t, i) in items" :key="i" class="w-[82%] shrink-0 snap-center sm:w-auto">
+            <figure class="relative h-full rounded-theme-lg bg-surface p-d3">
+              <Quote class="absolute right-4 top-4 h-8 w-8 text-primary/15" aria-hidden="true" />
+              <div class="mb-2 flex gap-0.5 text-accent" role="img" aria-label="5 de 5 estrellas">
+                <Star v-for="n in 5" :key="n" class="h-4 w-4 fill-current" aria-hidden="true" />
+              </div>
+              <blockquote>
+                <p class="font-heading text-lg font-semibold leading-snug">{{ t.title }}</p>
+                <p v-if="t.body" class="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-muted">{{ t.body }}</p>
+              </blockquote>
+              <figcaption v-if="t.author" class="mt-4 flex items-center gap-2 text-sm font-semibold">
+                <span class="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-xs text-on-primary" aria-hidden="true">{{ initials(t.author) }}</span>
+                {{ t.author }}
+              </figcaption>
+            </figure>
+          </li>
+        </ul>
+      </template>
     </div>
-  </section>
+  </SectionShell>
 </template>

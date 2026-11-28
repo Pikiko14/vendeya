@@ -28,6 +28,7 @@ con adaptador simulado y real: Meta Cloud API, Turnstile, pasarela de pagos (Wom
 Decisiones clave:
 * **Multi-tenant doble barrera**: extensión de Prisma que inyecta `merchantId` del token + Row Level Security de PostgreSQL con el rol `vendeya_app` (sin BYPASSRLS). Procesos de sistema usan el rol `vendeya_system` de forma explícita.
 * **Nunca vender lo que no hay**: UPDATE condicional en transacción + CHECK constraints + kardex inmutable.
+* **60 plantillas de tienda** (`packages/shared/src/templates.ts`) en 17 rubros: cada una es solo datos (tokens + secciones con variante y fondo), validados con Zod. El comercio elige una en *Tienda → Diseño*, conserva si quiere sus colores y contenido, y luego personaliza colores, logo, tipografías, cabecera, botones y secciones (15 tipos con varias variantes cada uno). Las tiendas nuevas arrancan con la plantilla de su tipo de negocio.
 * **IA generativa solo en Distribuidor**; Emprendedor y Pro usan el asistente básico por reglas (costo $0).
 
 ## Correr en local

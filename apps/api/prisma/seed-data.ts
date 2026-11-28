@@ -1,6 +1,6 @@
 /* eslint-disable no-console */
 import type { PrismaClient } from '@prisma/client';
-import { DEFAULT_SECTIONS, themeTokensSchema } from '@vendeya/shared';
+import { applyTemplate, DEFAULT_SECTIONS, findTemplate, themeTokensSchema, type StoreSection } from '@vendeya/shared';
 import * as argon2 from 'argon2';
 import { seedCatalog } from './seed-catalog';
 
@@ -16,7 +16,8 @@ type DemoMerchant = {
   staff: Array<{ email: string; name: string; role: string; allLocations?: boolean }>;
   locations: Array<{ name: string; type: string; address: string; neighborhood: string; lat: number; lng: number; sellsToPublic: boolean }>;
   zones: Array<{ name: string; neighborhoods: string[]; cost: number; minOrder: number; etaMinutes: number }>;
-  theme: Record<string, unknown>;
+  /** Plantilla del catálogo (packages/shared/src/templates.ts). */
+  template: string;
   hours: [number, number];
   paymentMethods: Array<Record<string, unknown>>;
 };
@@ -41,7 +42,7 @@ export const DEMO_MERCHANTS: DemoMerchant[] = [
       { name: 'Chapinero y Teusaquillo', neighborhoods: ['Chapinero', 'Teusaquillo', 'Galerías', 'La Soledad'], cost: 8000, minOrder: 50000, etaMinutes: 120 },
       { name: 'Norte', neighborhoods: ['Usaquén', 'Cedritos', 'Santa Bárbara', 'Chicó'], cost: 10000, minOrder: 60000, etaMinutes: 150 },
     ],
-    theme: { template: 'boutique', primary: '#1f2937', accent: '#e11d48', fontHeading: 'Fraunces', fontBody: 'DM Sans', cardStyle: 'full-image', radius: 4 },
+    template: 'atelier',
     hours: [10 * 60, 20 * 60],
     paymentMethods: [
       { code: 'BRE_B', enabled: true, accountName: 'Moda Andina SAS', accountKey: '@modaandina' },
@@ -64,7 +65,7 @@ export const DEMO_MERCHANTS: DemoMerchant[] = [
       { name: 'Laureles - Estadio', neighborhoods: ['Laureles', 'Estadio', 'Conquistadores', 'Carlos E. Restrepo'], cost: 4000, minOrder: 20000, etaMinutes: 40 },
       { name: 'Belén', neighborhoods: ['Belén', 'La Mota', 'Los Alpes'], cost: 6000, minOrder: 30000, etaMinutes: 55 },
     ],
-    theme: { template: 'menu', primary: '#b45309', accent: '#16a34a', fontHeading: 'Sora', fontBody: 'Inter', cardStyle: 'border', radius: 16 },
+    template: 'sabor-casero',
     hours: [11 * 60, 22 * 60],
     paymentMethods: [
       { code: 'NEQUI', enabled: true, accountName: 'Sabor Paisa', accountKey: '3104567890' },
@@ -93,7 +94,7 @@ export const DEMO_MERCHANTS: DemoMerchant[] = [
       { name: 'Sur de Cali', neighborhoods: ['El Lido', 'Tequendama', 'Ciudad Jardín', 'Pance', 'El Ingenio'], cost: 0, minOrder: 150000, etaMinutes: 1440 },
       { name: 'Centro y Norte', neighborhoods: ['San Fernando', 'Granada', 'Centenario', 'La Flora'], cost: 5000, minOrder: 200000, etaMinutes: 1440 },
     ],
-    theme: { template: 'wholesale', primary: '#047857', accent: '#f59e0b', fontHeading: 'Space Grotesk', fontBody: 'Inter', cardStyle: 'border', radius: 8, density: 'compact' },
+    template: 'express',
     hours: [6 * 60, 17 * 60],
     paymentMethods: [
       { code: 'BRE_B', enabled: true, accountName: 'El Surtidor SAS', accountKey: '@elsurtidor' },
@@ -140,11 +141,7 @@ export async function seedDemo(sys: PrismaClient) {
       data: { merchantId: merchant.id, planId: plan.id, currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000) },
     });
     await sys.merchantCounter.create({ data: { merchantId: merchant.id } });
-    await sys.storeTheme.create({ data: { merchantId: merchant.id, tokens: themeTokensSchema.parse(d.theme) } });
-    await sys.storePage.create({
-      data: {
-        merchantId: merchant.id,
-        sections: [
+    const baseSections: StoreSection[] = [
           { id: 'hero', type: 'hero', enabled: true, title: d.name, subtitle: heroSubtitle(d.businessType) },
           ...DEFAULT_SECTIONS.filter((s) => s.type !== 'hero'),
           {
@@ -167,9 +164,11 @@ export async function seedDemo(sys: PrismaClient) {
               { title: '¿Cómo pago?', body: 'Aceptamos Bre-B, Nequi y contraentrega.' },
             ],
           },
-        ] as never,
-      },
-    });
+        ];
+    // Demo: plantilla del catálogo conservando el contenido de ejemplo de la tienda.
+    const design = applyTemplate(findTemplate(d.template)!, { tokens: themeTokensSchema.parse({}), sections: baseSections }, { keepContent: true });
+    await sys.storeTheme.create({ data: { merchantId: merchant.id, tokens: design.tokens } });
+    await sys.storePage.create({ data: { merchantId: merchant.id, sections: design.sections as never } });
     const locations = [];
     for (const l of d.locations) {
       const loc = await sys.location.create({ data: { ...l, merchantId: merchant.id, city: d.city, phone: '6012345678' } });

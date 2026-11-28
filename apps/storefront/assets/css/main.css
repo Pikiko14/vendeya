@@ -104,6 +104,44 @@
   }
 }
 
+/* ───────────── Tokens de diseño aplicados por atributos de <html> (utils/theme.ts → themeAttrs) ───────────── */
+
+/* Estilo de botones (buttonStyle) */
+:root[data-buttons='pill'] :is(.btn, .btn-primary, .btn-accent, .btn-ghost, .btn-outline, .btn-whatsapp) { border-radius: 9999px; }
+:root[data-buttons='square'] :is(.btn, .btn-primary, .btn-accent, .btn-ghost, .btn-outline, .btn-whatsapp) { border-radius: 0; }
+:root[data-buttons='outline'] .btn-primary {
+  background-color: transparent;
+  color: rgb(var(--c-primary-text));
+  box-shadow: inset 0 0 0 2px rgb(var(--c-primary));
+}
+:root[data-buttons='outline'] .btn-primary:hover:not(:disabled) {
+  background-color: rgb(var(--c-primary));
+  color: rgb(var(--c-on-primary));
+  filter: none;
+}
+:root[data-buttons='square'] .chip, :root[data-buttons='square'] .vy-pill { border-radius: 0; }
+:root[data-buttons='outline'] .btn-accent { background-color: transparent; color: rgb(var(--c-text)); box-shadow: inset 0 0 0 2px rgb(var(--c-accent)); }
+
+/* Mayúsculas en títulos (headingCase) */
+:root[data-heading-case='upper'] :is(h1, h2, .section-title, .vy-eyebrow) {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+:root[data-heading-case='upper'] h1 { letter-spacing: 0.02em; }
+
+/* Etiqueta pequeña sobre los títulos */
+.vy-eyebrow {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+/* Carrusel: desplazamiento por teclado con foco visible y sin barra */
+.vy-track { scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+.vy-track::-webkit-scrollbar { display: none; }
+.vy-track > * { scroll-snap-align: start; }
+
 /* View Transitions */
 ::view-transition-old(root),
 ::view-transition-new(root) {

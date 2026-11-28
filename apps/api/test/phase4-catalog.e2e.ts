@@ -45,6 +45,32 @@ describe('Fase 4 — disponibilidad, búsqueda, tema y catálogo público', () =
     await http.put('/api/store/page').set(auth(a.token)).send({ sections: [{ id: 'hero', type: 'hero', title: '<b>Hola</b>' }, { id: 'p', type: 'products' }] }).expect(200);
   });
 
+  it('plantillas: cualquiera de las 50+ se guarda tal cual; variantes, íconos e imágenes de galería validados', async () => {
+    const { STORE_TEMPLATES, applyTemplate, themeTokensSchema } = await import('@vendeya/shared');
+    expect(STORE_TEMPLATES.length).toBeGreaterThan(50);
+    for (const t of [STORE_TEMPLATES[0]!, STORE_TEMPLATES[10]!, STORE_TEMPLATES[STORE_TEMPLATES.length - 1]!]) {
+      const d = applyTemplate(t, { tokens: themeTokensSchema.parse({}), sections: [] });
+      await http.put('/api/store/theme').set(auth(a.token)).send(d.tokens).expect(200);
+      const r = await http.put('/api/store/page').set(auth(a.token)).send({ sections: d.sections }).expect(200);
+      expect(r.body.sections.map((s: { type: string }) => s.type)).toEqual(d.sections.map((s) => (s as { type: string }).type));
+    }
+    const bad = (sections: unknown[]) => http.put('/api/store/page').set(auth(a.token)).send({ sections }).expect(400);
+    await bad([{ id: 'hero', type: 'hero', variant: 'mosaic' }]);
+    await bad([{ id: 'b', type: 'benefits', items: [{ title: 'x', icon: 'javascript:alert(1)' }] }]);
+    await bad([{ id: 'g', type: 'gallery', items: [{ title: 'x', mediaKey: "m/00000000-0000-0000-0000-000000000000/store/x.webp" }] }]);
+    await bad([{ id: 'g', type: 'gallery', items: [{ title: 'x', mediaKey: 'https://evil.example/x.png' }] }]);
+    await bad([{ id: 'h', type: 'hero', background: 'url(x)' }]);
+    const own = `m/${a.merchantId}/store/foto.webp`;
+    const ok = await http
+      .put('/api/store/page')
+      .set(auth(a.token))
+      .send({ sections: [{ id: 'g', type: 'gallery', variant: 'mosaic', background: 'dark', items: [{ title: 'Foto', mediaKey: own }] }, { id: 'p', type: 'products' }] })
+      .expect(200);
+    // La clave interna se firma como URL temporal para mostrarla.
+    expect(ok.body.sections[0].items[0].mediaUrl).toBeTruthy();
+    await http.put('/api/store/theme').set(auth(a.token)).send({ template: 'wholesale', primary: '#fde047', fontHeading: 'Sora' }).expect(200);
+  });
+
   it('catálogo público: datos públicos, sin costos ni stock exacto, sin productos ocultos', async () => {
     const info = await http.get(`/api/public/stores/${slug}`).expect(200);
     expect(info.body.theme.tokens.template).toBe('wholesale');

@@ -1,4 +1,13 @@
-import { THEME_FONTS, contrastRatio, derivePalette, themeTokensSchema, type ThemeTokens } from '@vendeya/shared';
+import {
+  SERIF_FONTS,
+  THEME_FONTS,
+  contrastRatio,
+  derivePalette,
+  sectionPalette,
+  themeTokensSchema,
+  type SectionBackground,
+  type ThemeTokens,
+} from '@vendeya/shared';
 
 /**
  * Motor de temas: convierte tokens validados → variables CSS.
@@ -11,7 +20,7 @@ export type Palette = ReturnType<typeof derivePalette>;
 
 const DEFAULTS: ThemeTokens = themeTokensSchema.parse({});
 const HEX = /^#[0-9a-fA-F]{6}$/;
-const SERIF = new Set(['Fraunces', 'Playfair Display']);
+const SERIF = new Set<string>(SERIF_FONTS);
 
 export function parseTokens(raw: unknown): ThemeTokens {
   const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
@@ -81,6 +90,42 @@ export function shapeVars(tokens: ThemeTokens): Record<string, string> {
   };
 }
 
+const block = (vars: Record<string, string>) =>
+  Object.entries(vars)
+    .map(([k, v]) => `${k}:${v}`)
+    .join(';');
+
+/** Fondos de sección con paleta propia (clases .vy-bg-* generadas en el CSS del tema). */
+export const BRAND_BACKGROUNDS = ['soft', 'primary', 'accent', 'dark'] as const satisfies readonly SectionBackground[];
+
+/**
+ * Reglas CSS de los fondos de sección: cada clase redefine TODAS las variables de color con la
+ * paleta AA de ese fondo (sectionPalette), así textos, bordes y botones internos se adaptan solos.
+ */
+export function sectionBackgroundCss(main: Palette): string {
+  return BRAND_BACKGROUNDS.map((bg) => {
+    const p = sectionPalette(main, bg);
+    return p ? `.vy-bg-${bg}{${block(paletteVars(p))};background-color:rgb(var(--c-bg));color:rgb(var(--c-text))}` : '';
+  }).join('');
+}
+
+/** Clase de fondo de una sección ('default' = sin clase, 'surface' = superficie del tema). */
+export function sectionBgClass(bg: string | null | undefined): string {
+  if (bg === 'surface') return 'bg-surface';
+  return (BRAND_BACKGROUNDS as readonly string[]).includes(bg ?? '') ? `vy-bg-${bg}` : '';
+}
+
+/** Atributos de <html> que activan estilos por token (botones, mayúsculas, cabecera, plantilla). */
+export function themeAttrs(tokens: ThemeTokens): Record<string, string> {
+  return {
+    'data-template': tokens.template,
+    'data-buttons': tokens.buttonStyle,
+    'data-heading-case': tokens.headingCase,
+    'data-header': tokens.headerStyle,
+    'data-card': tokens.cardStyle,
+  };
+}
+
 export interface ThemeOutput {
   tokens: ThemeTokens;
   light: Palette;
@@ -92,11 +137,6 @@ export interface ThemeOutput {
   mode: ThemeTokens['mode'];
 }
 
-const block = (vars: Record<string, string>) =>
-  Object.entries(vars)
-    .map(([k, v]) => `${k}:${v}`)
-    .join(';');
-
 export function buildTheme(rawTokens: unknown): ThemeOutput {
   const tokens = parseTokens(rawTokens);
   const light = derivePalette({ ...tokens, mode: 'light' });
@@ -105,8 +145,9 @@ export function buildTheme(rawTokens: unknown): ThemeOutput {
   const main = tokens.mode === 'dark' ? dark : light;
   const vars = { ...base, ...paletteVars(main) };
   let css = `:root{${block(vars)};color-scheme:${tokens.mode === 'dark' ? 'dark' : 'light'}}`;
+  css += sectionBackgroundCss(main);
   if (tokens.mode === 'auto') {
-    css += `@media (prefers-color-scheme: dark){:root{${block(paletteVars(dark))};color-scheme:dark}}`;
+    css += `@media (prefers-color-scheme: dark){:root{${block(paletteVars(dark))};color-scheme:dark}${sectionBackgroundCss(dark)}}`;
   }
   return { tokens, light, dark, vars, css, fontsHref: googleFontsHref(tokens), mode: tokens.mode };
 }
@@ -117,4 +158,20 @@ export function googleFontsHref(tokens: Pick<ThemeTokens, 'fontHeading' | 'fontB
   if (!fonts.length) return null;
   const families = fonts.map((f) => `family=${f.replace(/ /g, '+')}:wght@400;500;600;700`).join('&');
   return `https://fonts.googleapis.com/css2?${families}&display=swap`;
+}
+
+/** Memo de buildTheme (función pura): evita recalcular la paleta en cada componente que la usa. */
+let memoKey = '';
+let memoValue: ThemeOutput | null = null;
+export function buildThemeCached(rawTokens: unknown): ThemeOutput {
+  let key: string;
+  try {
+    key = JSON.stringify(rawTokens ?? null);
+  } catch {
+    return buildTheme(rawTokens);
+  }
+  if (memoValue && key === memoKey) return memoValue;
+  memoValue = buildTheme(rawTokens);
+  memoKey = key;
+  return memoValue;
 }
