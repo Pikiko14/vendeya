@@ -1,0 +1,13 @@
+import type { Worker } from 'bullmq';
+import type { redisConnection } from '../common/queues';
+
+/** Extensiones del worker que agregan las fases posteriores (campañas, reportes, IA). */
+export interface WorkerExtension {
+  workers(connection: ReturnType<typeof redisConnection>): Worker[];
+  nightly?(): Promise<void>;
+  every5min?(): Promise<void>;
+  monthly?(): Promise<void>;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const WORKER_EXTENSIONS: any[] = [];

@@ -1,0 +1,14 @@
+{
+  "name": "@vendeya/worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Worker de VendeYa: colas BullMQ y tareas programadas (reutiliza los módulos del API)",
+  "main": "src/main.js",
+  "scripts": {
+    "build": "echo \"El worker usa el build de @vendeya/api\"",
+    "start": "node src/main.js",
+    "lint": "node --check src/main.js",
+    "test": "node --check src/main.js"
+  },
+  "dependencies": { "@vendeya/api": "workspace:*" }
+}

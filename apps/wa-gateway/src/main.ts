@@ -1,0 +1,90 @@
+import 'reflect-metadata';
+import { Injectable, Logger, Module, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { Queue, Worker } from 'bullmq';
+import Redis from 'ioredis';
+import { createServer } from 'node:http';
+import { BaileysSessions, GatewayEvent, Hooks, SessionProvider, SimulatedSessions } from './sessions';
+import { sign, verify, type SignedEnvelope } from './security';
+
+type Command =
+  | { type: 'connect' | 'disconnect' | 'logout'; merchantId: string; channelId: string }
+  | { type: 'send'; merchantId: string; channelId: string; to: string; text: string; actions: Array<{ id: string; title: string; description?: string }>; messageId: string };
+
+function connection() {
+  const u = new URL(process.env.REDIS_URL ?? 'redis://127.0.0.1:6379');
+  return { host: u.hostname, port: Number(u.port || 6379), password: u.password ? decodeURIComponent(u.password) : undefined, maxRetriesPerRequest: null as null };
+}
+
+/**
+ * wa-gateway: sesiones de Baileys aisladas del API, SIN acceso a la base de datos.
+ * Se comunica con el API solo por colas de Redis con mensajes firmados (HMAC).
+ */
+@Injectable()
+class GatewayService implements OnModuleInit, OnApplicationShutdown {
+  private readonly logger = new Logger('WaGateway');
+  private readonly redis = new Redis(connection());
+  private readonly events = new Queue('wa-gateway-events', { connection: connection(), defaultJobOptions: { removeOnComplete: 1000, removeOnFail: 5000, attempts: 5, backoff: { type: 'exponential', delay: 1000 } } });
+  private worker?: Worker;
+  private provider!: SessionProvider;
+
+  async onModuleInit() {
+    const hooks: Hooks = {
+      emit: async (evt: GatewayEvent) => {
+        await this.events.add(evt.type, sign(evt));
+      },
+      setQr: async (channelId, dataUrl) => {
+        if (dataUrl) await this.redis.set(`wa:qr:${channelId}`, dataUrl, 'EX', 90);
+        else await this.redis.del(`wa:qr:${channelId}`);
+      },
+      markInbound: async (channelId, phone) => {
+        await this.redis.sadd(`wa:inbound:${channelId}`, phone);
+      },
+      hasWrittenFirst: async (channelId, phone) => (await this.redis.sismember(`wa:inbound:${channelId}`, phone)) === 1,
+    };
+    this.provider = process.env.WA_GATEWAY_MODE === 'live' ? new BaileysSessions(hooks) : new SimulatedSessions(hooks);
+    this.logger.log(`Modo ${process.env.WA_GATEWAY_MODE === 'live' ? 'Baileys real' : 'simulado'}`);
+    await this.provider.restore();
+    this.worker = new Worker(
+      'wa-gateway-commands',
+      async (job) => {
+        const cmd = verify<Command>(job.data as SignedEnvelope<Command>);
+        if (!cmd) {
+          this.logger.warn('Comando con firma inválida descartado');
+          return;
+        }
+        if (cmd.type === 'connect') await this.provider.connect(cmd.merchantId, cmd.channelId);
+        else if (cmd.type === 'disconnect') await this.provider.disconnect(cmd.channelId, false);
+        else if (cmd.type === 'logout') await this.provider.disconnect(cmd.channelId, true);
+        else if (cmd.type === 'send') {
+          // Las campañas y envíos masivos no existen en este gateway: solo respuestas 1 a 1.
+          await this.provider.send({ ...cmd, text: String(cmd.text).slice(0, 4096), actions: (cmd.actions ?? []).slice(0, 30) });
+        }
+      },
+      { connection: connection(), concurrency: 20 },
+    );
+    this.worker.on('failed', (_job, err) => this.logger.warn(`Comando falló: ${err.message}`));
+  }
+
+  async onApplicationShutdown() {
+    await this.worker?.close();
+    await this.provider?.shutdown();
+    await this.events.close();
+    this.redis.disconnect();
+  }
+}
+
+@Module({ providers: [GatewayService] })
+class GatewayModule {}
+
+async function bootstrap() {
+  const app = await NestFactory.createApplicationContext(GatewayModule, { logger: ['log', 'warn', 'error'] });
+  app.enableShutdownHooks();
+  // /health para Docker (sin exponer puertos fuera de la red interna).
+  createServer((req, res) => {
+    res.writeHead(req.url === '/health' ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(req.url === '/health' ? '{"status":"ok"}' : '{}');
+  }).listen(Number(process.env.PORT ?? 3002), '0.0.0.0');
+}
+
+void bootstrap();
