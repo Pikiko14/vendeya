@@ -11,6 +11,7 @@ import { RedisService } from '../common/redis.service';
 import { StockEngine } from '../inventory/stock.engine';
 import { storeCachePrefix } from '../merchants/merchants.service';
 import { PrismaService, Tx } from '../prisma/prisma.service';
+import { PlansService } from '../plans/plans.service';
 import { CreateOrderDto, DeliveryDto, OrderItemDto, OrderQueryDto } from './orders.dto';
 import { OrderPricingService, Quote } from './order-pricing.service';
 
@@ -56,6 +57,7 @@ export class OrdersService {
     private readonly alerts: AlertService,
     private readonly events: EventBus,
     private readonly redis: RedisService,
+    private readonly plans: PlansService,
   ) {}
 
   private invalidateCatalog() {
@@ -379,13 +381,16 @@ export class OrdersService {
     });
   }
 
-  createFromPanel(dto: CreateOrderDto) {
+  async createFromPanel(dto: CreateOrderDto, idempotencyKey?: string) {
+    // Preventa sin conexión (app operativa): plan Distribuidor.
+    if (dto.channel === 'PRESALE') await this.plans.assertFeature('offlinePresale');
     if (!dto.customerId && !dto.customer && dto.channel !== 'COUNTER') throw new BadRequestException('Indica el cliente');
     if (dto.delivery.locationId) assertLocationAccess(dto.delivery.locationId);
     return this.create({
       ...dto,
       availabilityChannel: dto.channel === 'PRESALE' ? 'B2B' : dto.channel === 'WHATSAPP' || dto.channel === 'CHAT' ? 'BOT' : 'CATALOG',
       consents: dto.customer ? { dataPolicy: true, source: 'PANEL' } : null,
+      idempotencyKey: idempotencyKey ?? null,
     });
   }
 

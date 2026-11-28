@@ -64,7 +64,7 @@ export class OrdersController {
   @Post()
   create(@Body() dto: CreateOrderDto, @Headers('idempotency-key') key?: string) {
     if (key && !IDEMPOTENCY.test(key)) throw new BadRequestException('Idempotency-Key inválida');
-    return this.orders.createFromPanel(dto).then((r) => r.order);
+    return this.orders.createFromPanel(dto, key ? `panel:${key}` : undefined).then((r) => r.order);
   }
 
   @Get(':id')

@@ -39,6 +39,8 @@ export class UpdateCustomerDto extends PartialType(CustomerDto) {}
 export class CustomerQueryDto extends PageQueryDto {
   @IsOptional() @IsString() @MaxLength(30) tag?: string;
   @IsOptional() @IsIn(['true', 'false']) marketing?: string;
+  /** Ruta del vendedor: clientes con visita ese día (0 = domingo). */
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(6) visitDay?: number;
 }
 
 export class ConsentDto {
@@ -68,7 +70,7 @@ export class CustomersService {
 
   async list(q: CustomerQueryDto) {
     const { skip, take, page, pageSize } = pageArgs(q);
-    const where: Prisma.CustomerWhereInput = { deletedAt: null, anonymizedAt: null, ...(q.tag ? { tags: { has: q.tag } } : {}) };
+    const where: Prisma.CustomerWhereInput = { deletedAt: null, anonymizedAt: null, ...(q.tag ? { tags: { has: q.tag } } : {}), ...(q.visitDay !== undefined ? { visitDays: { has: q.visitDay } } : {}) };
     if (q.q) {
       const digits = q.q.replace(/\D/g, '');
       where.OR = [{ name: { contains: q.q, mode: 'insensitive' } }, ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : [])];
