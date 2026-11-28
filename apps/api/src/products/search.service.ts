@@ -43,8 +43,14 @@ export class SearchService {
       }
     }
     // Palabras significativas sueltas (sin artículos) ayudan con frases largas.
-    for (const w of words) if (w.length >= 4 && !STOP.has(w)) terms.add(w);
-    return [...terms].slice(0, 12);
+    for (const w of words) {
+      if (w.length < 4 || STOP.has(w)) continue;
+      terms.add(w);
+      // Singular aproximado: "jeans" → "jean", "empanadas" → "empanada", "limones" → "limon".
+      if (w.endsWith("es") && w.length > 5) terms.add(w.slice(0, -2));
+      else if (w.endsWith("s")) terms.add(w.slice(0, -1));
+    }
+    return [...terms].slice(0, 16);
   }
 
   async search(query: string, limit = 5, opts: { publicOnly?: boolean; channel?: string } = {}) {
@@ -57,9 +63,9 @@ export class SearchService {
       tx.$queryRaw<Array<{ id: string; name: string; score: number }>>`
         WITH terms AS (SELECT unnest(${terms}::text[]) AS t)
         SELECT p.id, p.name,
-          MAX(GREATEST(
+          SUM(GREATEST(
             word_similarity(t.t, f_unaccent(lower(p.name || ' ' || coalesce(p.brand, '') || ' ' || array_to_string(p.tags, ' ') || ' ' || coalesce(c.name, '')))),
-            CASE WHEN to_tsvector('spanish', f_unaccent(p.name || ' ' || coalesce(p.description, ''))) @@ plainto_tsquery('spanish', t.t) THEN 0.7 ELSE 0 END
+            CASE WHEN to_tsvector('spanish', f_unaccent(p.name || ' ' || coalesce(p.description, ''))) @@ plainto_tsquery('spanish', t.t) THEN 0.5 ELSE 0 END
           ))::float AS score
         FROM "Product" p
         LEFT JOIN "Category" c ON c.id = p."categoryId"
@@ -70,7 +76,7 @@ export class SearchService {
         GROUP BY p.id, p.name
         HAVING MAX(GREATEST(
             word_similarity(t.t, f_unaccent(lower(p.name || ' ' || coalesce(p.brand, '') || ' ' || array_to_string(p.tags, ' ') || ' ' || coalesce(c.name, '')))),
-            CASE WHEN to_tsvector('spanish', f_unaccent(p.name || ' ' || coalesce(p.description, ''))) @@ plainto_tsquery('spanish', t.t) THEN 0.7 ELSE 0 END
+            CASE WHEN to_tsvector('spanish', f_unaccent(p.name || ' ' || coalesce(p.description, ''))) @@ plainto_tsquery('spanish', t.t) THEN 0.5 ELSE 0 END
           )) >= 0.45
         ORDER BY score DESC, p.name ASC
         LIMIT ${Math.min(limit, 50)}`,

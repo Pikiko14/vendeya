@@ -1,3 +1,4 @@
+import { AssistantModule } from './assistant/assistant.module';
 import { ChatModule } from './chat/chat.module';
 import { EventsModule } from './common/events';
 import { QueuesModule } from './common/queues';
@@ -8,4 +9,4 @@ import { StorageModule } from './storage/storage.service';
 import { StoreModule } from './store/store.module';
 
 /** Módulos de negocio que se agregan por fases. */
-export const FEATURE_MODULES: any[] = [EventsModule, QueuesModule, StorageModule, ProductsModule, InventoryModule, StoreModule, OrdersModule, ChatModule];
+export const FEATURE_MODULES: any[] = [EventsModule, QueuesModule, StorageModule, ProductsModule, InventoryModule, StoreModule, OrdersModule, AssistantModule, ChatModule];
