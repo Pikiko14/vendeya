@@ -1,0 +1,55 @@
+# Railway con su dominio gratuito (*.up.railway.app): un solo host, enrutamiento por ruta.
+#   /            → panel del comercio (SPA)      /ops/* → app operativa (PWA)
+#   /t/{slug}    → catálogo público (Nuxt)        /api/* → API
+# Sin subdominios por tienda ni dominios propios (eso requiere un dominio real: Caddyfile.railway).
+# Variables: PORT (Railway), ASSETS_ORIGIN, API_UPSTREAM, STOREFRONT_UPSTREAM.
+{
+	order rate_limit before basicauth
+	admin off
+	auto_https off
+	servers {
+		# Solo el proxy de Railway llega a este servicio; la IP real viene en X-Real-IP / X-Forwarded-For.
+		trusted_proxies static 0.0.0.0/0 ::/0
+		client_ip_headers X-Real-IP X-Forwarded-For
+		timeouts {
+			read_body 15s
+			read_header 10s
+			write 60s
+			idle 2m
+		}
+	}
+}
+import /etc/caddy/security-headers.caddy
+
+:{$PORT:8080} {
+	import security_headers
+	import rate_limits
+	request_body {
+		max_size 10MB
+	}
+
+	handle /healthz-web {
+		respond "ok" 200
+	}
+	handle /api/* {
+		reverse_proxy {$API_UPSTREAM} {
+			header_up X-Forwarded-Proto https
+			header_up X-Request-Id {http.request.uuid}
+		}
+	}
+	handle_path /ops/* {
+		root * /srv/ops
+		import static_spa
+	}
+	@store path /t/* /_nuxt/* /__nuxt* /_sf/* /robots.txt /healthz
+	handle @store {
+		reverse_proxy {$STOREFRONT_UPSTREAM} {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle {
+		import panel_csp
+		root * /srv/panel
+		import static_spa
+	}
+}

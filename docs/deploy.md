@@ -29,6 +29,17 @@ VPS_HOST=1.2.3.4 bash infra/scripts/deploy-to.sh vps main   # VPS por SSH (o en 
 5. **Correo SMTP** (Resend, Amazon SES, Brevo, Mailgun…) para verificación de cuentas y recuperación de contraseña.
 6. Opcional según el plan comercial: llaves reales de Meta (WhatsApp Cloud API), Anthropic (IA), Wompi (pagos) y Cloudflare Turnstile. Mientras tanto quedan en modo `simulated`.
 
+### Empezar sin dominio propio (dominio gratuito de Railway)
+Con `DOMAIN=railway` en `.env.railway` todo queda en un solo host `https://<algo>.up.railway.app`:
+panel en `/`, app operativa en `/ops/`, tiendas en `/t/{slug}` y API en `/api`. No necesitas DNS.
+Después del primer despliegue, mira el dominio con `railway domain --service web` y agrégalo a los
+*Hostnames* de tu widget de Turnstile. Limitaciones: sin subdominios por tienda ni dominios propios
+de comercios, y el correo debe salir de un remitente verificado en tu proveedor SMTP.
+Para pasar a tu dominio después: pon `DOMAIN=tudominio.com` y ejecuta de nuevo con `--setup`.
+
+Antes de desplegar puedes simular todo con `bash infra/scripts/deploy-to.sh railway --setup --dry-run`
+(muestra servicios, variables —secretos ocultos— y dominios sin tocar Railway).
+
 ### Pasos
 1. En la raíz del repo: `cp infra/railway/env.railway.example .env.railway && chmod 600 .env.railway` y complétalo.
    Contraseñas de BD: `openssl rand -hex 32`. Llaves base64: `openssl rand -base64 32`.
