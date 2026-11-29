@@ -1,0 +1,76 @@
+# Railway: el borde de Railway termina TLS y entrega el tráfico a este servicio por $PORT.
+# Caddy enruta por dominio a los servicios internos (red privada *.railway.internal, IPv6).
+# Variables: PORT (Railway), DOMAIN, ASSETS_ORIGIN, API_UPSTREAM, STOREFRONT_UPSTREAM, FILES_UPSTREAM (opcional).
+{
+	order rate_limit before basicauth
+	admin off
+	auto_https off
+	servers {
+		# Solo el proxy de Railway puede llegar a este servicio; la IP real viene en X-Real-IP / X-Forwarded-For.
+		trusted_proxies static 0.0.0.0/0 ::/0
+		client_ip_headers X-Real-IP X-Forwarded-For
+		timeouts {
+			read_body 15s
+			read_header 10s
+			write 60s
+			idle 2m
+		}
+	}
+}
+import /etc/caddy/security-headers.caddy
+
+:{$PORT:8080} {
+	# Salud del servicio web (healthcheck de Railway).
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# Panel del comercio + API + app operativa
+	@app host app.{$DOMAIN}
+	handle @app {
+		import security_headers
+		import rate_limits
+		request_body {
+			max_size 10MB
+		}
+		handle /api/* {
+			reverse_proxy {$API_UPSTREAM} {
+				header_up X-Forwarded-Proto https
+			}
+		}
+		handle_path /ops/* {
+			root * /srv/ops
+			import static_spa
+		}
+		handle {
+			import panel_csp
+			root * /srv/panel
+			import static_spa
+		}
+	}
+
+	# Archivos (solo si se usa MinIO en Railway; con Cloudflare R2/S3 no hace falta)
+	@files host files.{$DOMAIN}
+	handle @files {
+		import security_headers
+		@get method GET HEAD
+		handle @get {
+			reverse_proxy {$FILES_UPSTREAM:minio.railway.internal:9000}
+		}
+		respond 405
+	}
+
+	# Catálogo público: DOMAIN/t/{slug}, {slug}.DOMAIN y dominios propios agregados en Railway
+	handle {
+		import security_headers
+		import rate_limits
+		handle /api/* {
+			reverse_proxy {$API_UPSTREAM} {
+				header_up X-Forwarded-Proto https
+			}
+		}
+		reverse_proxy {$STOREFRONT_UPSTREAM} {
+			header_up X-Forwarded-Proto https
+		}
+	}
+}

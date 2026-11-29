@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "rootDir": "./" },
-  "include": ["src", "prisma/seed.ts", "prisma/seed-data.ts"],
+  "include": ["src", "prisma/seed.ts", "prisma/seed-data.ts", "prisma/db-roles.ts"],
   "exclude": ["node_modules", "test", "dist", "**/*spec.ts"]
 }

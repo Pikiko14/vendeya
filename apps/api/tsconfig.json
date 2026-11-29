@@ -14,5 +14,5 @@
     "strictPropertyInitialization": false,
     "useUnknownInCatchVariables": true
   },
-  "include": ["src", "prisma/seed.ts", "prisma/seed-data.ts", "test"]
+  "include": ["src", "prisma/seed.ts", "prisma/seed-data.ts", "prisma/db-roles.ts", "test"]
 }

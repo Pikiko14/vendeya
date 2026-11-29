@@ -87,6 +87,11 @@ Los datos demo solo se crean con `SEED_DEMO=true` y nunca en producción.
 Ver [`.env.example`](.env.example) (producción) y `apps/api/.env.example` (desarrollo). El API valida
 la configuración al arrancar y se niega a iniciar en producción con secretos de desarrollo.
 
+## Despliegue (Railway o VPS)
+
+`bash infra/scripts/deploy-to.sh railway [--setup]` o `bash infra/scripts/deploy-to.sh vps [ref]`.
+Guía completa, requisitos y diferencias entre ambos destinos: [`docs/deploy.md`](docs/deploy.md).
+
 ## Despliegue en un VPS Ubuntu 24.04 (paso a paso)
 
 1. **DNS en Cloudflare**: registros `A` para `vendeya.co`, `*.vendeya.co`, `app.vendeya.co` y `files.vendeya.co` apuntando al VPS (proxy naranja activado). Crear un token de API con permiso `Zone:DNS:Edit` (certificado comodín). Activar "Always Use HTTPS", WAF administrado y Bot Fight Mode.

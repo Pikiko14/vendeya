@@ -21,7 +21,9 @@ FROM caddy:2.10-alpine
 COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
 COPY --from=web /repo/apps/panel/dist /srv/panel
 COPY --from=web /repo/apps/ops/dist /srv/ops
-COPY infra/caddy/Caddyfile.dev infra/caddy/Caddyfile.prod infra/caddy/security-headers.caddy /etc/caddy/
+COPY infra/caddy/Caddyfile.dev infra/caddy/Caddyfile.prod infra/caddy/Caddyfile.railway infra/caddy/security-headers.caddy /etc/caddy/
 RUN addgroup -S caddy && adduser -S -G caddy caddy && chown -R caddy:caddy /data /config
 USER caddy
-CMD ["caddy", "run", "--config", "/etc/caddy/Caddyfile.dev", "--adapter", "caddyfile"]
+# CADDY_CONFIG elige la configuración (dev por defecto; Railway: /etc/caddy/Caddyfile.railway; el VPS la fija en compose).
+ENV CADDY_CONFIG=/etc/caddy/Caddyfile.dev
+CMD ["sh", "-c", "exec caddy run --config \"$CADDY_CONFIG\" --adapter caddyfile"]

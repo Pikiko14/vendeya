@@ -11,7 +11,7 @@ export async function bootstrapWorker() {
   createServer((req, res) => {
     res.writeHead(req.url === '/health' ? 200 : 404, { 'Content-Type': 'application/json' });
     res.end(req.url === '/health' ? '{"status":"ok"}' : '{}');
-  }).listen(Number(process.env.WORKER_HEALTH_PORT ?? 3003), '0.0.0.0');
+  }).listen(Number(process.env.WORKER_HEALTH_PORT ?? 3003), process.env.HOST || '0.0.0.0');
   return app;
 }
 

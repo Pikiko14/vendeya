@@ -9,6 +9,8 @@ const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().default(3000),
+    /** Interfaz de escucha. En Railway usa '::' (la red privada es IPv6; '::' también acepta IPv4). */
+    HOST: z.string().regex(/^[0-9a-fA-F:.]{2,45}$/).default('0.0.0.0'),
     APP_URL: z.string().url().default('http://localhost:5173'),
     PANEL_URL: z.string().url().default('http://localhost:5173'),
     STOREFRONT_URL: z.string().url().default('http://localhost:3001'),

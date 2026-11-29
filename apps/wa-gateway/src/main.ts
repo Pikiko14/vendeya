@@ -84,7 +84,7 @@ async function bootstrap() {
   createServer((req, res) => {
     res.writeHead(req.url === '/health' ? 200 : 404, { 'Content-Type': 'application/json' });
     res.end(req.url === '/health' ? '{"status":"ok"}' : '{}');
-  }).listen(Number(process.env.PORT ?? 3002), '0.0.0.0');
+  }).listen(Number(process.env.PORT ?? 3002), process.env.HOST || '0.0.0.0');
 }
 
 void bootstrap();

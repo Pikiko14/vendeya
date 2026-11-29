@@ -78,7 +78,7 @@ async function bootstrap() {
   app.useLogger(app.get(Logger));
   configureApp(app);
   swagger(app);
-  const server = await app.listen(e.PORT, '0.0.0.0');
+  const server = await app.listen(e.PORT, e.HOST);
   // Mitigación de slowloris / conexiones colgadas.
   server.headersTimeout = 15_000;
   server.requestTimeout = 30_000;
