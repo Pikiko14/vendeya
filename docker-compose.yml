@@ -7,7 +7,7 @@ x-app-env: &app-env
   APP_URL: http://localhost:8088
   PANEL_URL: http://localhost:8088
   STOREFRONT_URL: http://localhost:8088
-  CORS_ORIGINS: http://localhost:8088,http://localhost:5173,http://localhost:3001,http://localhost:5174
+  CORS_ORIGINS: http://localhost:8088,http://127.0.0.1:8088,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://localhost:5174
   DATABASE_URL: postgresql://vendeya_app:${APP_DB_PASSWORD:-app_dev_pw}@postgres:5432/vendeya?connection_limit=20
   DATABASE_URL_SYSTEM: postgresql://vendeya_system:${SYSTEM_DB_PASSWORD:-system_dev_pw}@postgres:5432/vendeya?connection_limit=10
   DATABASE_URL_MIGRATE: postgresql://postgres:${POSTGRES_PASSWORD:-postgres_dev_pw}@postgres:5432/vendeya
@@ -132,7 +132,7 @@ services:
       NUXT_PUBLIC_ASSETS_ORIGIN: http://localhost:9000
       NUXT_PUBLIC_SITE_URL: http://localhost:8088
       NUXT_PUBLIC_MAIN_HOSTS: localhost,127.0.0.1
-      NUXT_PUBLIC_PANEL_ORIGINS: http://localhost:8088,http://localhost:5173
+      NUXT_PUBLIC_PANEL_ORIGINS: http://localhost:8088,http://127.0.0.1:8088,http://localhost:5173
       NUXT_PROXY_API: "false"
     depends_on: [api]
 

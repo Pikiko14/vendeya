@@ -106,9 +106,12 @@ describe('vista previa del editor', () => {
     copy: { cartTitle: 'Tu bolsa' },
   };
 
-  it('lista blanca de orígenes: configurada o el propio origen', () => {
+  it('lista blanca de orígenes: configurada más el propio origen (127.0.0.1, localhost, Railway)', () => {
     expect(parseOrigins('', PANEL)).toEqual([PANEL]);
-    expect(parseOrigins('https://app.vendeya.co, http://localhost:5173 ,javascript:alert(1),https://x.co/path', PANEL)).toEqual(['https://app.vendeya.co', 'http://localhost:5173']);
+    expect(parseOrigins('https://app.vendeya.co, http://localhost:5173 ,javascript:alert(1),https://x.co/path', PANEL)).toEqual(['https://app.vendeya.co', 'http://localhost:5173', PANEL]);
+    // El panel abierto en 127.0.0.1 dentro del mismo catálogo se acepta aunque la lista diga localhost.
+    expect(parseOrigins('http://localhost:8088', 'http://127.0.0.1:8088')).toContain('http://127.0.0.1:8088');
+    expect(parseOrigins('http://localhost:8088', 'null')).toEqual(['http://localhost:8088']);
   });
 
   it('ignora orígenes no permitidos y mensajes mal formados', () => {

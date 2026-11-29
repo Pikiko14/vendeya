@@ -30,7 +30,10 @@ export function parseOrigins(raw: string | null | undefined, ownOrigin: string):
       /* origen inválido: se ignora */
     }
   }
-  return out.size ? [...out] : [ownOrigin];
+  // El panel servido desde el mismo origen que el catálogo siempre es de confianza (frame-ancestors
+  // ya incluye 'self'); así funciona igual con localhost, 127.0.0.1 o el dominio de Railway.
+  if (/^https?:\/\//.test(ownOrigin)) out.add(ownOrigin);
+  return [...out];
 }
 
 export type PreviewAction =
