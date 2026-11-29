@@ -3,6 +3,10 @@ import { contrastRatio, sectionPalette } from '@vendeya/shared';
 import {
   buildTheme,
   buildThemeCached,
+  componentCss,
+  componentDecls,
+  GLOBAL_SCOPE,
+  typographyCss,
   fontStack,
   googleFontsHref,
   hexToTriplet,
@@ -128,5 +132,69 @@ describe('tokens de diseño ampliados', () => {
     const a = buildThemeCached({ primary: '#111111' });
     expect(buildThemeCached({ primary: '#111111' })).toBe(a);
     expect(buildThemeCached({ primary: '#222222' })).not.toBe(a);
+  });
+});
+
+describe('tokens de componentes y tipografía', () => {
+  it('sin tokens nuevos no emite reglas (aspecto actual intacto)', () => {
+    const base = buildTheme({ primary: '#123456' }).css;
+    expect(base).not.toContain('border-radius');
+    expect(base).not.toContain('--fs');
+    expect(base).not.toContain('--card-');
+  });
+
+  it('emite variables y reglas por componente con valores acotados', () => {
+    const t = buildTheme({
+      components: {
+        card: { radius: 20, borderWidth: 2, borderStyle: 'dashed', borderColor: '#ff0000', shadow: 'strong' },
+        button: { radius: 0 },
+        input: { borderWidth: 1 },
+        image: { radius: 8 },
+        badge: { shadow: 'none' },
+        section: { radius: 16, shadow: 'soft' },
+      },
+    });
+    expect(t.css).toContain(`${GLOBAL_SCOPE} :is(.card-minimal`);
+    expect(t.css).toContain('--card-radius:20px;border-radius:20px');
+    expect(t.css).toContain('border-width:2px;border-style:dashed');
+    expect(t.css).toContain('--card-border-color:#ff0000');
+    expect(t.css).toContain('--card-shadow:');
+    expect(t.css).toContain('--button-radius:0px');
+    expect(t.css).toMatch(/:is\(\.input\)\{--input-border-width:1px;border-width:1px;border-style:solid;border-color:rgb\(var\(--c-border\)\)/);
+    expect(t.css).toContain(':is(.vy-img){--image-radius:8px');
+    expect(t.css).toContain('box-shadow:none');
+    expect(t.css).toContain(':is(.vy-shell){--section-radius:16px');
+    expect(t.css).not.toMatch(/[<>]/);
+  });
+
+  it('acota y descarta valores fuera de rango o inyectados', () => {
+    const decls = componentDecls('card', { radius: 999, borderWidth: -3, borderColor: 'red;}body{x' as string, shadow: 'evil' as never, borderStyle: 'groove' as never });
+    expect(decls).toContain('border-radius:40px');
+    expect(decls).toContain('border-width:0px');
+    expect(decls.join(';')).not.toContain('red');
+    expect(decls.join(';')).not.toContain('groove');
+    // Los tokens inválidos se descartan al validar: el tema no se rompe.
+    expect(buildTheme({ components: { card: { radius: 'x' } } }).css).not.toContain('--card-radius');
+  });
+
+  it('tipografía: fuente, peso, espaciado, mayúsculas y escala por nivel', () => {
+    const css = typographyCss({
+      heading: { font: 'body', scale: 120, weight: 800, tracking: -20, uppercase: true },
+      body: { scale: 110 },
+      button: { uppercase: false, tracking: 50 },
+    });
+    expect(css).toContain(`${GLOBAL_SCOPE} :is(h1,h2,.section-title){font-family:var(--font-body);font-weight:800;letter-spacing:-0.020em;text-transform:uppercase;--fs:1.20}`);
+    expect(css).toContain(`${GLOBAL_SCOPE} body{--fs:1.10;font-size:calc(1rem * var(--fs))}`);
+    // Con alguna escala, los niveles sin escala propia vuelven a 1 (no heredan la del cuerpo).
+    expect(css).toContain(':is(h3,.vy-sub){--fs:1.00}');
+    expect(css).toContain('text-transform:none;--fs:1.00');
+    expect(typographyCss({ heading: { weight: 600 } })).not.toContain('--fs');
+    expect(typographyCss({})).toBe('');
+    expect(buildTheme({ typography: { heading: { scale: 150 } } }).css).toContain('--fs:1.50');
+  });
+
+  it('componentCss solo emite tipos con valores', () => {
+    expect(componentCss('.x', { card: {}, button: undefined })).toBe('');
+    expect(componentCss('.x', { section: { radius: 4 } }, 'section')).toBe('.x{--section-radius:4px;border-radius:4px}');
   });
 });

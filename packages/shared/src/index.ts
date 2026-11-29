@@ -5,3 +5,5 @@ export * from './theme';
 export * from './schemas';
 export * from './wa-ui';
 export * from './templates';
+export * from './icons';
+export * from './preview';

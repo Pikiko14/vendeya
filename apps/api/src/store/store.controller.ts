@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Header, HttpCode, NotFoundException, Param, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Header, HttpCode, NotFoundException, Param, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
@@ -72,6 +72,35 @@ export class StoreController {
   @Put('store/page')
   setPage(@Body() body: Record<string, unknown>) {
     return this.store.setPage(body);
+  }
+
+  // ── Editor visual: borrador (autoguardado) → publicar. Validación completa con Zod en el servicio. ──
+
+  @Roles('OWNER', 'ADMIN')
+  @Get('store/design')
+  design() {
+    return this.store.getDesign();
+  }
+
+  @Roles('OWNER', 'ADMIN')
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @Put('store/design/draft')
+  saveDraft(@Body() body: Record<string, unknown>) {
+    return this.store.saveDraft(body);
+  }
+
+  @Roles('OWNER', 'ADMIN')
+  @Delete('store/design/draft')
+  discardDraft() {
+    return this.store.discardDraft();
+  }
+
+  @Roles('OWNER', 'ADMIN')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Post('store/design/publish')
+  @HttpCode(200)
+  publish(@Body() body: Record<string, unknown>) {
+    return this.store.publish(body);
   }
 
   @Roles('OWNER', 'ADMIN')

@@ -1,6 +1,10 @@
 <script setup lang="ts">
 /** Cuenta regresiva (se calcula solo en el navegador para evitar desajustes de hidratación). */
-const props = withDefaults(defineProps<{ endsAt: string | null | undefined; prefix?: string; compact?: boolean }>(), { prefix: 'Termina en', compact: false });
+const props = withDefaults(defineProps<{ endsAt: string | null | undefined; prefix?: string; endedLabel?: string; compact?: boolean }>(), {
+  prefix: 'Termina en',
+  endedLabel: 'Oferta finalizada',
+  compact: false,
+});
 const emit = defineEmits<{ done: [] }>();
 const now = ref<number | null>(null);
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -34,5 +38,5 @@ onBeforeUnmount(() => clearInterval(timer));
       <template v-if="parts.d > 0">{{ parts.d }}d </template>{{ pad(parts.h) }}:{{ pad(parts.m) }}<template v-if="!compact">:{{ pad(parts.s) }}</template>
     </span>
   </span>
-  <span v-else-if="parts?.over" class="text-xs font-semibold">Oferta finalizada</span>
+  <span v-else-if="parts?.over" class="text-xs font-semibold">{{ endedLabel }}</span>
 </template>

@@ -70,6 +70,8 @@ export interface StoreInfo {
   whatsappPhone: string | null;
   theme: { tokens: Record<string, unknown>; palette?: Record<string, string> };
   sections: StoreSection[];
+  /** Textos globales del comercio (claves de GLOBAL_TEXTS; texto plano). */
+  copy?: Record<string, string>;
   categories: StoreCategory[];
   zones: DeliveryZone[];
   locations: StoreLocation[];

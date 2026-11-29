@@ -14,14 +14,25 @@ export function cleanCatalogQuery(query: Record<string, unknown>): string {
   return params.toString();
 }
 
-/** Lectura cacheada (SWR 60 s). Los errores NO se cachean. */
-export const fetchCatalog = defineCachedFunction(
-  async (path: string, qs: string): Promise<unknown> => {
-    const { apiInternalUrl } = useRuntimeConfig();
-    return $fetch(`${apiInternalUrl}${path}${qs ? `?${qs}` : ''}`, { timeout: 8000, retry: 0 });
-  },
-  { name: 'catalog', maxAge: 60, swr: true },
-);
+async function readCatalog(path: string, qs: string): Promise<unknown> {
+  const { apiInternalUrl } = useRuntimeConfig();
+  return $fetch(`${apiInternalUrl}${path}${qs ? `?${qs}` : ''}`, { timeout: 8000, retry: 0 });
+}
+
+/** Productos, detalle y sitemap: SWR 60 s. Los errores NO se cachean. */
+const fetchCatalogLong = defineCachedFunction(readCatalog, { name: 'catalog', maxAge: 60, swr: true });
+
+/**
+ * Info de la tienda (diseño, textos, horarios): SWR 5 s, para que lo publicado en el editor se vea
+ * casi de inmediato. El API ya la cachea en Redis y la invalida al publicar, así que es barato.
+ */
+const fetchStoreInfo = defineCachedFunction(readCatalog, { name: 'store-info', maxAge: 5, swr: true });
+
+const STORE_INFO_PATH = /^\/public\/stores\/[a-z0-9-]{2,60}$/;
+
+export function fetchCatalog(path: string, qs: string): Promise<unknown> {
+  return STORE_INFO_PATH.test(path) ? fetchStoreInfo(path, qs) : fetchCatalogLong(path, qs);
+}
 
 /** Dominio propio / subdominio → slug (cache 5 min). */
 export const resolveHostSlug = defineCachedFunction(

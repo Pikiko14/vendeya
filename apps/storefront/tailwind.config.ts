@@ -3,6 +3,15 @@ import type { Config } from 'tailwindcss';
 /** Los colores salen de variables CSS (tripletas RGB) generadas por el motor de temas (utils/theme.ts). */
 const c = (name: string) => `rgb(var(--c-${name}) / <alpha-value>)`;
 
+/**
+ * Tamaños de texto multiplicados por --fs (escala tipográfica por nivel del editor visual; ver
+ * typographyCss en utils/theme.ts). Sin escala definida --fs no existe y el valor es el de Tailwind.
+ */
+const fs = (size: number, line: number | string): [string, { lineHeight: string }] => [
+  `calc(${size}rem * var(--fs, 1))`,
+  { lineHeight: typeof line === 'number' ? `calc(${line}rem * var(--fs, 1))` : line },
+];
+
 export default {
   content: ['./components/**/*.vue', './pages/**/*.vue', './app.vue', './error.vue', './composables/**/*.ts', './utils/**/*.ts'],
   darkMode: ['class', '[data-mode="dark"]'],
@@ -35,6 +44,21 @@ export default {
         d3: 'calc(var(--space) * 1.5)',
         d4: 'calc(var(--space) * 2)',
         d6: 'calc(var(--space) * 3)',
+      },
+      fontSize: {
+        xs: fs(0.75, 1),
+        sm: fs(0.875, 1.25),
+        base: fs(1, 1.5),
+        lg: fs(1.125, 1.75),
+        xl: fs(1.25, 1.75),
+        '2xl': fs(1.5, 2),
+        '3xl': fs(1.875, 2.25),
+        '4xl': fs(2.25, 2.5),
+        '5xl': fs(3, '1'),
+        '6xl': fs(3.75, '1'),
+        '7xl': fs(4.5, '1'),
+        '8xl': fs(6, '1'),
+        '9xl': fs(8, '1'),
       },
       fontFamily: {
         heading: ['var(--font-heading)'],

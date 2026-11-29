@@ -6,10 +6,15 @@ import type { EditableSection } from './api';
  * Historial del editor de diseño (deshacer / rehacer). Los cambios se agrupan con un pequeño
  * retardo; `commit()` registra el estado de inmediato (p. ej. al aplicar una plantilla).
  */
-export function useDesignHistory(tokens: ThemeTokens, sections: Ref<EditableSection[]>, opts: { limit?: number; delay?: number } = {}) {
+export function useDesignHistory(
+  tokens: ThemeTokens,
+  sections: Ref<EditableSection[]>,
+  opts: { limit?: number; delay?: number; copy?: Ref<Record<string, string>> } = {},
+) {
   const limit = opts.limit ?? 50;
   const delay = opts.delay ?? 300;
-  const snapshot = () => JSON.stringify({ tokens, sections: sections.value });
+  const copy = opts.copy;
+  const snapshot = () => JSON.stringify(copy ? { tokens, sections: sections.value, copy: copy.value } : { tokens, sections: sections.value });
   const past = ref<string[]>([]);
   const future = ref<string[]>([]);
   const current = ref('');
@@ -30,11 +35,12 @@ export function useDesignHistory(tokens: ThemeTokens, sections: Ref<EditableSect
   function restore(s: string) {
     clearTimeout(timer);
     restoring = true;
-    const v = JSON.parse(s) as { tokens: ThemeTokens; sections: EditableSection[] };
+    const v = JSON.parse(s) as { tokens: ThemeTokens; sections: EditableSection[]; copy?: Record<string, string> };
     // Quita claves opcionales que no existían en ese estado (p. ej. `preset`).
     for (const k of Object.keys(tokens) as (keyof ThemeTokens)[]) if (!(k in v.tokens)) delete tokens[k];
     Object.assign(tokens, v.tokens);
     sections.value = v.sections;
+    if (copy) copy.value = v.copy ?? {};
     current.value = s;
     setTimeout(() => (restoring = false));
   }
@@ -62,7 +68,7 @@ export function useDesignHistory(tokens: ThemeTokens, sections: Ref<EditableSect
   }
 
   watch(
-    [() => ({ ...tokens }), sections],
+    [() => ({ ...tokens }), sections, () => copy?.value],
     () => {
       if (restoring) return;
       clearTimeout(timer);

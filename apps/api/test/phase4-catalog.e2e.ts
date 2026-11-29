@@ -68,6 +68,11 @@ describe('Fase 4 — disponibilidad, búsqueda, tema y catálogo público', () =
       .expect(200);
     // La clave interna se firma como URL temporal para mostrarla.
     expect(ok.body.sections[0].items[0].mediaUrl).toBeTruthy();
+    // El catálogo público muestra la URL firmada, nunca la clave interna del almacenamiento.
+    const pubSlug = (await http.get('/api/merchant').set(auth(a.token))).body.slug;
+    const pub = await http.get(`/api/public/stores/${pubSlug}`).expect(200);
+    expect(pub.body.sections[0].items[0].mediaUrl).toBeTruthy();
+    expect(JSON.stringify(pub.body)).not.toContain('mediaKey');
     await http.put('/api/store/theme').set(auth(a.token)).send({ template: 'wholesale', primary: '#fde047', fontHeading: 'Sora' }).expect(200);
   });
 

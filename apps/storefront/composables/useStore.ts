@@ -36,8 +36,10 @@ export function useCanonical(path: string) {
 export function useTrack() {
   const slug = useStoreSlug();
   const { post } = useApi();
+  const preview = useVyPreview();
   return (type: 'VISIT' | 'ADD_TO_CART' | 'CHECKOUT') => {
-    if (import.meta.server || !slug.value) return;
+    // La vista previa del editor no cuenta en el embudo.
+    if (import.meta.server || !slug.value || preview.value) return;
     post(`/public/stores/${slug.value}/events`, { type }).catch(() => undefined);
   };
 }

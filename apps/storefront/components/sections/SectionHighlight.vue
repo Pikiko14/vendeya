@@ -12,6 +12,7 @@ const props = defineProps<{ section: StoreSection; store: StoreInfo }>();
 const slug = useStoreSlug();
 const { get } = useApi();
 const theme = useStoreTheme();
+const pv = usePreviewAttrs();
 const kind = computed(() => props.section.type);
 const query = computed(() => (kind.value === 'offers' ? { offers: true } : { featured: true }));
 
@@ -34,29 +35,29 @@ const ratio = (feature: boolean) => productImageRatio(cardTemplate.value, tokens
 const fallbackBg = computed(() => (kind.value === 'offers' && !props.section.background ? 'soft' : undefined));
 const gridItems = computed(() => (template.value === 'wholesale' ? items.value.slice(0, 6) : items.value.slice(0, template.value === 'boutique' ? 5 : 10)));
 const showcaseRest = computed(() => items.value.slice(1, 5));
+// En la vista previa del editor la sección se muestra aunque no haya productos (con su texto "vacío").
+const preview = useVyPreview();
+const showEmpty = computed(() => preview.value && !items.value.length && status.value !== 'pending');
 </script>
 
 <template>
-  <SectionShell v-if="items.length && !ended" :section="section" :fallback="fallbackBg" class="py-d4" :class="(section.background ?? fallbackBg ?? 'default') !== 'default' && 'py-d6'">
+  <SectionShell v-if="(items.length || showEmpty) && !ended" :section="section" :fallback="fallbackBg" class="py-d4" :class="(section.background ?? fallbackBg ?? 'default') !== 'default' && 'py-d6'">
     <div class="wrap">
-      <div class="mb-d2 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 :id="`s-${section.id}`" class="section-title flex items-center gap-2">
-            <component :is="icon" class="h-6 w-6 text-primary-text" aria-hidden="true" />
-            {{ title }}
-          </h2>
-          <p v-if="section.subtitle" class="mt-1 text-muted">{{ section.subtitle }}</p>
-        </div>
+      <div class="vy-head mb-d2 flex flex-wrap items-end justify-between gap-3">
+        <SectionHeader :section="section" :store="store" :title="title" :icon-fallback="icon" />
         <div v-if="kind === 'offers' && section.endsAt" class="rounded-full bg-accent px-4 py-2 text-on-accent shadow-sm">
-          <CountdownTimer :ends-at="section.endsAt" @done="ended = true" />
+          <CountdownTimer :ends-at="section.endsAt" :prefix="textOf(section, 'endsIn')" :ended-label="textOf(section, 'ended')" @done="ended = !preview" />
         </div>
-        <a v-else href="#productos" class="inline-flex min-h-[44px] items-center gap-1 text-sm font-semibold text-primary-text hover:underline">
-          Ver todo <ArrowRight class="h-4 w-4" aria-hidden="true" />
+        <a v-else href="#productos" class="inline-flex min-h-[44px] items-center gap-1 text-sm font-semibold text-primary-text hover:underline" v-bind="pv.field('texts.viewAll')">
+          {{ textOf(section, 'viewAll') }} <ArrowRight class="h-4 w-4" aria-hidden="true" />
         </a>
       </div>
 
+      <p v-if="showEmpty" class="rounded-theme-lg border border-dashed border-line px-6 py-10 text-center text-muted">{{ textOf(section, 'empty') || 'Pronto tendremos productos aquí' }}</p>
+
       <!-- Carrusel -->
-      <ScrollRow v-if="variant === 'carousel'" :label="title">
+      <template v-if="showEmpty" />
+      <ScrollRow v-else-if="variant === 'carousel'" :label="title">
         <li v-for="(p, i) in items" :key="p.id" class="shrink-0" :class="carouselItemClass(tokens.gridColumns)">
           <ProductCard :product="p" :template="cardTemplate" :card-style="tokens.cardStyle" :eager="kind === 'featured' && i < 2" :ratio="ratio(false)" class="h-full" />
         </li>

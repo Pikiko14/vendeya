@@ -17,6 +17,7 @@ const unitId = ref<string>('');
 const soldOut = computed(() => props.product.availability === 'SOLD_OUT');
 const href = computed(() => to(`/p/${props.product.slug}`));
 const uid = useId();
+const gt = useGlobalText();
 
 const units = computed(() => (detail.value?.saleUnits ?? []).filter((u) => !(u.isDefault && u.factor === 1)));
 const selected = computed(() => units.value.find((u) => u.id === unitId.value) ?? null);
@@ -69,10 +70,10 @@ async function add() {
         <option v-for="u in units" :key="u.id" :value="u.id">{{ u.name }}</option>
       </select>
       <QtyStepper v-model="qty" size="sm" :label="`Cantidad de ${product.name}`" />
-      <button type="button" class="btn-primary !min-h-[40px] !px-3 !py-2" :disabled="busy" :aria-label="`Agregar ${product.name} al carrito`" @click="add">
+      <button type="button" class="btn-primary !min-h-[40px] !px-3 !py-2" :disabled="busy" :aria-label="`${gt('addToCart')} ${product.name} al carrito`" @click="add">
         <Loader2 v-if="busy" class="h-4 w-4 animate-spin" aria-hidden="true" />
         <ShoppingCart v-else class="h-4 w-4" aria-hidden="true" />
-        <span class="hidden sm:inline">Agregar</span>
+        <span class="hidden sm:inline">{{ gt('addToCart') }}</span>
       </button>
     </div>
   </li>

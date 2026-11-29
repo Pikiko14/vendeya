@@ -25,6 +25,8 @@ const minEta = computed(() => {
   return etas.length ? Math.min(...etas) : null;
 });
 const firstLocation = computed(() => props.store.locations[0]);
+const t = (key: string) => textOf(props.section, key);
+const title = computed(() => props.section.title || 'Información');
 </script>
 
 <template>
@@ -32,14 +34,14 @@ const firstLocation = computed(() => props.store.locations[0]);
     <div class="wrap">
       <!-- Resumen compacto -->
       <template v-if="variant === 'compact'">
-        <h2 :id="`s-${section.id}`" class="section-title mb-d2 !text-xl sm:!text-2xl">{{ section.title || 'Información' }}</h2>
-        <dl class="grid gap-px overflow-hidden rounded-theme-lg border border-line bg-line sm:grid-cols-3">
+        <SectionHeader :section="section" :store="store" :title="title" title-class="section-title !text-xl sm:!text-2xl" class="mb-d2" />
+        <dl class="vy-cols grid gap-px overflow-hidden rounded-theme-lg border border-line bg-line sm:grid-cols-3">
           <div v-if="firstLocation" class="flex gap-3 bg-bg p-d2">
             <Clock class="mt-0.5 h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
             <div class="min-w-0">
-              <dt class="text-sm font-semibold">Hoy · {{ WEEKDAYS[weekday] }}</dt>
+              <dt class="text-sm font-semibold">{{ t('today') }} · {{ WEEKDAYS[weekday] }}</dt>
               <dd class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
-                <span :class="firstLocation.openNow ? 'badge-ok' : 'badge-off'">{{ firstLocation.openNow ? 'Abierto ahora' : 'Cerrado' }}</span>
+                <span :class="firstLocation.openNow ? 'badge-ok' : 'badge-off'">{{ firstLocation.openNow ? 'Abierto ahora' : t('closed') }}</span>
                 <span class="tabular-nums">{{ dayLabel(firstLocation.schedules, weekday) }}</span>
               </dd>
             </div>
@@ -47,16 +49,16 @@ const firstLocation = computed(() => props.store.locations[0]);
           <div v-if="store.zones.length" class="flex gap-3 bg-bg p-d2">
             <Truck class="mt-0.5 h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
             <div>
-              <dt class="text-sm font-semibold">Domicilios</dt>
+              <dt class="text-sm font-semibold">{{ t('zonesTitle') }}</dt>
               <dd class="mt-0.5 text-sm text-muted">
-                {{ minCost > 0 ? `Desde ${money(minCost)}` : 'Gratis en algunas zonas' }} · {{ store.zones.length }} {{ store.zones.length === 1 ? 'zona' : 'zonas' }}<template v-if="minEta"> · ~{{ minEta }} min</template>
+                {{ minCost > 0 ? `Desde ${money(minCost)}` : `${t('free')} en algunas zonas` }} · {{ store.zones.length }} {{ store.zones.length === 1 ? 'zona' : 'zonas' }}<template v-if="minEta"> · ~{{ minEta }} min</template>
               </dd>
             </div>
           </div>
           <div v-if="store.paymentMethods.length" class="flex gap-3 bg-bg p-d2">
             <Wallet class="mt-0.5 h-5 w-5 shrink-0 text-primary-text" aria-hidden="true" />
             <div>
-              <dt class="text-sm font-semibold">Medios de pago</dt>
+              <dt class="text-sm font-semibold">{{ t('paymentsTitle') }}</dt>
               <dd class="mt-0.5 text-sm text-muted">{{ store.paymentMethods.map((p) => p.label).join(' · ') }}</dd>
             </div>
           </div>
@@ -79,7 +81,7 @@ const firstLocation = computed(() => props.store.locations[0]);
             <ul v-if="store.zones.length" class="panel space-y-2 text-sm">
               <li v-for="z in store.zones" :key="z.id" class="flex justify-between gap-3">
                 <span><span class="font-semibold">{{ z.name }}</span><span v-if="z.neighborhoods.length" class="block text-muted">{{ z.neighborhoods.join(' · ') }}</span></span>
-                <span class="font-bold tabular-nums">{{ z.cost > 0 ? money(z.cost) : 'Gratis' }}</span>
+                <span class="font-bold tabular-nums">{{ z.cost > 0 ? money(z.cost) : t('free') }}</span>
               </li>
             </ul>
           </div>
@@ -87,15 +89,15 @@ const firstLocation = computed(() => props.store.locations[0]);
       </template>
 
       <template v-else>
-      <h2 :id="`s-${section.id}`" class="section-title mb-d3" :class="cards && 'text-center'">{{ section.title || 'Información' }}</h2>
-      <div class="grid gap-d2 lg:grid-cols-3">
+      <SectionHeader :section="section" :store="store" :title="title" class="mb-d3" :class="cards && 'text-center'" />
+      <div class="vy-cols grid gap-d2 lg:grid-cols-3">
         <!-- Horarios por sede -->
         <div v-if="store.locations.length" :class="panelClass">
-          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><span :class="cards && 'vy-ico'"><Clock class="h-5 w-5" :class="!cards && 'text-primary-text'" aria-hidden="true" /></span> Horarios</h3>
+          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><span :class="cards && 'vy-ico'"><Clock class="h-5 w-5" :class="!cards && 'text-primary-text'" aria-hidden="true" /></span> {{ t('hoursTitle') }}</h3>
           <div v-for="l in store.locations" :key="l.id" class="mb-4 last:mb-0">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <p class="font-semibold">{{ l.name }}</p>
-              <span :class="l.openNow ? 'badge-ok' : 'badge-off'">{{ l.openNow ? 'Abierto ahora' : 'Cerrado' }}</span>
+              <span :class="l.openNow ? 'badge-ok' : 'badge-off'">{{ l.openNow ? 'Abierto ahora' : t('closed') }}</span>
             </div>
             <p v-if="l.address" class="mt-0.5 flex items-start gap-1 text-sm text-muted">
               <MapPin class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{{ l.address }}<template v-if="l.neighborhood">, {{ l.neighborhood }}</template>
@@ -117,12 +119,12 @@ const firstLocation = computed(() => props.store.locations[0]);
 
         <!-- Zonas de entrega -->
         <div v-if="store.zones.length" :class="panelClass">
-          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><span :class="cards && 'vy-ico'"><Truck class="h-5 w-5" :class="!cards && 'text-primary-text'" aria-hidden="true" /></span> Domicilios</h3>
+          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><span :class="cards && 'vy-ico'"><Truck class="h-5 w-5" :class="!cards && 'text-primary-text'" aria-hidden="true" /></span> {{ t('zonesTitle') }}</h3>
           <ul class="space-y-3">
             <li v-for="z in store.zones" :key="z.id" class="rounded-theme border border-line p-3">
               <div class="flex items-start justify-between gap-2">
                 <p class="font-semibold">{{ z.name }}</p>
-                <p class="font-bold tabular-nums">{{ z.cost > 0 ? money(z.cost) : 'Gratis' }}</p>
+                <p class="font-bold tabular-nums">{{ z.cost > 0 ? money(z.cost) : t('free') }}</p>
               </div>
               <p v-if="z.neighborhoods.length" class="mt-1 text-sm text-muted">{{ z.neighborhoods.join(' · ') }}</p>
               <p class="mt-1.5 flex flex-wrap gap-x-3 text-xs text-muted">
@@ -136,7 +138,7 @@ const firstLocation = computed(() => props.store.locations[0]);
 
         <!-- Métodos de pago -->
         <div v-if="store.paymentMethods.length" :class="panelClass">
-          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><span :class="cards && 'vy-ico'"><Wallet class="h-5 w-5" :class="!cards && 'text-primary-text'" aria-hidden="true" /></span> Medios de pago</h3>
+          <h3 class="mb-3 flex items-center gap-2 text-lg font-bold"><span :class="cards && 'vy-ico'"><Wallet class="h-5 w-5" :class="!cards && 'text-primary-text'" aria-hidden="true" /></span> {{ t('paymentsTitle') }}</h3>
           <ul class="space-y-2">
             <li v-for="p in store.paymentMethods" :key="p.code" class="flex items-center gap-3 rounded-theme bg-surface px-3 py-2.5">
               <span class="flex h-9 w-9 items-center justify-center rounded-full bg-primary-soft text-primary-text">

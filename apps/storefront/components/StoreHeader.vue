@@ -25,6 +25,9 @@ const openState = computed(() => (tokens.value.template === 'menu' ? storeOpenSt
 const navCategories = computed(() => props.store.categories.filter((c) => !c.parentId).slice(0, style.value === 'split' ? 5 : 7));
 const showNav = computed(() => (style.value === 'split' || style.value === 'centered') && navCategories.value.length > 0 && !props.hideCart);
 const isCurrent = (slug: string) => route.path.endsWith(`/c/${slug}`);
+const preview = useVyPreview();
+const gt = useGlobalText();
+const searchLabel = computed(() => gt('searchPlaceholder').replace(/…$/, ''));
 
 const headerClass = computed(() => {
   switch (style.value) {
@@ -53,10 +56,10 @@ const nameClass = computed(() => {
 </script>
 
 <template>
-  <header class="sticky top-0 z-30" :class="headerClass" :data-header="style">
+  <header class="sticky top-0 z-30" :class="headerClass" :data-header="style" :data-vy-section="preview ? '@header' : undefined" :data-vy-label="preview ? 'Cabecera' : undefined">
     <div class="wrap flex items-center gap-2" :class="[rowHeight, style === 'centered' && 'relative justify-between']">
       <!-- Centrada: búsqueda a la izquierda para equilibrar -->
-      <NuxtLink v-if="style === 'centered'" :to="to('/buscar')" class="icon-btn -ml-2 text-current" aria-label="Buscar productos">
+      <NuxtLink v-if="style === 'centered'" :to="to('/buscar')" class="icon-btn -ml-2 text-current" :aria-label="searchLabel" :title="searchLabel" :data-vy-field="preview ? 'copy.searchPlaceholder' : undefined">
         <Search class="h-5 w-5" aria-hidden="true" />
       </NuxtLink>
 
@@ -94,7 +97,7 @@ const nameClass = computed(() => {
       </nav>
 
       <div class="flex items-center gap-1" :class="style === 'split' && showNav ? 'ml-auto lg:ml-0' : 'ml-auto'">
-        <NuxtLink v-if="style !== 'centered'" :to="to('/buscar')" class="icon-btn text-current" aria-label="Buscar productos">
+        <NuxtLink v-if="style !== 'centered'" :to="to('/buscar')" class="icon-btn text-current" :aria-label="searchLabel" :title="searchLabel" :data-vy-field="preview ? 'copy.searchPlaceholder' : undefined">
           <Search class="h-5 w-5" aria-hidden="true" />
         </NuxtLink>
         <button

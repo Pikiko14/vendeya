@@ -18,7 +18,8 @@ const full = computed(() => props.cardStyle === 'full-image');
 const ratio = computed(() => props.ratio || productImageRatio(props.template, 'auto', props.feature));
 const sizes = computed(() => (props.template === 'boutique' ? '(max-width: 640px) 50vw, 33vw' : '(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw'));
 const cardClass = computed(() => `card-${props.cardStyle}`);
-const addLabel = computed(() => (props.product.hasVariants ? `Ver opciones de ${props.product.name}` : `Agregar ${props.product.name} al carrito`));
+const gt = useGlobalText();
+const addLabel = computed(() => (props.product.hasVariants ? `Ver opciones de ${props.product.name}` : `${gt('addToCart')} ${props.product.name} al carrito`));
 </script>
 
 <template>

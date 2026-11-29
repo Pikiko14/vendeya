@@ -4,6 +4,8 @@
  *  - img-src: NUXT_PUBLIC_ASSETS_ORIGIN (imágenes firmadas de MinIO/S3).
  *  - Turnstile (si NUXT_PUBLIC_TURNSTILE_SITE_KEY): script-src y frame-src challenges.cloudflare.com.
  *  - connect-src: origen de NUXT_PUBLIC_API_URL si es absoluta.
+ *  - frame-ancestors: 'self' + NUXT_PUBLIC_PANEL_ORIGINS (el panel incrusta el catálogo en su
+ *    editor visual; ningún otro sitio puede enmarcarlo).
  *  - upgrade-insecure-requests cuando el sitio se sirve por HTTPS.
  */
 type Csp = Record<string, string[] | boolean | string>;
@@ -29,6 +31,10 @@ export default defineNitroPlugin((nitroApp) => {
   const api = originOf(String(config.public.apiUrl || ''));
   const turnstile = !!config.public.turnstileSiteKey;
   const https = String(config.public.siteUrl || '').startsWith('https://');
+  const panels = String(config.public.panelOrigins || '')
+    .split(',')
+    .map((o) => originOf(o.trim()))
+    .filter((o): o is string => !!o);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (nitroApp.hooks as any).hook('nuxt-security:routeRules', (rules: Record<string, { headers?: { contentSecurityPolicy?: Csp | false } }>) => {
@@ -43,6 +49,7 @@ export default defineNitroPlugin((nitroApp) => {
       addSources(csp, 'script-src', ['https://challenges.cloudflare.com']);
       addSources(csp, 'frame-src', ['https://challenges.cloudflare.com'], true);
     }
+    addSources(csp, 'frame-ancestors', ["'self'", ...panels], true);
     if (https) csp['upgrade-insecure-requests'] = true;
   });
   // Re-dispara la resolución de reglas por si nuxt-security ya se inicializó.

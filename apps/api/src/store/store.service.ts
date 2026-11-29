@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { derivePalette, storePageSchema, themeTokensSchema } from '@vendeya/shared';
+import { Prisma } from '@prisma/client';
+import { derivePalette, storeDesignSchema, storePageSchema, themeTokensSchema, type StoreDesign, type StoreSection } from '@vendeya/shared';
 import { randomUUID } from 'node:crypto';
 import { resolveTxt } from 'node:dns/promises';
 import { AuditService } from '../audit/audit.service';
@@ -67,21 +68,86 @@ export class StoreService {
     );
   }
 
-  async setPage(input: unknown) {
-    const page = storePageSchema.parse(input);
+  /** Solo imágenes subidas por este comercio (evita referenciar archivos de otro tenant). */
+  private assertOwnMedia(sections: StoreSection[]) {
     const merchantId = requireMerchantId();
-    const ids = page.sections.map((s) => s.id);
-    if (new Set(ids).size !== ids.length) throw new BadRequestException('Hay secciones con el mismo identificador');
-    // Solo imágenes subidas por este comercio (evita referenciar archivos de otro tenant).
     const own = (k?: string) => !k || k.startsWith(`m/${merchantId}/store/`);
-    for (const s of page.sections) {
+    for (const s of sections) {
       if (!own(s.mediaKey) || !(s.items ?? []).every((i) => own(i.mediaKey))) throw new BadRequestException('Imagen inválida');
     }
+  }
+
+  async setPage(input: unknown) {
+    const page = storePageSchema.parse(input);
+    this.assertOwnMedia(page.sections);
     const before = await this.prisma.db.storePage.findFirst();
-    if (before) await this.prisma.db.storePage.update({ where: { id: before.id }, data: { sections: page.sections } });
-    else await this.prisma.db.storePage.create({ data: { sections: page.sections } as never });
+    const data = { sections: page.sections, ...(page.copy ? { copy: page.copy } : {}) };
+    if (before) await this.prisma.db.storePage.update({ where: { id: before.id }, data });
+    else await this.prisma.db.storePage.create({ data: data as never });
     await this.invalidate();
     return this.getPage();
+  }
+
+  // ───────────── Editor visual: borrador → publicar ─────────────
+
+  private async publishedDesign() {
+    const [t, p] = await Promise.all([this.prisma.db.storeTheme.findFirst(), this.prisma.db.storePage.findFirst()]);
+    const tokens = themeTokensSchema.parse(t?.tokens ?? {});
+    const page = storePageSchema.parse({ sections: p?.sections ?? [], copy: p?.copy ?? {} });
+    return { theme: t, page: p, design: { tokens, sections: page.sections, copy: page.copy ?? {} } as StoreDesign };
+  }
+
+  private async signed(design: StoreDesign) {
+    return { ...design, sections: await this.withMedia(design.sections) };
+  }
+
+  /** Diseño publicado y borrador (si hay), con imágenes firmadas para la vista previa. */
+  async getDesign() {
+    const { page, design } = await this.publishedDesign();
+    const draft = page?.draft ? storeDesignSchema.safeParse(page.draft) : null;
+    return {
+      published: await this.signed(design),
+      draft: draft?.success ? await this.signed(draft.data) : null,
+      draftUpdatedAt: draft?.success ? page?.draftUpdatedAt : null,
+      publishedAt: page?.publishedAt ?? page?.updatedAt ?? null,
+    };
+  }
+
+  /** Autoguardado del borrador: se valida igual que al publicar, pero no cambia la tienda pública. */
+  async saveDraft(input: unknown) {
+    const design = storeDesignSchema.parse(input);
+    this.assertOwnMedia(design.sections);
+    const now = new Date();
+    const p = await this.prisma.db.storePage.findFirst({ select: { id: true } });
+    if (p) await this.prisma.db.storePage.update({ where: { id: p.id }, data: { draft: design, draftUpdatedAt: now } });
+    else await this.prisma.db.storePage.create({ data: { sections: [], draft: design, draftUpdatedAt: now } as never });
+    return { ok: true, draftUpdatedAt: now };
+  }
+
+  async discardDraft() {
+    const p = await this.prisma.db.storePage.findFirst({ select: { id: true } });
+    if (p) await this.prisma.db.storePage.update({ where: { id: p.id }, data: { draft: Prisma.DbNull, draftUpdatedAt: null } });
+    return this.getDesign();
+  }
+
+  /** Publica el borrador (o el diseño enviado) en una sola transacción, con auditoría antes/después. */
+  async publish(input?: unknown) {
+    const { theme, page, design: before } = await this.publishedDesign();
+    const source = input && typeof input === 'object' && Object.keys(input).length ? input : page?.draft;
+    if (!source) throw new BadRequestException('No hay cambios para publicar');
+    const design = storeDesignSchema.parse(source);
+    this.assertOwnMedia(design.sections);
+    const now = new Date();
+    await this.prisma.tx(async (tx) => {
+      if (theme) await tx.storeTheme.update({ where: { id: theme.id }, data: { tokens: design.tokens } });
+      else await tx.storeTheme.create({ data: { tokens: design.tokens } as never });
+      const data = { sections: design.sections, copy: design.copy, draft: Prisma.DbNull, draftUpdatedAt: null, publishedAt: now };
+      if (page) await tx.storePage.update({ where: { id: page.id }, data });
+      else await tx.storePage.create({ data: data as never });
+    });
+    await this.audit.log('store.publish', 'StorePage', page?.id, before, design);
+    await this.invalidate();
+    return this.getDesign();
   }
 
   async uploadMedia(file: Buffer) {

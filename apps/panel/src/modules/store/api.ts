@@ -1,5 +1,7 @@
 import {
   DEFAULT_SECTIONS,
+  GLOBAL_TEXTS,
+  SECTION_TEXTS,
   findTemplate,
   SECTION_VARIANTS,
   SERIF_FONTS,
@@ -8,6 +10,11 @@ import {
   THEME_FONTS,
   themeTokensSchema,
   type BenefitIcon,
+  type ComponentStyle,
+  type SectionButton,
+  type SectionStyle,
+  type StoreCopy,
+  type StoreDesign,
   type SectionBackground,
   type SectionType,
   type StoreSection,
@@ -23,6 +30,19 @@ type SectionItem = NonNullable<StoreSection['items']>[number];
 export type EditableItem = SectionItem & { mediaUrl?: string | null };
 export type EditableSection = Omit<StoreSection, 'items'> & { mediaUrl?: string | null; items?: EditableItem[] };
 
+/** Diseño tal como lo devuelve el API (con `mediaUrl` firmado en secciones y elementos). */
+export interface EditableDesign {
+  tokens: ThemeTokens;
+  sections: EditableSection[];
+  copy: StoreCopy;
+}
+export interface DesignState {
+  published: EditableDesign;
+  draft: EditableDesign | null;
+  draftUpdatedAt: string | null;
+  publishedAt: string | null;
+}
+
 export interface DomainStatus {
   domain: string | null;
   verified: boolean;
@@ -36,10 +56,15 @@ export const storeApi = {
   setTheme: (tokens: ThemeTokens) => http.put<{ tokens: ThemeTokens }>('/store/theme', tokens),
   page: () => http.get<{ sections: EditableSection[] }>('/store/page'),
   setPage: (sections: StoreSection[]) => http.put<{ sections: EditableSection[] }>('/store/page', { sections }),
+  /** Editor visual: diseño publicado + borrador (autoguardado). */
+  design: () => http.get<DesignState>('/store/design'),
+  saveDraft: (design: StoreDesign) => http.put<{ ok: true; draftUpdatedAt: string }>('/store/design/draft', design, { silent: true }),
+  discardDraft: () => http.delete<DesignState>('/store/design/draft'),
+  publish: (design?: StoreDesign) => http.post<DesignState>('/store/design/publish', design ?? {}),
   media: (file: File) => uploadFile<{ key: string; url: string; blurDataUrl?: string }>('/store/media', file),
   logo: (file: File) => uploadFile<{ key: string; url: string }>('/store/logo', file),
   /** Información pública de la tienda (incluye `logoUrl` firmado). */
-  publicInfo: (slug: string) => http.get<{ logoUrl: string | null; name: string }>(`/public/stores/${encodeURIComponent(slug)}`, { silent: true }),
+  publicInfo: (slug: string) => http.get<{ logoUrl: string | null; name: string; categories?: { name: string; slug: string }[] }>(`/public/stores/${encodeURIComponent(slug)}`, { silent: true }),
   domain: () => http.get<DomainStatus>('/store/domain', { silent: true }),
   setDomain: (domain: string | null) => http.put<DomainStatus>('/store/domain', { domain }),
   verifyDomain: () => http.post<DomainStatus>('/store/domain/verify'),
@@ -166,15 +191,21 @@ export const SUGGESTED_PALETTES: { name: string; primary: string; accent: string
 function defaultsFor(type: SectionType): Partial<EditableSection> {
   switch (type) {
     case 'announcement':
-      return { title: 'Envíos a todo el país', background: 'primary' };
+      return { title: 'Envíos a todo el país', icon: 'truck', background: 'primary' };
+    case 'hero':
+      return { title: 'Bienvenido', subtitle: 'Pide fácil y rápido', buttons: [{ id: 'btn-1', label: 'Ver catálogo', action: 'products', variant: 'primary' }] };
+    case 'faq':
+      return { title: 'Preguntas frecuentes', items: [{ id: 'item-1', title: '¿Hacen domicilios?', body: 'Sí, escríbenos para confirmar tu zona.' }] };
+    case 'testimonials':
+      return { title: 'Lo que dicen nuestros clientes', items: [] };
     case 'banner':
-      return { title: 'Nueva temporada', subtitle: 'Descubre lo último que llegó a la tienda.', ctaLabel: 'Ver más', background: 'soft' };
+      return { title: 'Nueva temporada', subtitle: 'Descubre lo último que llegó a la tienda.', buttons: [{ id: 'btn-1', label: 'Ver más', action: 'products', variant: 'primary' }], background: 'soft' };
     case 'benefits':
       return {
         items: [
-          { icon: 'truck', title: 'Domicilios', body: 'Recibe en tu casa u oficina' },
-          { icon: 'card', title: 'Paga como prefieras', body: 'Transferencia, tarjeta o efectivo' },
-          { icon: 'chat', title: 'Atención por WhatsApp', body: 'Resolvemos tus dudas' },
+          { id: 'item-1', icon: 'truck', title: 'Domicilios', body: 'Recibe en tu casa u oficina' },
+          { id: 'item-2', icon: 'credit-card', title: 'Paga como prefieras', body: 'Transferencia, tarjeta o efectivo' },
+          { id: 'item-3', icon: 'message-circle', title: 'Atención por WhatsApp', body: 'Resolvemos tus dudas' },
         ],
       };
     case 'gallery':
@@ -182,7 +213,12 @@ function defaultsFor(type: SectionType): Partial<EditableSection> {
     case 'brands':
       return { title: 'Marcas que manejamos', items: [] };
     case 'whatsapp':
-      return { title: '¿Tienes dudas?', subtitle: 'Escríbenos y te ayudamos con tu pedido.', ctaLabel: 'Escríbenos', background: 'primary' };
+      return {
+        title: '¿Tienes dudas?',
+        subtitle: 'Escríbenos y te ayudamos con tu pedido.',
+        buttons: [{ id: 'btn-1', label: 'Escríbenos', icon: 'message-circle', action: 'whatsapp', variant: 'primary' }],
+        background: 'primary',
+      };
     default:
       return { title: SECTION_LABELS[type].split(' (')[0] };
   }
@@ -201,31 +237,109 @@ export function addableTypes(sections: { type: SectionType }[]): SectionType[] {
   return (Object.keys(SECTION_LABELS) as SectionType[]).filter((t) => REPEATABLE_SECTIONS.includes(t) || !sections.some((s) => s.type === t));
 }
 
-/** Datos limpios para el API: sin campos de vista previa (`mediaUrl`) ni vacíos. */
-export function cleanSections(sections: EditableSection[]): StoreSection[] {
+const trimmed = (v: string | undefined | null) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/** Quita claves vacías (undefined, '' o null) de un objeto plano. */
+function compact<T extends object>(o: T | undefined): T | undefined {
+  if (!o) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null && v !== '') out[k] = v;
+  return Object.keys(out).length ? (out as T) : undefined;
+}
+
+export function cleanShape(st: ComponentStyle | undefined): ComponentStyle | undefined {
+  return compact(st);
+}
+
+/** Estilo propio de una sección sin claves vacías (undefined si no queda nada). */
+export function cleanStyle(st: SectionStyle | undefined): SectionStyle | undefined {
+  if (!st) return undefined;
+  const out = compact({ ...st, container: cleanShape(st.container), card: cleanShape(st.card), button: cleanShape(st.button) } as SectionStyle);
+  if (out && !out.hideOnMobile) delete out.hideOnMobile;
+  if (out && !out.hideOnDesktop) delete out.hideOnDesktop;
+  return out && Object.keys(out).length ? out : undefined;
+}
+
+function cleanButton(b: SectionButton): SectionButton {
+  const out: SectionButton = { id: b.id, label: (b.label ?? '').trim(), action: b.action ?? 'products', variant: b.variant ?? 'primary' };
+  if (b.icon) out.icon = b.icon;
+  if (out.action === 'url') out.url = (b.url ?? '').trim() || undefined;
+  if (out.action === 'category' && b.category) out.category = b.category;
+  if (!out.url) delete out.url;
+  return out;
+}
+
+/** ¿El elemento tiene contenido? Los vacíos no se envían (ni se dibujan). */
+export const itemHasContent = (i: EditableItem) => !!(i.title?.trim() || i.mediaKey);
+
+/**
+ * Datos limpios para el API: sin campos de vista previa (`mediaUrl`) ni vacíos. Con
+ * `keepEmptyItems` se conservan los índices de los elementos (para ubicar errores de validación).
+ */
+export function cleanSections(sections: EditableSection[], opts: { keepEmptyItems?: boolean } = {}): StoreSection[] {
   return sections.map((s) => {
-    const out: StoreSection = { id: s.id, type: s.type, enabled: s.enabled };
+    const out: StoreSection = { id: s.id, type: s.type, enabled: s.enabled ?? true };
     if (s.variant && (SECTION_VARIANTS[s.type] as readonly string[]).includes(s.variant)) out.variant = s.variant;
     if (s.background && s.background !== 'default') out.background = s.background;
-    if (s.title?.trim()) out.title = s.title.trim();
-    if (s.subtitle?.trim()) out.subtitle = s.subtitle.trim();
-    if (s.ctaLabel?.trim()) out.ctaLabel = s.ctaLabel.trim();
+    for (const k of ['eyebrow', 'title', 'subtitle', 'body', 'ctaLabel'] as const) {
+      const v = trimmed(s[k]);
+      if (v) out[k] = v;
+    }
+    if (s.icon === null) out.icon = null;
+    else if (s.icon) out.icon = s.icon;
     if (s.mediaKey) out.mediaKey = s.mediaKey;
     if (s.endsAt) out.endsAt = new Date(s.endsAt).toISOString();
+    if (s.buttons?.length) out.buttons = s.buttons.map(cleanButton);
     const items = (s.items ?? [])
-      .filter((i) => i.title?.trim() || i.mediaKey)
-      .slice(0, MAX_ITEMS)
+      .filter((i) => opts.keepEmptyItems || itemHasContent(i))
       .map((i) => {
         const it: SectionItem = { title: (i.title ?? '').trim() };
+        if (i.id) it.id = i.id;
         if (i.body?.trim()) it.body = i.body.trim();
         if (i.author?.trim()) it.author = i.author.trim();
         if (i.icon) it.icon = i.icon;
         if (i.mediaKey) it.mediaKey = i.mediaKey;
         return it;
       });
+    if (!opts.keepEmptyItems) items.splice(MAX_ITEMS);
     if (items.length) out.items = items;
+    const style = cleanStyle(s.style);
+    if (style) out.style = style;
+    const allowed = Object.keys(SECTION_TEXTS[s.type]);
+    const texts = Object.fromEntries(Object.entries(s.texts ?? {}).filter(([k, v]) => allowed.includes(k) && typeof v === 'string' && v.trim() !== '').map(([k, v]) => [k, v.trim()]));
+    if (Object.keys(texts).length) out.texts = texts;
     return out;
   });
+}
+
+/** Textos globales sin vacíos ni claves desconocidas. */
+export function cleanCopy(copy: Record<string, string | undefined> | undefined): StoreCopy {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(copy ?? {})) if (k in GLOBAL_TEXTS && typeof v === 'string' && v.trim()) out[k] = v.trim();
+  return out as StoreCopy;
+}
+
+/** Tokens sin claves vacías en `components` / `typography` (copia plana, sin proxies de Vue). */
+export function cleanTokens(tokens: ThemeTokens): ThemeTokens {
+  const t = JSON.parse(JSON.stringify(tokens)) as ThemeTokens;
+  const comps: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(t.components ?? {})) {
+    const c = compact(v as object);
+    if (c) comps[k] = c;
+  }
+  const typo: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(t.typography ?? {})) {
+    const c = compact(v as object);
+    if (c) typo[k] = c;
+  }
+  t.components = comps as ThemeTokens['components'];
+  t.typography = typo as ThemeTokens['typography'];
+  return t;
+}
+
+/** Diseño completo listo para el API (borrador / publicar / vista previa). Objeto plano. */
+export function toDesignPayload(tokens: ThemeTokens, sections: EditableSection[], copy: Record<string, string | undefined> | undefined, opts: { keepEmptyItems?: boolean } = {}): StoreDesign {
+  return JSON.parse(JSON.stringify({ tokens: cleanTokens(tokens), sections: cleanSections(sections, opts), copy: cleanCopy(copy) })) as StoreDesign;
 }
 
 /** Filtra el catálogo de plantillas por categoría y texto (nombre, descripción o categoría). */

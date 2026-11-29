@@ -790,10 +790,16 @@ model StoreTheme {
 }
 
 model StorePage {
-  id         String   @id @default(uuid()) @db.Uuid
-  merchantId String   @unique @db.Uuid
-  sections   Json
-  updatedAt  DateTime @updatedAt
+  id             String    @id @default(uuid()) @db.Uuid
+  merchantId     String    @unique @db.Uuid
+  sections       Json
+  /// Textos globales editables (carrito, pie de página…), validados con storeCopySchema.
+  copy           Json      @default("{}")
+  /// Borrador del editor visual {tokens, sections, copy}; null = sin cambios pendientes.
+  draft          Json?
+  draftUpdatedAt DateTime?
+  publishedAt    DateTime?
+  updatedAt      DateTime  @updatedAt
 }
 
 model FunnelDaily {

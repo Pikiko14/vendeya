@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ICON_VALUES } from './icons';
 
 /** Lista curada de tipografías (Google Fonts con lista blanca; todas con pesos 400–700). */
 export const THEME_FONTS = [
@@ -47,6 +48,59 @@ const hex = z
   .string()
   .regex(/^#[0-9a-fA-F]{6}$/, 'Color inválido: usa formato #RRGGBB');
 
+// ─────────── Estilos por componente y tipografía (editor visual; todo acotado) ───────────
+
+export const BORDER_STYLES = ['none', 'solid', 'dashed', 'dotted'] as const;
+export const SHADOWS = ['none', 'soft', 'medium', 'strong'] as const;
+export const COMPONENT_KINDS = ['card', 'button', 'input', 'image', 'badge', 'section'] as const;
+export type ComponentKind = (typeof COMPONENT_KINDS)[number];
+
+/** Forma de un tipo de componente. Campos ausentes = valor de la plantilla. */
+export const componentStyleSchema = z
+  .object({
+    radius: z.number().int().min(0).max(40).optional(),
+    borderWidth: z.number().int().min(0).max(4).optional(),
+    borderStyle: z.enum(BORDER_STYLES).optional(),
+    borderColor: hex.optional(),
+    shadow: z.enum(SHADOWS).optional(),
+  })
+  .strict();
+export type ComponentStyle = z.infer<typeof componentStyleSchema>;
+
+export const TYPE_LEVELS = ['heading', 'subheading', 'body', 'button'] as const;
+export type TypeLevel = (typeof TYPE_LEVELS)[number];
+
+/** Tipografía por nivel. scale = % del tamaño base (75–175); tracking = milésimas de em (-50…300). */
+export const typeLevelSchema = z
+  .object({
+    font: z.enum(['heading', 'body']).optional(),
+    scale: z.number().int().min(75).max(175).optional(),
+    weight: z.number().int().min(300).max(900).multipleOf(100).optional(),
+    tracking: z.number().int().min(-50).max(300).optional(),
+    uppercase: z.boolean().optional(),
+  })
+  .strict();
+export type TypeLevelStyle = z.infer<typeof typeLevelSchema>;
+
+const componentsSchema = z
+  .object({
+    card: componentStyleSchema.optional(),
+    button: componentStyleSchema.optional(),
+    input: componentStyleSchema.optional(),
+    image: componentStyleSchema.optional(),
+    badge: componentStyleSchema.optional(),
+    section: componentStyleSchema.optional(),
+  })
+  .strict();
+const typographySchema = z
+  .object({
+    heading: typeLevelSchema.optional(),
+    subheading: typeLevelSchema.optional(),
+    body: typeLevelSchema.optional(),
+    button: typeLevelSchema.optional(),
+  })
+  .strict();
+
 /** Tokens de diseño: ÚNICA forma de personalizar la tienda (sin CSS/JS arbitrario). */
 export const themeTokensSchema = z
   .object({
@@ -69,6 +123,10 @@ export const themeTokensSchema = z
     imageRatio: z.enum(IMAGE_RATIOS).default('auto'),
     gridColumns: z.enum(GRID_COLUMNS).default('auto'),
     showWhatsappButton: z.boolean().default(true),
+    /** Bordes, radio y sombra por tipo de componente. */
+    components: componentsSchema.default({}),
+    /** Tamaño, peso, espaciado y mayúsculas por nivel de texto. */
+    typography: typographySchema.default({}),
   })
   .strict();
 
@@ -122,6 +180,140 @@ export type BenefitIcon = (typeof BENEFIT_ICONS)[number];
 
 const safeText = (max: number) => z.string().trim().max(max);
 const mediaKey = z.string().regex(/^[a-z0-9/_.-]{1,200}$/i);
+const itemId = z.string().regex(/^[a-z0-9-]{1,40}$/);
+const iconValue = z.enum(ICON_VALUES);
+
+/** URL de botón: solo http/https absolutas (sin javascript:, data:, credenciales ni espacios). */
+export const safeUrlSchema = z
+  .string()
+  .trim()
+  .max(300)
+  .refine((v) => {
+    if (!/^https?:\/\//i.test(v) || /[\s<>"'`\\]/.test(v)) return false;
+    try {
+      const u = new URL(v);
+      return (u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password && !!u.hostname;
+    } catch {
+      return false;
+    }
+  }, 'Enlace inválido: usa una dirección que empiece por https://');
+
+export const BUTTON_ACTIONS = ['products', 'whatsapp', 'url', 'category', 'search'] as const;
+export const BUTTON_VARIANTS = ['primary', 'secondary', 'outline', 'link'] as const;
+
+export const sectionButtonSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+    label: z.string().trim().min(1).max(30),
+    icon: z.enum(ICON_VALUES).optional(),
+    action: z.enum(BUTTON_ACTIONS).default('products'),
+    url: safeUrlSchema.optional(),
+    category: z.string().regex(/^[a-z0-9-]{1,80}$/).optional(),
+    variant: z.enum(BUTTON_VARIANTS).default('primary'),
+  })
+  .strict()
+  .superRefine((b, ctx) => {
+    if (b.action === 'url' && !b.url) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['url'], message: 'Falta el enlace' });
+    if (b.action === 'category' && !b.category) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['category'], message: 'Falta la categoría' });
+  });
+export type SectionButton = z.infer<typeof sectionButtonSchema>;
+
+export const PADDINGS = ['none', 'sm', 'md', 'lg', 'xl'] as const;
+export const ALIGNS = ['left', 'center'] as const;
+export const WIDTHS = ['narrow', 'normal', 'wide', 'full'] as const;
+
+/** Estilo propio de una sección (colores, espaciado, distribución, forma). Contraste AA obligatorio. */
+export const sectionStyleSchema = z
+  .object({
+    bg: hex.optional(),
+    gradientTo: hex.optional(),
+    gradientAngle: z.number().int().min(0).max(360).optional(),
+    text: hex.optional(),
+    accent: hex.optional(),
+    paddingY: z.enum(PADDINGS).optional(),
+    align: z.enum(ALIGNS).optional(),
+    width: z.enum(WIDTHS).optional(),
+    colsDesktop: z.number().int().min(1).max(6).optional(),
+    colsMobile: z.number().int().min(1).max(3).optional(),
+    hideOnMobile: z.boolean().optional(),
+    hideOnDesktop: z.boolean().optional(),
+    /** Forma del contenedor de la sección. */
+    container: componentStyleSchema.optional(),
+    /** Forma de tarjetas y botones solo dentro de esta sección. */
+    card: componentStyleSchema.optional(),
+    button: componentStyleSchema.optional(),
+  })
+  .strict()
+  .superRefine((st, ctx) => {
+    const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+    if (st.gradientTo && !st.bg) issue('gradientTo', 'El degradado necesita un color de fondo inicial');
+    if (st.text && !st.bg) issue('text', 'Define el color de fondo para validar el contraste del texto');
+    if (st.accent && !st.bg) issue('accent', 'Define el color de fondo para validar el contraste del acento');
+    if (st.hideOnMobile && st.hideOnDesktop) issue('hideOnDesktop', 'La sección quedaría oculta en todos los dispositivos');
+    if (st.bg) {
+      const ends = [st.bg, ...(st.gradientTo ? [st.gradientTo] : [])];
+      if (st.text && ends.some((c) => contrastRatio(st.text!, c) < 4.5)) issue('text', 'El texto no tiene contraste suficiente con el fondo (mínimo 4.5:1, WCAG AA)');
+      if (st.accent && ends.some((c) => contrastRatio(st.accent!, c) < 3)) issue('accent', 'El acento no tiene contraste suficiente con el fondo (mínimo 3:1)');
+      // Sin color de texto propio se usa blanco o casi negro: debe servir en todo el degradado.
+      if (!st.text && st.gradientTo) {
+        const t = readableOn(st.bg);
+        if (ends.some((c) => contrastRatio(t, c) < 4.5)) issue('gradientTo', 'El degradado es muy contrastado: elige un color de texto que se lea en ambos extremos');
+      }
+    }
+  });
+export type SectionStyle = z.infer<typeof sectionStyleSchema>;
+
+/**
+ * Textos internos editables de cada tipo de sección, con su valor por defecto ("restablecer" =
+ * borrar la clave). Solo se aceptan estas claves; el valor es texto plano.
+ */
+export const SECTION_TEXTS = {
+  hero: { eyebrow: '', openNow: 'Abierto ahora', closedNow: 'Cerrado', deliveryFrom: 'Domicilios desde', eta: 'Entrega aprox.' },
+  announcement: {},
+  featured: { viewAll: 'Ver todo', empty: 'Pronto tendremos productos aquí' },
+  offers: { viewAll: 'Ver todo', endsIn: 'Termina en', ended: 'Oferta finalizada' },
+  bestsellers: { viewAll: 'Ver todo' },
+  categories: { viewProducts: 'Ver productos' },
+  banner: {},
+  benefits: {},
+  gallery: {},
+  brands: {},
+  testimonials: {},
+  whatsapp: {},
+  info: { hoursTitle: 'Horario', zonesTitle: 'Domicilios', paymentsTitle: 'Medios de pago', contactTitle: 'Contacto', locationsTitle: 'Sedes', closed: 'Cerrado', today: 'Hoy', free: 'Gratis' },
+  faq: {},
+  products: { searchPlaceholder: 'Buscar productos, marcas…', allFilter: 'Todo', empty: 'No encontramos productos', loadMore: 'Ver más productos' },
+} as const satisfies Record<SectionType, Record<string, string>>;
+
+/** Textos globales de la tienda (cabecera, carrito, pie de página…). */
+export const GLOBAL_TEXTS = {
+  searchPlaceholder: 'Buscar productos…',
+  cartTitle: 'Tu carrito',
+  emptyCart: 'Tu carrito está vacío',
+  checkoutCta: 'Finalizar pedido',
+  addToCart: 'Agregar',
+  soldOut: 'Agotado',
+  whatsappFab: 'Escríbenos por WhatsApp',
+  footerAbout: '',
+  footerNote: '',
+} as const;
+export type GlobalTextKey = keyof typeof GLOBAL_TEXTS;
+
+const textsRecord = z
+  .record(z.string().regex(/^[a-zA-Z]{2,30}$/), safeText(300))
+  .refine((r) => Object.keys(r).length <= 20, 'Demasiados textos');
+
+const sectionItemSchema = z
+  .object({
+    id: itemId.optional(),
+    title: safeText(120),
+    body: safeText(600).optional(),
+    author: safeText(60).optional(),
+    icon: iconValue.optional(),
+    mediaKey: mediaKey.optional(),
+  })
+  .strict();
+export type SectionItem = z.infer<typeof sectionItemSchema>;
 
 export const storeSectionSchema = z
   .object({
@@ -130,42 +322,82 @@ export const storeSectionSchema = z
     enabled: z.boolean().default(true),
     variant: z.string().regex(/^[a-z-]{1,20}$/).optional(),
     background: z.enum(SECTION_BACKGROUNDS).optional(),
+    /** Etiqueta pequeña sobre el título. */
+    eyebrow: safeText(60).optional(),
     title: safeText(80).optional(),
     subtitle: safeText(200).optional(),
+    /** Párrafo de texto plano (sin HTML). */
+    body: safeText(600).optional(),
+    /** Ícono de la sección (anuncio, banner, WhatsApp…); null = sin ícono. */
+    icon: iconValue.nullable().optional(),
     /** Clave de imagen/video ya subida al almacenamiento del comercio (nunca una URL externa). */
     mediaKey: mediaKey.optional(),
+    /** Botón simple de versiones anteriores; si hay `buttons`, se usan esos. */
     ctaLabel: safeText(30).optional(),
+    buttons: z.array(sectionButtonSchema).max(3).optional(),
     endsAt: z.string().datetime().optional(),
-    items: z
-      .array(
-        z
-          .object({
-            title: safeText(120),
-            body: safeText(600).optional(),
-            author: safeText(60).optional(),
-            icon: z.enum(BENEFIT_ICONS).optional(),
-            mediaKey: mediaKey.optional(),
-          })
-          .strict(),
-      )
-      .max(12)
-      .optional(),
+    items: z.array(sectionItemSchema).max(12).optional(),
+    style: sectionStyleSchema.optional(),
+    texts: textsRecord.optional(),
   })
   .strict()
   .superRefine((s, ctx) => {
     if (s.variant && !(SECTION_VARIANTS[s.type] as readonly string[]).includes(s.variant)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['variant'], message: `Variante no válida para la sección ${s.type}` });
     }
+    const allowed = Object.keys(SECTION_TEXTS[s.type]);
+    for (const k of Object.keys(s.texts ?? {})) {
+      if (!allowed.includes(k)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['texts', k], message: `Texto no editable en la sección ${s.type}` });
+    }
+    const ids = (s.buttons ?? []).map((b) => b.id);
+    if (new Set(ids).size !== ids.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['buttons'], message: 'Botones con el mismo identificador' });
+  });
+
+export const storeCopySchema = textsRecord.superRefine((r, ctx) => {
+  for (const k of Object.keys(r)) {
+    if (!(k in GLOBAL_TEXTS)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [k], message: 'Texto global no editable' });
+  }
+});
+export type StoreCopy = Partial<Record<GlobalTextKey, string>>;
+
+const sectionsArray = z
+  .array(storeSectionSchema)
+  .max(20)
+  .superRefine((list, ctx) => {
+    const ids = list.map((s) => s.id);
+    if (new Set(ids).size !== ids.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Hay secciones con el mismo identificador' });
   });
 
 export const storePageSchema = z
   .object({
-    sections: z.array(storeSectionSchema).max(20),
+    sections: sectionsArray,
+    copy: storeCopySchema.optional(),
   })
   .strict();
 
 export type StoreSection = z.infer<typeof storeSectionSchema>;
 export type StorePage = z.infer<typeof storePageSchema>;
+
+/** Diseño completo (lo que se guarda como borrador y se publica). */
+export const storeDesignSchema = z
+  .object({
+    tokens: themeTokensSchema,
+    sections: sectionsArray,
+    copy: storeCopySchema.default({}),
+  })
+  .strict();
+export type StoreDesign = z.infer<typeof storeDesignSchema>;
+
+/** Texto efectivo de una sección: el del comercio o el valor por defecto. */
+export function sectionText(s: { type: SectionType; texts?: Record<string, string> }, key: string): string {
+  const v = s.texts?.[key];
+  return v !== undefined && v !== '' ? v : ((SECTION_TEXTS[s.type] as Record<string, string>)[key] ?? '');
+}
+/** Texto global efectivo. */
+export function globalText(copy: Record<string, string> | undefined | null, key: GlobalTextKey): string {
+  const v = copy?.[key];
+  return v !== undefined && v !== '' ? v : GLOBAL_TEXTS[key];
+}
 
 /** Variante efectiva de una sección (la predeterminada si no hay o no es válida). */
 export function sectionVariant<T extends SectionType>(s: { type: T; variant?: string }): (typeof SECTION_VARIANTS)[T][number] {

@@ -30,14 +30,15 @@ watch(cart.open, (open) => {
   if (open && cart.lines.value.length && !cart.quote.value) cart.refreshQuote();
 });
 watch(() => route.fullPath, () => (cart.open.value = false));
+const gt = useGlobalText();
 const hasBlocking = computed(() => (cart.quote.value?.lines ?? []).some((l) => !l.available));
 </script>
 
 <template>
-  <OverlayPanel :open="cart.open.value" side="right" :title="`Tu carrito (${cart.count.value})`" @close="cart.open.value = false">
+  <OverlayPanel :open="cart.open.value" side="right" :title="`${gt('cartTitle')} (${cart.count.value})`" @close="cart.open.value = false">
     <div v-if="!cart.lines.value.length" class="flex h-full flex-col items-center justify-center gap-3 px-6 py-16 text-center">
       <span class="flex h-16 w-16 items-center justify-center rounded-full bg-primary-soft text-primary-text"><ShoppingBag class="h-7 w-7" aria-hidden="true" /></span>
-      <p class="text-lg font-semibold">Tu carrito está vacío</p>
+      <p class="text-lg font-semibold">{{ gt('emptyCart') }}</p>
       <p class="text-sm text-muted">Agrega productos y aquí verás el total actualizado.</p>
       <button type="button" class="btn-primary mt-2" @click="cart.open.value = false">Seguir comprando</button>
     </div>
@@ -90,7 +91,7 @@ const hasBlocking = computed(() => (cart.quote.value?.lines ?? []).some((l) => !
         IVA incluido<template v-if="cart.quote.value?.taxTotal">: {{ money(cart.quote.value.taxTotal) }}</template>. El domicilio se calcula en el siguiente paso.
       </p>
       <NuxtLink :to="to('/checkout')" class="btn-primary w-full text-base" :class="(hasBlocking || !cart.quote.value) && 'pointer-events-none opacity-60'" :aria-disabled="hasBlocking || !cart.quote.value">
-        Continuar con el pedido <ArrowRight class="h-4 w-4" aria-hidden="true" />
+        {{ gt('checkoutCta') }} <ArrowRight class="h-4 w-4" aria-hidden="true" />
       </NuxtLink>
     </template>
   </OverlayPanel>

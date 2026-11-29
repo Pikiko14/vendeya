@@ -5,8 +5,10 @@ import {
   derivePalette,
   sectionPalette,
   themeTokensSchema,
+  type ComponentStyle,
   type SectionBackground,
   type ThemeTokens,
+  type TypeLevelStyle,
 } from '@vendeya/shared';
 
 /**
@@ -126,6 +128,114 @@ export function themeAttrs(tokens: ThemeTokens): Record<string, string> {
   };
 }
 
+// ─────────── Estilos por componente y tipografía (editor visual) ───────────
+
+/** Selectores de cada tipo de componente (clases existentes del catálogo + marcadores vy-*). */
+export const COMPONENT_SELECTORS = {
+  card: '.card-minimal,.card-shadow,.card-border,.card-full-image,.panel,.vy-card',
+  button: '.btn,.btn-primary,.btn-accent,.btn-ghost,.btn-outline,.btn-whatsapp',
+  input: '.input',
+  image: '.vy-img',
+  badge: '.badge,.badge-ok,.badge-warn,.badge-off,.badge-info,.badge-sale',
+  section: '.vy-shell',
+} as const;
+export type ComponentSelectorKind = keyof typeof COMPONENT_SELECTORS;
+
+export const SHADOW_VALUES: Record<NonNullable<ComponentStyle['shadow']>, string> = {
+  none: 'none',
+  soft: '0 1px 2px rgb(0 0 0/.06),0 4px 12px -6px rgb(0 0 0/.14)',
+  medium: '0 2px 4px rgb(0 0 0/.06),0 12px 28px -12px rgb(0 0 0/.24)',
+  strong: '0 4px 8px rgb(0 0 0/.08),0 24px 48px -16px rgb(0 0 0/.38)',
+};
+const BORDER_STYLE_SET = new Set(['none', 'solid', 'dashed', 'dotted']);
+const clampInt = (v: unknown, min: number, max: number): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.round(v))) : null;
+
+/** Prefijo del tema global: especificidad mayor que las reglas por atributo de main.css (data-buttons…). */
+export const GLOBAL_SCOPE = 'html:root:root';
+
+/**
+ * Declaraciones CSS (y variables --{kind}-*) de un estilo de componente. Solo emite lo definido:
+ * un campo ausente conserva el aspecto de la plantilla. Todo se re-valida y acota aquí.
+ */
+export function componentDecls(kind: string, st: ComponentStyle | null | undefined): string[] {
+  if (!st || typeof st !== 'object') return [];
+  const out: string[] = [];
+  const r = clampInt(st.radius, 0, 40);
+  if (r !== null) out.push(`--${kind}-radius:${r}px`, `border-radius:${r}px`);
+  const w = clampInt(st.borderWidth, 0, 4);
+  const style = typeof st.borderStyle === 'string' && BORDER_STYLE_SET.has(st.borderStyle) ? st.borderStyle : null;
+  const color = typeof st.borderColor === 'string' && HEX.test(st.borderColor) ? st.borderColor : null;
+  if (w !== null) out.push(`--${kind}-border-width:${w}px`, `border-width:${w}px`);
+  if (style) out.push(`border-style:${style}`);
+  else if (w !== null && w > 0) out.push('border-style:solid');
+  if (color) out.push(`--${kind}-border-color:${color}`, `border-color:${color}`);
+  else if (w !== null && w > 0) out.push('border-color:rgb(var(--c-border))');
+  const sh = typeof st.shadow === 'string' && st.shadow in SHADOW_VALUES ? SHADOW_VALUES[st.shadow as keyof typeof SHADOW_VALUES] : null;
+  if (sh) out.push(`--${kind}-shadow:${sh}`, `box-shadow:${sh}`);
+  return out;
+}
+
+/**
+ * Reglas de componentes dentro de un ámbito (`scope` = selector ya validado). `self` aplica el
+ * estilo 'section' al propio elemento del ámbito (contenedor de una sección).
+ */
+export function componentCss(scope: string, comps: Partial<Record<ComponentSelectorKind, ComponentStyle | undefined>> | null | undefined, selfKind?: ComponentSelectorKind): string {
+  if (!comps || typeof comps !== 'object') return '';
+  let css = '';
+  for (const kind of Object.keys(COMPONENT_SELECTORS) as ComponentSelectorKind[]) {
+    const decls = componentDecls(kind, comps[kind]);
+    if (!decls.length) continue;
+    const target = selfKind === kind ? scope : `${scope} :is(${COMPONENT_SELECTORS[kind]})`;
+    css += `${target}{${decls.join(';')}}`;
+  }
+  return css;
+}
+
+const TYPE_SELECTORS: Record<'heading' | 'subheading' | 'body' | 'button', string> = {
+  heading: 'h1,h2,.section-title',
+  subheading: 'h3,.vy-sub',
+  body: 'body',
+  button: COMPONENT_SELECTORS.button,
+};
+
+function typeDecls(level: TypeLevelStyle | undefined): string[] {
+  if (!level || typeof level !== 'object') return [];
+  const out: string[] = [];
+  if (level.font === 'heading' || level.font === 'body') out.push(`font-family:var(--font-${level.font})`);
+  const w = clampInt(level.weight, 300, 900);
+  if (w !== null) out.push(`font-weight:${Math.round(w / 100) * 100}`);
+  const t = clampInt(level.tracking, -50, 300);
+  if (t !== null) out.push(`letter-spacing:${(t / 1000).toFixed(3)}em`);
+  if (level.uppercase === true) out.push('text-transform:uppercase');
+  else if (level.uppercase === false) out.push('text-transform:none');
+  return out;
+}
+
+/**
+ * Tipografía por nivel. El tamaño usa la variable --fs (multiplicador que leen todas las clases
+ * text-* de Tailwind, ver tailwind.config.ts): cada nivel fija la suya, así un 120 % en títulos
+ * escala h1/h2 sin tocar el resto. Sin escalas definidas no se emite nada (--fs = 1).
+ */
+export function typographyCss(typo: ThemeTokens['typography'] | null | undefined): string {
+  if (!typo || typeof typo !== 'object') return '';
+  let css = '';
+  const levels = Object.keys(TYPE_SELECTORS) as Array<keyof typeof TYPE_SELECTORS>;
+  const anyScale = levels.some((l) => clampInt(typo[l]?.scale, 75, 175) !== null);
+  for (const l of levels) {
+    const decls = typeDecls(typo[l]);
+    if (anyScale) {
+      const s = clampInt(typo[l]?.scale, 75, 175) ?? 100;
+      decls.push(`--fs:${(s / 100).toFixed(2)}`);
+      if (l === 'body') decls.push('font-size:calc(1rem * var(--fs))');
+    }
+    if (!decls.length) continue;
+    const sel = l === 'body' ? `${GLOBAL_SCOPE} body` : `${GLOBAL_SCOPE} :is(${TYPE_SELECTORS[l]})`;
+    css += `${sel}{${decls.join(';')}}`;
+  }
+  return css;
+}
+
 export interface ThemeOutput {
   tokens: ThemeTokens;
   light: Palette;
@@ -146,6 +256,8 @@ export function buildTheme(rawTokens: unknown): ThemeOutput {
   const vars = { ...base, ...paletteVars(main) };
   let css = `:root{${block(vars)};color-scheme:${tokens.mode === 'dark' ? 'dark' : 'light'}}`;
   css += sectionBackgroundCss(main);
+  css += componentCss(GLOBAL_SCOPE, tokens.components);
+  css += typographyCss(tokens.typography);
   if (tokens.mode === 'auto') {
     css += `@media (prefers-color-scheme: dark){:root{${block(paletteVars(dark))};color-scheme:dark}${sectionBackgroundCss(dark)}}`;
   }

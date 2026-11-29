@@ -30,6 +30,12 @@ describe('Fase 6 — Chat Center y WhatsApp híbrido', () => {
     emp = await registerMerchant(app, 'Emprende');
     await setPlan(app, pro.merchantId, 'PRO');
     await setPlan(app, emp.merchantId, 'ENTREPRENEUR');
+    // Abiertas todos los días todo el día: sin esto, un domingo el bot agrega el mensaje de "cerrado".
+    for (const m of [pro, emp]) {
+      const loc = (await http.get('/api/locations').set(auth(m.token))).body[0].id;
+      await http.put(`/api/locations/${loc}/schedules`).set(auth(m.token)).send({ items: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, opensAt: 0, closesAt: 1440 })) }).expect(200);
+      await http.patch(`/api/locations/${loc}`).set(auth(m.token)).send({ openOnHolidays: true }).expect(200);
+    }
     const prisma = app.get(PrismaService);
     await prisma.system.user.updateMany({ where: { email: { in: [pro.email, emp.email] } }, data: { emailVerifiedAt: new Date() } });
     const { RedisService } = await import('../src/common/redis.service');

@@ -35,6 +35,11 @@ export default defineNuxtConfig({
       siteUrl: 'http://localhost:3001',
       turnstileSiteKey: '',
       assetsOrigin: 'http://localhost:9000',
+      /**
+       * Orígenes del panel que pueden incrustar el catálogo (vista previa del editor) y enviarle
+       * mensajes: lista separada por comas (NUXT_PUBLIC_PANEL_ORIGINS). Vacío = el propio origen.
+       */
+      panelOrigins: '',
     },
   },
 
@@ -58,6 +63,13 @@ export default defineNuxtConfig({
   },
 
   routeRules: {
+    // Páginas del catálogo: el HTML lleva un nonce de CSP por petición y lo publicado en el editor
+    // debe verse al recargar → el navegador siempre revalida (los assets /_nuxt conservan su caché).
+    '/t/**': { headers: { 'cache-control': 'no-cache' } },
+    '/': { headers: { 'cache-control': 'no-cache' } },
+    '/p/**': { headers: { 'cache-control': 'no-cache' } },
+    '/c/**': { headers: { 'cache-control': 'no-cache' } },
+    '/buscar': { headers: { 'cache-control': 'no-cache' } },
     // Pedido y checkout: datos personales → nunca en caché compartida ni indexados.
     '/t/*/pedido/**': { headers: { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } },
     '/t/*/checkout': { headers: { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } },
@@ -87,7 +99,8 @@ export default defineNuxtConfig({
       crossOriginResourcePolicy: 'same-origin',
       referrerPolicy: 'strict-origin-when-cross-origin',
       strictTransportSecurity: { maxAge: 31536000, includeSubdomains: true, preload: false },
-      xFrameOptions: 'DENY',
+      // Incrustación controlada SOLO por CSP frame-ancestors ('self' + panel; ver csp-runtime.ts).
+      xFrameOptions: false,
       xContentTypeOptions: 'nosniff',
       permissionsPolicy: {
         camera: [],
@@ -103,7 +116,7 @@ export default defineNuxtConfig({
         'base-uri': ["'none'"],
         'object-src': ["'none'"],
         'form-action': ["'self'"],
-        'frame-ancestors': ["'none'"],
+        'frame-ancestors': ["'self'"],
         'script-src': ["'self'", "'nonce-{{nonce}}'", "'strict-dynamic'"],
         'script-src-attr': ["'none'"],
         'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],

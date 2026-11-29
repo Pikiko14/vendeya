@@ -7,10 +7,11 @@ import type { StoreInfo, StoreSection } from '~/types/api';
 /**
  * Banner promocional. Variantes: split / reverse (imagen + texto), full (imagen de fondo con
  * velo oscuro), card (bloque encuadrado). Sin imagen se dibuja una composición con el patrón
- * del tema. El botón lleva al listado de productos.
+ * del tema. Botones configurables (o el botón antiguo "Ver productos").
  */
 const props = defineProps<{ section: StoreSection; store: StoreInfo }>();
 const theme = useStoreTheme();
+const pv = usePreviewAttrs();
 const variant = computed(() => sectionVariant(props.section));
 const pattern = computed(() => theme.value.tokens.pattern);
 const media = computed(() => props.section.mediaUrl || null);
@@ -20,12 +21,19 @@ const photoFull = computed(() => variant.value === 'full' && !!media.value);
 const shellSection = computed(() => ({ ...props.section, background: variant.value === 'card' ? ('default' as const) : photoFull.value ? ('dark' as const) : bg.value }));
 const boxClass = computed(() => sectionBgClass(bg.value === 'default' ? 'soft' : bg.value));
 const decorTone = computed(() => sectionBgClass(bg.value === 'primary' ? 'dark' : 'primary'));
-const cta = computed(() => props.section.ctaLabel || 'Ver productos');
-const has = computed(() => !!(props.section.title || props.section.subtitle));
+const has = computed(() => !!(props.section.title || props.section.subtitle || props.section.body || props.section.eyebrow));
 </script>
 
 <template>
-  <SectionShell v-if="has" :section="shellSection" class="relative isolate overflow-hidden" :class="variant === 'card' ? 'py-d4' : ''" :data-variant="variant">
+  <SectionShell
+    v-if="has"
+    v-slot="{ colorClass }"
+    :section="shellSection"
+    :colors="variant === 'card' ? 'inner' : 'shell'"
+    class="relative isolate overflow-hidden"
+    :class="variant === 'card' ? 'py-d4' : ''"
+    :data-variant="variant"
+  >
     <!-- full -->
     <template v-if="variant === 'full'">
       <template v-if="photoFull">
@@ -33,22 +41,26 @@ const has = computed(() => !!(props.section.title || props.section.subtitle));
         <div class="absolute inset-0 -z-10 bg-black/55" aria-hidden="true" />
       </template>
       <div v-else class="absolute inset-0 -z-10 opacity-[.1]" aria-hidden="true"><DecorPattern :pattern="pattern === 'none' ? 'dots' : pattern" /></div>
-      <div class="wrap flex min-h-[340px] flex-col items-center justify-center py-16 text-center sm:min-h-[440px]" :class="photoFull && 'text-white'">
-        <h2 :id="`s-${section.id}`" class="max-w-3xl font-heading text-3xl font-bold leading-tight !text-current sm:text-5xl">{{ section.title }}</h2>
-        <p v-if="section.subtitle" class="mt-4 max-w-xl text-base opacity-90 sm:text-lg">{{ section.subtitle }}</p>
-        <a href="#productos" class="btn btn-primary mt-7" :class="photoFull && 'vy-on-photo'">{{ cta }} <ArrowRight class="h-4 w-4" aria-hidden="true" /></a>
+      <div class="wrap vy-head flex min-h-[340px] flex-col items-center justify-center py-16 text-center sm:min-h-[440px]" :class="photoFull && 'text-white'">
+        <p v-if="section.eyebrow || section.icon" class="vy-eyebrow mb-3 inline-flex items-center gap-2 opacity-90" v-bind="pv.field('eyebrow')"><StoreIcon :name="section.icon" class="h-4 w-4" />{{ section.eyebrow }}</p>
+        <h2 :id="`s-${section.id}`" class="max-w-3xl font-heading text-3xl font-bold leading-tight !text-current sm:text-5xl" v-bind="pv.field('title')">{{ section.title }}</h2>
+        <p v-if="section.subtitle" class="vy-sub mt-4 max-w-xl text-base opacity-90 sm:text-lg" v-bind="pv.field('subtitle')">{{ section.subtitle }}</p>
+        <p v-if="section.body" class="vy-body mt-3 max-w-xl whitespace-pre-line opacity-85" v-bind="pv.field('body')">{{ section.body }}</p>
+        <SectionButtons :section="section" :store="store" legacy-label="Ver productos" :legacy-trailing="ArrowRight" :on-photo="photoFull" class="mt-7 justify-center" />
       </div>
     </template>
 
     <!-- card -->
     <div v-else-if="variant === 'card'" class="wrap">
-      <div class="relative isolate grid items-center overflow-hidden rounded-theme-lg md:grid-cols-5" :class="boxClass">
-        <div class="relative z-10 p-d4 sm:p-10 md:col-span-3">
-          <h2 :id="`s-${section.id}`" class="font-heading text-2xl font-bold leading-tight sm:text-4xl">{{ section.title }}</h2>
-          <p v-if="section.subtitle" class="mt-3 max-w-lg text-muted">{{ section.subtitle }}</p>
-          <a href="#productos" class="btn btn-primary mt-6">{{ cta }} <ArrowRight class="h-4 w-4" aria-hidden="true" /></a>
+      <div class="vy-card relative isolate grid items-center overflow-hidden rounded-theme-lg md:grid-cols-5" :class="colorClass || boxClass">
+        <div class="vy-head relative z-10 p-d4 sm:p-10 md:col-span-3">
+          <p v-if="section.eyebrow || section.icon" class="vy-eyebrow mb-3 inline-flex items-center gap-2 text-primary-text" v-bind="pv.field('eyebrow')"><StoreIcon :name="section.icon" class="h-4 w-4" />{{ section.eyebrow }}</p>
+          <h2 :id="`s-${section.id}`" class="font-heading text-2xl font-bold leading-tight sm:text-4xl" v-bind="pv.field('title')">{{ section.title }}</h2>
+          <p v-if="section.subtitle" class="vy-sub mt-3 max-w-lg text-muted" v-bind="pv.field('subtitle')">{{ section.subtitle }}</p>
+          <p v-if="section.body" class="vy-body mt-3 max-w-lg whitespace-pre-line text-muted" v-bind="pv.field('body')">{{ section.body }}</p>
+          <SectionButtons :section="section" :store="store" legacy-label="Ver productos" :legacy-trailing="ArrowRight" class="mt-6" />
         </div>
-        <div class="relative h-48 md:col-span-2 md:h-full md:min-h-[260px]">
+        <div class="vy-img relative h-48 md:col-span-2 md:h-full md:min-h-[260px]" v-bind="pv.field('media')">
           <SectionMedia v-if="media" :src="media" sizes="(max-width: 768px) 100vw, 40vw" class="absolute inset-0" />
           <div v-else class="absolute inset-0" aria-hidden="true">
             <div class="absolute inset-0 opacity-[.14]"><DecorPattern :pattern="pattern === 'none' ? 'circles' : pattern" :scale="1.3" /></div>
@@ -61,7 +73,7 @@ const has = computed(() => !!(props.section.title || props.section.subtitle));
 
     <!-- split / reverse -->
     <div v-else class="wrap grid items-center gap-8 py-d6 md:grid-cols-2 md:gap-14">
-      <div class="relative aspect-[4/3] overflow-hidden rounded-theme-lg" :class="[variant === 'reverse' && 'md:order-2', !media && decorTone]">
+      <div class="vy-img relative aspect-[4/3] overflow-hidden rounded-theme-lg" :class="[variant === 'reverse' && 'md:order-2', !media && decorTone]" v-bind="pv.field('media')">
         <SectionMedia v-if="media" :src="media" sizes="(max-width: 768px) 100vw, 50vw" />
         <div v-else class="absolute inset-0" aria-hidden="true">
           <div class="absolute inset-0 opacity-[.14]"><DecorPattern :pattern="pattern === 'none' ? 'grid' : pattern" :scale="1.3" /></div>
@@ -69,19 +81,13 @@ const has = computed(() => !!(props.section.title || props.section.subtitle));
           <span class="absolute bottom-4 right-6 font-heading text-7xl font-bold opacity-90 sm:text-8xl">{{ initials(store.name) }}</span>
         </div>
       </div>
-      <div :class="variant === 'reverse' && 'md:order-1'">
-        <h2 :id="`s-${section.id}`" class="font-heading text-3xl font-bold leading-tight sm:text-5xl">{{ section.title }}</h2>
-        <p v-if="section.subtitle" class="mt-4 max-w-md text-base leading-relaxed text-muted sm:text-lg">{{ section.subtitle }}</p>
-        <a href="#productos" class="btn btn-primary mt-7">{{ cta }} <ArrowRight class="h-4 w-4" aria-hidden="true" /></a>
+      <div class="vy-head" :class="variant === 'reverse' && 'md:order-1'">
+        <p v-if="section.eyebrow || section.icon" class="vy-eyebrow mb-3 inline-flex items-center gap-2 text-primary-text" v-bind="pv.field('eyebrow')"><StoreIcon :name="section.icon" class="h-4 w-4" />{{ section.eyebrow }}</p>
+        <h2 :id="`s-${section.id}`" class="font-heading text-3xl font-bold leading-tight sm:text-5xl" v-bind="pv.field('title')">{{ section.title }}</h2>
+        <p v-if="section.subtitle" class="vy-sub mt-4 max-w-md text-base leading-relaxed text-muted sm:text-lg" v-bind="pv.field('subtitle')">{{ section.subtitle }}</p>
+        <p v-if="section.body" class="vy-body mt-3 max-w-md whitespace-pre-line leading-relaxed text-muted" v-bind="pv.field('body')">{{ section.body }}</p>
+        <SectionButtons :section="section" :store="store" legacy-label="Ver productos" :legacy-trailing="ArrowRight" class="mt-7" />
       </div>
     </div>
   </SectionShell>
 </template>
-
-<style scoped>
-.vy-on-photo {
-  background-color: #fff !important;
-  color: #111827 !important;
-  box-shadow: none !important;
-}
-</style>

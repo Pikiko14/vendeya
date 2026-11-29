@@ -44,7 +44,7 @@ const skeletonRatio = computed(() => ratioFor(false));
       <ul v-if="template === 'wholesale'" class="divide-y divide-line" :class="loading && 'opacity-60 transition'">
         <WholesaleRow v-for="p in items" :key="p.id" :product="p" />
       </ul>
-      <ul v-else :class="[gridClass, loading && 'opacity-60 transition']">
+      <ul v-else class="vy-cols" :class="[gridClass, loading && 'opacity-60 transition']">
         <li
           v-for="(p, i) in items"
           :key="p.id"

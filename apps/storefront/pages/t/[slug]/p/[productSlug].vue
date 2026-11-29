@@ -12,6 +12,7 @@ const { to } = useStoreLinks();
 const cart = useCart();
 const theme = useStoreTheme();
 const { push } = useToast();
+const gt = useGlobalText();
 const productSlug = computed(() => String(route.params.productSlug ?? ''));
 
 const { data: product, error } = await useAsyncData(
@@ -297,7 +298,7 @@ const boutique = computed(() => theme.value.tokens.template === 'boutique');
             <button type="button" class="btn-primary relative flex-1 overflow-hidden text-base" :class="added && 'animate-pop'" @click="addToCart()">
               <Transition mode="out-in" enter-active-class="transition duration-150" enter-from-class="opacity-0 translate-y-2" leave-active-class="transition duration-100" leave-to-class="opacity-0 -translate-y-2">
                 <span v-if="added" key="ok" class="inline-flex items-center gap-2"><Check class="h-5 w-5" aria-hidden="true" /> ¡Agregado!</span>
-                <span v-else key="add" class="inline-flex items-center gap-2"><ShoppingBag class="h-5 w-5" aria-hidden="true" /> Agregar · {{ money(unitPrice * qty) }}</span>
+                <span v-else key="add" class="inline-flex items-center gap-2"><ShoppingBag class="h-5 w-5" aria-hidden="true" /> {{ gt('addToCart') }} · {{ money(unitPrice * qty) }}</span>
               </Transition>
             </button>
           </div>

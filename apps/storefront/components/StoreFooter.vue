@@ -5,14 +5,19 @@ const props = defineProps<{ store: StoreInfo }>();
 const policyOpen = ref(false);
 const year = new Date().getFullYear();
 const wa = computed(() => waLink(props.store.whatsappPhone, `Hola ${props.store.name}, tengo una pregunta.`));
+const preview = useVyPreview();
+const gt = useGlobalText();
+const about = computed(() => gt('footerAbout'));
+const note = computed(() => gt('footerNote'));
 </script>
 
 <template>
-  <footer class="mt-d6 border-t border-line bg-bg pb-28 pt-d4 sm:pb-24">
+  <footer class="mt-d6 border-t border-line bg-bg pb-28 pt-d4 sm:pb-24" :data-vy-section="preview ? '@footer' : undefined" :data-vy-label="preview ? 'Pie de página' : undefined">
     <div class="wrap flex flex-col gap-4 text-sm text-muted sm:flex-row sm:items-center sm:justify-between">
       <div>
         <p class="font-heading text-base font-bold text-ink">{{ store.name }}</p>
         <p v-if="store.city">{{ store.city }}, Colombia</p>
+        <p v-if="about" class="mt-2 max-w-md whitespace-pre-line" :data-vy-field="preview ? 'copy.footerAbout' : undefined">{{ about }}</p>
       </div>
       <nav class="flex flex-wrap gap-x-5 gap-y-2" aria-label="Enlaces del pie de página">
         <a v-if="wa" :href="wa" target="_blank" rel="noopener noreferrer" class="hover:text-ink hover:underline">WhatsApp</a>
@@ -21,7 +26,10 @@ const wa = computed(() => waLink(props.store.whatsappPhone, `Hola ${props.store.
       </nav>
     </div>
     <div class="wrap mt-4 flex flex-col gap-2 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
-      <p>© {{ year }} {{ store.name }}. Precios en pesos colombianos (COP).</p>
+      <div>
+        <p>© {{ year }} {{ store.name }}. Precios en pesos colombianos (COP).</p>
+        <p v-if="note" class="mt-1 whitespace-pre-line" :data-vy-field="preview ? 'copy.footerNote' : undefined">{{ note }}</p>
+      </div>
       <a
         v-if="store.features.watermark"
         href="https://vendeya.co/?ref=catalogo"

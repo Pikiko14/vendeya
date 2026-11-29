@@ -53,20 +53,22 @@ useJsonLd(() => ({
       <SectionHero v-if="sec.type === 'hero'" :section="sec" :store="store" />
       <SectionCategories v-else-if="sec.type === 'categories'" :section="sec" :store="store" />
       <SectionHighlight v-else-if="sec.type === 'featured' || sec.type === 'offers' || sec.type === 'bestsellers'" :section="sec" :store="store" />
-      <ProductBrowser
-        v-else-if="sec.type === 'products'"
-        :store="store"
-        :title="sec.title"
-        :subtitle="sec.subtitle"
-        :anchor="sec.id === firstProducts ? 'productos' : `productos-${sec.id}`"
-      />
-      <SectionTestimonials v-else-if="sec.type === 'testimonials'" :section="sec" />
+      <SectionShell v-else-if="sec.type === 'products'" :section="sec" as="div" :labelledby="false">
+        <ProductBrowser
+          :store="store"
+          :section="sec"
+          :title="sec.title"
+          :subtitle="sec.subtitle"
+          :anchor="sec.id === firstProducts ? 'productos' : `productos-${sec.id}`"
+        />
+      </SectionShell>
+      <SectionTestimonials v-else-if="sec.type === 'testimonials'" :section="sec" :store="store" />
       <SectionInfo v-else-if="sec.type === 'info'" :section="sec" :store="store" />
-      <SectionFaq v-else-if="sec.type === 'faq'" :section="sec" />
+      <SectionFaq v-else-if="sec.type === 'faq'" :section="sec" :store="store" />
       <SectionBanner v-else-if="sec.type === 'banner'" :section="sec" :store="store" />
-      <SectionBenefits v-else-if="sec.type === 'benefits'" :section="sec" />
-      <SectionGallery v-else-if="sec.type === 'gallery'" :section="sec" />
-      <SectionBrands v-else-if="sec.type === 'brands'" :section="sec" />
+      <SectionBenefits v-else-if="sec.type === 'benefits'" :section="sec" :store="store" />
+      <SectionGallery v-else-if="sec.type === 'gallery'" :section="sec" :store="store" />
+      <SectionBrands v-else-if="sec.type === 'brands'" :section="sec" :store="store" />
       <SectionWhatsapp v-else-if="sec.type === 'whatsapp'" :section="sec" :store="store" />
     </template>
   </div>

@@ -94,7 +94,8 @@ export class PublicCatalogService {
           this.plans.planFor(ref.id),
         ]);
         const tokens = themeTokensSchema.parse(theme?.tokens ?? {});
-        const sections = storePageSchema.parse({ sections: page?.sections ?? [] }).sections.filter((s) => s.enabled);
+        const parsedPage = storePageSchema.parse({ sections: page?.sections ?? [], copy: page?.copy ?? {} });
+        const sections = parsedPage.sections.filter((s) => s.enabled);
         const methods = (m.paymentMethods as Array<{ code: PaymentMethodCode; enabled: boolean; accountName?: string; accountKey?: string; instructions?: string }>).filter((p) => p.enabled);
         const bot = m.botSettings as { enabled?: boolean; name?: string };
         return {
@@ -105,7 +106,12 @@ export class PublicCatalogService {
           logoUrl: await this.storage.signedUrl(m.logoKey),
           whatsappPhone: m.whatsappPhone,
           theme: { tokens, palette: derivePalette(tokens) },
-          sections: await this.store.withMedia(sections),
+          // Solo URLs firmadas temporales: la clave interna del almacenamiento no se publica.
+          sections: (await this.store.withMedia(sections)).map(({ mediaKey: _k, ...sec }) => ({
+            ...sec,
+            ...(sec.items ? { items: sec.items.map(({ mediaKey: _ik, ...it }: { mediaKey?: string }) => it) } : {}),
+          })),
+          copy: parsedPage.copy ?? {},
           categories,
           zones,
           locations: locations.map(({ schedules, closures, openOnHolidays: _o, active: _a, ...l }) => ({
