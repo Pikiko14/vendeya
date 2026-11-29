@@ -72,16 +72,17 @@ useRealtime('payment.created', () => void list.load());
       </button>
     </div>
     <Card :padded="false">
-      <div class="grid gap-2 border-b border-border p-4 sm:grid-cols-2 lg:grid-cols-6">
-        <Input v-model="list.q.value" type="search" placeholder="N.º de pedido, cliente o celular" aria-label="Buscar pedidos" class="lg:col-span-2">
+      <div class="grid gap-2 border-b border-border p-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+        <Input v-model="list.q.value" type="search" placeholder="N.º de pedido, cliente o celular" aria-label="Buscar pedidos" class="sm:col-span-2">
           <template #leading><Search class="ml-3 h-4 w-4 text-fg-muted" aria-hidden="true" /></template>
         </Input>
         <Select v-model="list.filters.status" :options="statusOptions" aria-label="Estado" />
         <Select v-model="list.filters.channel" :options="channelOptions" aria-label="Canal" />
         <Select v-model="list.filters.locationId" :options="locationOptions" aria-label="Sede" />
-        <div class="flex gap-1">
-          <Input :model-value="fromDate" type="date" aria-label="Desde" class="flex-1" @update:model-value="setDate('from', String($event ?? ''))" />
-          <Input :model-value="toDate" type="date" aria-label="Hasta" class="flex-1" @update:model-value="setDate('to', String($event ?? ''))" />
+        <!-- Rango de fechas: dos columnas propias (el input nativo de fecha no se encoge por debajo de su ancho mínimo). -->
+        <div class="grid min-w-0 grid-cols-2 gap-2 sm:col-span-2">
+          <Input :model-value="fromDate" type="date" aria-label="Desde" title="Desde" class="min-w-0" @update:model-value="setDate('from', String($event ?? ''))" />
+          <Input :model-value="toDate" type="date" aria-label="Hasta" title="Hasta" class="min-w-0" @update:model-value="setDate('to', String($event ?? ''))" />
         </div>
       </div>
       <div v-if="!list.loaded.value" class="space-y-2 p-4"><Skeleton v-for="i in 6" :key="i" class="h-12" /></div>
