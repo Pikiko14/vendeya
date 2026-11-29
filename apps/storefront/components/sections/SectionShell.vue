@@ -11,6 +11,8 @@ import type { StoreSection } from '~/types/api';
  *    no van en la franja sino en la caja interior (variantes "tarjeta"), vía el slot `colorClass`.
  *  - Visibilidad por dispositivo y alineación (data-align).
  *  - Vista previa del editor: data-vy-section / data-vy-label para seleccionar la sección.
+ *  - Patrones de vanguardia (mesh / aurora / noise): en secciones con fondo de marca se dibuja el
+ *    fondo (BrandBackdrop) detrás del contenido; `backdrop=false` si la sección dibuja el suyo.
  */
 const props = withDefaults(
   defineProps<{
@@ -20,8 +22,9 @@ const props = withDefaults(
     labelledby?: string | false;
     label?: string;
     colors?: 'shell' | 'inner';
+    backdrop?: boolean;
   }>(),
-  { as: 'section', fallback: undefined, labelledby: undefined, label: undefined, colors: 'shell' },
+  { as: 'section', fallback: undefined, labelledby: undefined, label: undefined, colors: 'shell', backdrop: true },
 );
 
 const SECTION_LABELS: Record<string, string> = {
@@ -43,11 +46,17 @@ const SECTION_LABELS: Record<string, string> = {
 };
 
 const preview = useVyPreview();
+const theme = useStoreTheme();
 const bg = computed(() => props.section.background ?? props.fallback ?? 'default');
 const custom = computed(() => !!props.section.style?.bg);
 const colorClass = computed(() => sectionColorClass(props.section.id));
+/** Fondo de malla/aurora/grano: solo con patrón de vanguardia y fondo de marca (colores en la franja). */
+const showBackdrop = computed(
+  () => props.backdrop && props.colors === 'shell' && isModernPattern(theme.value.tokens.pattern) && (custom.value || (bg.value !== 'default' && bg.value !== 'surface')),
+);
 const classes = computed(() => [
   'vy-shell',
+  showBackdrop.value && 'relative isolate',
   // Con colores propios en la franja, la clase de fondo predefinido sobra (la propia gana igual).
   custom.value && props.colors === 'shell' ? '' : sectionBgClass(bg.value),
   sectionClass(props.section.id),
@@ -70,6 +79,7 @@ const labelledBy = computed(() => (props.labelledby === false || props.label ? u
     :aria-labelledby="as === 'section' ? labelledBy : undefined"
     :aria-label="label"
   >
+    <div v-if="showBackdrop" class="pointer-events-none absolute inset-0 -z-10 overflow-hidden" aria-hidden="true"><BrandBackdrop :pattern="theme.tokens.pattern" /></div>
     <slot :bg="bg" :custom="custom" :color-class="custom && colors === 'inner' ? colorClass : ''" />
   </component>
 </template>

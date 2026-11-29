@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { STORE_TEMPLATES, TEMPLATE_CATEGORIES, type StoreTemplate, type TemplateCategory } from '@vendeya/shared';
-import { Check, Search, SearchX } from 'lucide-vue-next';
+import { STORE_TEMPLATES, TEMPLATE_CATEGORIES, type StoreTemplate } from '@vendeya/shared';
+import { Check, Search, SearchX, Sparkles } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import Input from '@/components/ui/Input.vue';
 import { cn } from '@/lib/utils';
-import { filterTemplates, templateCategoryCounts } from './api';
+import { filterTemplates, templateCategoryCounts, type TemplateFilter } from './api';
 import { paletteOf } from './look';
 import TemplateThumb from './TemplateThumb.vue';
 
@@ -14,7 +14,8 @@ defineProps<{ current?: string }>();
 const emit = defineEmits<{ select: [template: StoreTemplate] }>();
 
 const q = ref('');
-const category = ref<TemplateCategory | 'all'>('all');
+const category = ref<TemplateFilter>('all');
+const featuredCount = STORE_TEMPLATES.filter((t) => t.featured).length;
 const categories = templateCategoryCounts();
 const list = computed(() => filterTemplates(STORE_TEMPLATES, { category: category.value, q: q.value }));
 const swatches = (t: StoreTemplate) => {
@@ -47,6 +48,16 @@ const swatches = (t: StoreTemplate) => {
         Todas <span class="opacity-70">{{ STORE_TEMPLATES.length }}</span>
       </button>
       <button
+        v-if="featuredCount"
+        type="button"
+        role="radio"
+        :aria-checked="category === 'featured'"
+        :class="cn('inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition-colors', category === 'featured' ? 'border-primary bg-primary text-white' : 'border-primary/40 text-primary hover:bg-primary/10')"
+        @click="category = 'featured'"
+      >
+        <Sparkles class="h-3 w-3" aria-hidden="true" /> Vanguardia <span class="opacity-70">{{ featuredCount }}</span>
+      </button>
+      <button
         v-for="c in categories"
         :key="c.value"
         type="button"
@@ -77,7 +88,8 @@ const swatches = (t: StoreTemplate) => {
           <div class="relative border-b border-border">
             <TemplateThumb :template="t" />
             <span v-if="current === t.id" class="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold text-white shadow"><Check class="h-3 w-3" /> Actual</span>
-            <span v-else class="absolute inset-0 hidden items-center justify-center bg-slate-950/40 text-sm font-semibold text-white group-hover:flex group-focus-visible:flex">Usar esta plantilla</span>
+            <span v-if="t.featured" class="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-slate-950/80 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white shadow backdrop-blur" data-badge="insignia"><Sparkles class="h-3 w-3" aria-hidden="true" /> Nuevo · Insignia</span>
+            <span v-if="current !== t.id" class="absolute inset-0 hidden items-center justify-center bg-slate-950/40 text-sm font-semibold text-white group-hover:flex group-focus-visible:flex">Usar esta plantilla</span>
           </div>
           <div class="p-3">
             <div class="flex items-center justify-between gap-2">

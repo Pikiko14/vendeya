@@ -53,8 +53,8 @@ const addLabel = computed(() => (props.product.hasVariants ? `Ver opciones de ${
   </article>
 
 
-  <article v-else :class="cardClass" class="group">
-    <div class="relative">
+  <article v-else :class="cardClass" class="vy-tilt group">
+    <div class="vy-card-media relative">
       <NuxtLink :to="href" class="block" :aria-label="product.name">
         <SmartImage
           :src="product.image?.url"
@@ -80,7 +80,7 @@ const addLabel = computed(() => (props.product.hasVariants ? `Ver opciones de ${
       <button
         v-if="!soldOut"
         type="button"
-        class="absolute bottom-2 right-2 flex h-11 w-11 items-center justify-center rounded-full bg-bg/95 text-ink shadow-lg ring-1 ring-black/5 backdrop-blur transition hover:scale-105 hover:bg-primary hover:text-on-primary active:scale-95"
+        class="vy-add absolute bottom-2 right-2 flex h-11 w-11 items-center justify-center rounded-full bg-bg/95 text-ink shadow-lg ring-1 ring-black/5 backdrop-blur transition hover:scale-105 hover:bg-primary hover:text-on-primary active:scale-95"
         :class="full && 'bottom-auto top-2'"
         :aria-label="addLabel"
         :disabled="busy"
@@ -99,7 +99,7 @@ const addLabel = computed(() => (props.product.hasVariants ? `Ver opciones de ${
         </p>
       </NuxtLink>
     </div>
-    <NuxtLink v-if="!full" :to="href" class="flex flex-1 flex-col gap-1" :class="cardStyle === 'minimal' ? 'px-0.5 pt-2.5' : 'p-3'">
+    <NuxtLink v-if="!full" :to="href" class="flex flex-1 flex-col gap-1" :class="cardStyle === 'minimal' || cardStyle === 'lift' ? 'px-0.5 pt-3' : 'p-3'">
       <p v-if="product.brand && template === 'boutique'" class="text-[11px] font-medium uppercase tracking-[.14em] text-muted">{{ product.brand }}</p>
       <h3 class="line-clamp-2 font-heading font-semibold leading-snug text-ink" :class="feature ? 'text-lg sm:text-2xl' : template === 'boutique' ? 'text-base sm:text-lg' : 'text-sm sm:text-[15px]'">{{ product.name }}</h3>
       <PriceTag class="mt-auto pt-1" :price="product.price" :compare-at="product.compareAtPrice" :from="product.hasVariants" :size="template === 'boutique' ? 'md' : 'sm'" />

@@ -22,6 +22,11 @@ import {
   type TemplateCategory,
   type ThemeTokens,
 } from '@vendeya/shared';
+
+type CardStyle = ThemeTokens['cardStyle'];
+type HeaderStyle = ThemeTokens['headerStyle'];
+type Pattern = ThemeTokens['pattern'];
+type Motion = ThemeTokens['motion'];
 import { http } from '@/lib/api';
 import { uploadFile } from '@/lib/download';
 
@@ -109,18 +114,26 @@ export const REPEATABLE_SECTIONS: readonly SectionType[] = ['featured', 'banner'
 export const MAX_SECTIONS = 20;
 export const MAX_ITEMS = 12;
 
-export const VARIANT_LABELS: Record<string, string> = {
+/** Todas las variantes de sección posibles (unión de SECTION_VARIANTS). */
+export type SectionVariantName = (typeof SECTION_VARIANTS)[SectionType][number];
+
+/** Nombre corto de cada variante (Record: el typecheck exige una etiqueta por variante). */
+export const VARIANT_LABELS: Record<SectionVariantName, string> = {
   gradient: 'Degradado',
   image: 'Imagen',
   split: 'Dividida',
   minimal: 'Minimal',
   centered: 'Centrada',
   editorial: 'Editorial',
+  bento: 'Bento',
+  mesh: 'Malla de color',
+  marquee: 'Cinta en movimiento',
   bar: 'Barra',
   accent: 'Acento',
   grid: 'Cuadrícula',
   carousel: 'Carrusel',
   showcase: 'Vitrina',
+  rail: 'Riel',
   chips: 'Chips',
   cards: 'Tarjetas',
   circles: 'Círculos',
@@ -128,6 +141,9 @@ export const VARIANT_LABELS: Record<string, string> = {
   reverse: 'Invertida',
   full: 'Ancho completo',
   card: 'Tarjeta',
+  band: 'Franja de color',
+  glass: 'Vidrio',
+  poster: 'Póster',
   icons: 'Íconos',
   strip: 'Franja',
   mosaic: 'Mosaico',
@@ -138,6 +154,45 @@ export const VARIANT_LABELS: Record<string, string> = {
   accordion: 'Acordeón',
   default: 'Predeterminada',
 };
+
+/** Descripción breve de cada variante (se muestra al elegir el diseño de la sección). */
+export const VARIANT_DESCRIPTIONS: Record<SectionVariantName, string> = {
+  gradient: 'Fondo en degradado con tus colores',
+  image: 'Foto a todo lo ancho con el texto encima',
+  split: 'Texto a un lado e imagen al otro',
+  minimal: 'Solo texto, limpio y directo',
+  centered: 'Texto centrado sobre un fondo suave',
+  editorial: 'Título grande al estilo revista',
+  bento: 'Bloques de distintos tamaños, como una caja bento',
+  mesh: 'Manchas de color difuminadas, moderno y llamativo',
+  marquee: 'Texto que se desplaza en una cinta continua',
+  bar: 'Franja delgada con el mensaje',
+  accent: 'Franja con el color de acento',
+  grid: 'Productos en cuadrícula',
+  carousel: 'Fila que se desliza hacia los lados',
+  showcase: 'Un producto grande y los demás a su lado',
+  rail: 'Tarjetas anchas en una fila deslizable',
+  chips: 'Botones pequeños en una fila',
+  cards: 'Tarjetas con imagen',
+  circles: 'Imágenes redondas, estilo historias',
+  tiles: 'Bloques de color con el nombre',
+  reverse: 'Imagen a la izquierda y texto a la derecha',
+  full: 'Imagen a todo lo ancho',
+  card: 'Tarjeta centrada',
+  band: 'Franja de lado a lado con el botón',
+  glass: 'Tarjeta translúcida, efecto vidrio esmerilado',
+  poster: 'Tipografía enorme, como un afiche',
+  icons: 'Ícono con título y texto',
+  strip: 'Todo en una sola franja',
+  mosaic: 'Fotos de distintos tamaños',
+  row: 'Logos en una fila',
+  quote: 'Una cita destacada',
+  columns: 'Información en columnas',
+  compact: 'Lista compacta',
+  accordion: 'Preguntas que se despliegan',
+  default: 'Diseño estándar',
+};
+
 
 export const BACKGROUND_LABELS: Record<SectionBackground, string> = {
   default: 'Fondo de la tienda',
@@ -167,10 +222,69 @@ export const BENEFIT_ICON_LABELS: Record<BenefitIcon, string> = {
 
 export const MODE_LABELS = { light: 'Claro', dark: 'Oscuro', auto: 'Automático' } as const;
 export const DENSITY_LABELS = { compact: 'Compacta', comfortable: 'Cómoda', spacious: 'Amplia' } as const;
-export const CARD_LABELS = { minimal: 'Minimal', shadow: 'Con sombra', border: 'Con borde', 'full-image': 'Imagen completa' } as const;
-export const HEADER_LABELS = { classic: 'Clásico', centered: 'Centrado', bold: 'Destacado', minimal: 'Minimal', split: 'Dividido' } as const;
+export const CARD_LABELS: Record<CardStyle, string> = {
+  minimal: 'Minimal',
+  shadow: 'Con sombra',
+  border: 'Con borde',
+  'full-image': 'Imagen completa',
+  glass: 'Vidrio',
+  lift: 'Elevación',
+};
+export const CARD_DESCRIPTIONS: Record<CardStyle, string> = {
+  minimal: 'Sin fondo ni borde',
+  shadow: 'Sombra suave',
+  border: 'Borde delgado',
+  'full-image': 'Foto completa con el texto encima',
+  glass: 'Fondo translúcido con desenfoque',
+  lift: 'Se eleva al pasar el cursor',
+};
+export const HEADER_LABELS: Record<HeaderStyle, string> = {
+  classic: 'Clásico',
+  centered: 'Centrado',
+  bold: 'Destacado',
+  minimal: 'Minimal',
+  split: 'Dividido',
+  floating: 'Flotante',
+  transparent: 'Transparente',
+};
+export const HEADER_DESCRIPTIONS: Record<HeaderStyle, string> = {
+  classic: 'Logo a la izquierda y acciones a la derecha',
+  centered: 'Logo centrado',
+  bold: 'Barra con el color principal',
+  minimal: 'Sin borde, fundida con la página',
+  split: 'Menú a la izquierda y logo al centro',
+  floating: 'Píldora de vidrio que flota sobre la página',
+  transparent: 'Encima de la portada, sin fondo',
+};
 export const BUTTON_LABELS = { rounded: 'Redondeado', pill: 'Píldora', square: 'Recto', outline: 'Contorno' } as const;
-export const PATTERN_LABELS = { none: 'Ninguno', dots: 'Puntos', grid: 'Cuadrícula', waves: 'Ondas', diagonal: 'Diagonal', circles: 'Círculos' } as const;
+export const PATTERN_LABELS: Record<Pattern, string> = {
+  none: 'Ninguno',
+  dots: 'Puntos',
+  grid: 'Cuadrícula',
+  waves: 'Ondas',
+  diagonal: 'Diagonal',
+  circles: 'Círculos',
+  mesh: 'Malla',
+  aurora: 'Aurora',
+  noise: 'Grano',
+};
+export const PATTERN_DESCRIPTIONS: Record<Pattern, string> = {
+  none: 'Fondo liso',
+  dots: 'Puntos pequeños',
+  grid: 'Líneas en cuadrícula',
+  waves: 'Líneas onduladas',
+  diagonal: 'Rayas diagonales',
+  circles: 'Círculos',
+  mesh: 'Manchas de color difuminadas',
+  aurora: 'Franjas de luz suaves, como una aurora',
+  noise: 'Textura de grano fino, estilo papel',
+};
+export const MOTION_LABELS: Record<Motion, string> = { none: 'Sin animación', subtle: 'Sutil', expressive: 'Expresiva' };
+export const MOTION_DESCRIPTIONS: Record<Motion, string> = {
+  none: 'Todo aparece sin movimiento',
+  subtle: 'Aparición suave al hacer scroll',
+  expressive: 'Entradas y efectos al pasar el cursor más marcados',
+};
 export const HEADING_CASE_LABELS = { normal: 'Normal', upper: 'MAYÚSCULAS' } as const;
 export const IMAGE_RATIO_LABELS = { auto: 'Automática', square: 'Cuadrada', portrait: 'Vertical', landscape: 'Horizontal' } as const;
 export const GRID_COLUMN_LABELS = { auto: 'Auto', '2': '2', '3': '3', '4': '4', '5': '5' } as const;
@@ -342,19 +456,26 @@ export function toDesignPayload(tokens: ThemeTokens, sections: EditableSection[]
   return JSON.parse(JSON.stringify({ tokens: cleanTokens(tokens), sections: cleanSections(sections, opts), copy: cleanCopy(copy) })) as StoreDesign;
 }
 
-/** Filtra el catálogo de plantillas por categoría y texto (nombre, descripción o categoría). */
-export function filterTemplates(list: StoreTemplate[], opts: { category?: TemplateCategory | 'all' | null; q?: string }): StoreTemplate[] {
+/** Filtro de la galería: una categoría, todas o solo las insignia («Vanguardia»). */
+export type TemplateFilter = TemplateCategory | 'all' | 'featured';
+
+/**
+ * Filtra el catálogo de plantillas por categoría (o insignia) y texto (nombre, descripción o
+ * categoría). Las insignia van siempre primero, conservando el orden del catálogo.
+ */
+export function filterTemplates(list: StoreTemplate[], opts: { category?: TemplateFilter | null; q?: string }): StoreTemplate[] {
   const norm = (s: string) =>
     s
       .normalize('NFD')
       .replace(/[̀-ͯ]/g, '')
       .toLowerCase();
   const q = norm(opts.q?.trim() ?? '');
-  return list.filter(
+  const out = list.filter(
     (t) =>
-      (!opts.category || opts.category === 'all' || t.category === opts.category) &&
-      (!q || norm(t.name).includes(q) || norm(t.description).includes(q) || norm(TEMPLATE_CATEGORIES[t.category]).includes(q)),
+      (!opts.category || opts.category === 'all' || (opts.category === 'featured' ? !!t.featured : t.category === opts.category)) &&
+      (!q || norm(t.name).includes(q) || norm(t.description).includes(q) || norm(TEMPLATE_CATEGORIES[t.category]).includes(q) || (!!t.featured && 'vanguardia insignia nuevo'.includes(q))),
   );
+  return [...out.filter((t) => t.featured), ...out.filter((t) => !t.featured)];
 }
 
 /** Categorías con al menos una plantilla, con su conteo. */

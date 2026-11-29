@@ -10,6 +10,7 @@ import {
   GRID_COLUMNS,
   HEADING_CASES,
   IMAGE_RATIOS,
+  MOTIONS,
   PATTERNS,
   THEME_FONTS,
   THEME_TEMPLATES,
@@ -30,6 +31,7 @@ import Switch from '@/components/ui/Switch.vue';
 import { cn } from '@/lib/utils';
 import {
   BUTTON_LABELS,
+  CARD_DESCRIPTIONS,
   CARD_LABELS,
   DENSITY_LABELS,
   fontStack,
@@ -37,11 +39,15 @@ import {
   HEADING_CASE_LABELS,
   IMAGE_RATIO_LABELS,
   MODE_LABELS,
+  MOTION_DESCRIPTIONS,
+  MOTION_LABELS,
+  PATTERN_DESCRIPTIONS,
   PATTERN_LABELS,
   SUGGESTED_PALETTES,
   TEMPLATE_INFO,
 } from './api';
-import { buttonCss } from './look';
+import HeaderStylePicker from './HeaderStylePicker.vue';
+import { buttonCss, cardCss } from './look';
 import PatternBg from './PatternBg.vue';
 import Segmented from './Segmented.vue';
 import ShapeEditor from './ShapeEditor.vue';
@@ -237,27 +243,59 @@ const errorCount = computed(() => Object.keys(props.errors).length);
               type="button"
               role="radio"
               :aria-checked="tokens.pattern === pt"
+              :title="PATTERN_DESCRIPTIONS[pt]"
               :class="cn('flex w-[54px] flex-col items-center gap-1 rounded-lg border p-1.5 text-[11px] transition-colors', tokens.pattern === pt ? 'border-primary bg-primary/10 text-primary' : 'border-border text-fg-muted hover:bg-muted')"
               @click="tokens.pattern = pt"
             >
-              <span class="relative block h-7 w-full overflow-hidden rounded" :style="{ background: palette.primarySoft, color: palette.primaryText }"><PatternBg :pattern="pt" :opacity="0.5" :scale="0.6" /></span>
+              <span class="relative block h-7 w-full overflow-hidden rounded" :style="{ background: palette.primarySoft, color: palette.primaryText }"><PatternBg :pattern="pt" :opacity="pt === 'noise' ? 0.45 : 0.5" :scale="0.6" :colors="[palette.primary, palette.accent, palette.primaryText]" /></span>
               {{ PATTERN_LABELS[pt] }}
             </button>
           </div>
+          <p class="mt-1.5 text-xs text-fg-muted">{{ PATTERN_DESCRIPTIONS[tokens.pattern] }}</p>
         </fieldset>
+        <HeaderStylePicker v-model="tokens.headerStyle" :palette="palette" />
         <FormField label="Distribución de productos" for="gs-layout">
           <Select id="gs-layout" v-model="tokens.template" :options="layoutOptions" />
         </FormField>
-        <div class="grid grid-cols-2 gap-3">
-          <FormField label="Tarjeta de producto" for="gs-card">
-            <Select id="gs-card" v-model="tokens.cardStyle" :options="CARD_STYLES.map((c) => ({ value: c, label: CARD_LABELS[c] }))" />
-          </FormField>
-          <FormField label="Espaciado" for="gs-density">
-            <Select id="gs-density" v-model="tokens.density" :options="DENSITIES.map((d) => ({ value: d, label: DENSITY_LABELS[d] }))" />
-          </FormField>
-        </div>
+        <fieldset>
+          <legend class="mb-1.5 text-[13px] font-medium text-fg">Tarjeta de producto</legend>
+          <div class="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Tarjeta de producto">
+            <button
+              v-for="c in CARD_STYLES"
+              :key="c"
+              type="button"
+              role="radio"
+              :aria-checked="tokens.cardStyle === c"
+              :title="CARD_DESCRIPTIONS[c]"
+              :class="cn('flex min-w-0 flex-col items-center gap-1 rounded-lg border p-1.5 text-[11px] transition-colors', tokens.cardStyle === c ? 'border-primary bg-primary/10 text-primary' : 'border-border text-fg-muted hover:bg-muted')"
+              @click="tokens.cardStyle = c"
+            >
+              <span class="relative flex h-10 w-full items-center justify-center overflow-hidden rounded" :style="{ background: c === 'glass' ? `linear-gradient(135deg, ${palette.primary}, ${palette.accent})` : palette.background }" aria-hidden="true">
+                <span class="relative block h-7 w-6" :style="cardCss(c, palette, 4)" :data-card="c">
+                  <span class="block h-4 w-full" :style="{ background: c === 'glass' ? 'rgb(255 255 255 / .35)' : palette.primarySoft }" />
+                  <span v-if="c !== 'full-image'" class="mx-[3px] mt-[3px] block h-[2px] rounded opacity-50" :style="{ background: c === 'glass' ? '#fff' : palette.text }" />
+                  <span v-else class="absolute inset-x-0 bottom-0 block h-3 bg-gradient-to-t from-black/60" />
+                </span>
+              </span>
+              <span class="w-full truncate text-center">{{ CARD_LABELS[c] }}</span>
+            </button>
+          </div>
+          <p class="mt-1.5 text-xs text-fg-muted">{{ CARD_DESCRIPTIONS[tokens.cardStyle] }}</p>
+        </fieldset>
+        <FormField label="Espaciado" for="gs-density">
+          <Select id="gs-density" v-model="tokens.density" :options="DENSITIES.map((d) => ({ value: d, label: DENSITY_LABELS[d] }))" />
+        </FormField>
         <Segmented v-model="tokens.imageRatio" :options="IMAGE_RATIOS" :labels="IMAGE_RATIO_LABELS" label="Forma de las fotos" wrap />
         <Segmented v-model="tokens.gridColumns" :options="GRID_COLUMNS" :labels="GRID_COLUMN_LABELS" label="Columnas en computador" />
+      </div>
+    </details>
+
+    <details class="group rounded-xl border border-border">
+      <summary class="flex cursor-pointer list-none items-center justify-between p-3 text-sm font-semibold text-fg">Animaciones <ChevronDown class="h-4 w-4 transition group-open:rotate-180" aria-hidden="true" /></summary>
+      <div class="space-y-2 border-t border-border p-3">
+        <Segmented v-model="tokens.motion" :options="MOTIONS" :labels="MOTION_LABELS" label="Movimiento al hacer scroll y al pasar el cursor" wrap />
+        <p class="text-xs text-fg-muted">{{ MOTION_DESCRIPTIONS[tokens.motion ?? 'subtle'] }}.</p>
+        <p class="text-xs text-fg-muted">Respeta la opción «reducir movimiento» del dispositivo de tus clientes: si la tienen activada, no verán animaciones.</p>
       </div>
     </details>
   </div>

@@ -2,7 +2,7 @@
 import { sectionVariant } from '@vendeya/shared';
 import type { StoreInfo, StoreSection } from '~/types/api';
 
-/** Galería de fotos del comercio (URLs firmadas por el API). Se oculta si no hay imágenes. Variantes: grid, mosaic, strip. */
+/** Galería de fotos del comercio (URLs firmadas por el API). Se oculta si no hay imágenes. Variantes: grid, mosaic, strip, bento. */
 const props = defineProps<{ section: StoreSection; store?: StoreInfo }>();
 const pv = usePreviewAttrs();
 const variant = computed(() => sectionVariant(props.section));
@@ -12,6 +12,7 @@ const photos = computed(() =>
 const title = computed(() => props.section.title || 'Galería');
 /** Mosaico: patrón de tamaños que se repite (grande, normal, normal, alta, normal, ancha). */
 const MOSAIC = ['col-span-2 row-span-2', '', '', 'row-span-2', '', 'col-span-2'];
+const bentoPhotos = computed(() => photos.value.slice(0, 10));
 </script>
 
 <template>
@@ -27,6 +28,13 @@ const MOSAIC = ['col-span-2 row-span-2', '', '', 'row-span-2', '', 'col-span-2']
           </figure>
         </li>
       </ScrollRow>
+
+      <ul v-else-if="variant === 'bento'" class="vy-bento grid auto-rows-[9rem] grid-cols-2 gap-3 sm:auto-rows-[13rem] sm:gap-4 md:grid-cols-4">
+        <li v-for="({ it: p, index }, i) in bentoPhotos" :key="p.id ?? index" class="vy-img vy-tile group" :class="bentoSpan(i, bentoPhotos.length)" v-bind="pv.item(index)">
+          <SectionMedia :src="p.mediaUrl" :alt="p.title" :sizes="bentoIsLarge(i, bentoPhotos.length) ? '(max-width: 768px) 100vw, 50vw' : '(max-width: 768px) 50vw, 25vw'" class="vy-zoom" />
+          <span v-if="p.body" class="vy-shade pointer-events-none absolute inset-x-0 bottom-0 p-4 pt-10 text-sm font-medium text-white">{{ p.body }}</span>
+        </li>
+      </ul>
 
       <ul v-else-if="variant === 'mosaic'" class="vy-cols grid auto-rows-[120px] grid-cols-2 gap-2 sm:auto-rows-[160px] sm:grid-cols-4 sm:gap-3">
         <li v-for="({ it: p, index }, i) in photos" :key="p.id ?? index" class="vy-img group relative overflow-hidden rounded-theme" :class="MOSAIC[i % MOSAIC.length]" v-bind="pv.item(index)">

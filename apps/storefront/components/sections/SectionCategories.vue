@@ -4,7 +4,10 @@ import { sectionVariant } from '@vendeya/shared';
 import { initials } from '~/utils/availability';
 import type { StoreInfo, StoreSection } from '~/types/api';
 
-/** Categorías raíz. Variantes: chips (fichas), cards (tarjetas), circles (círculos), tiles (mosaicos de color). */
+/**
+ * Categorías raíz. Variantes: chips (fichas), cards (tarjetas), circles (círculos), tiles (mosaicos
+ * de color), bento (celdas de distintos tamaños con malla de color) y marquee (fichas en movimiento).
+ */
 const props = defineProps<{ section: StoreSection; store: StoreInfo }>();
 const { to } = useStoreLinks();
 const roots = computed(() => props.store.categories.filter((c) => !c.parentId));
@@ -18,6 +21,7 @@ const tones = computed(() => ['primary', 'dark', 'soft', 'accent'].filter((t) =>
 const tileTone = (i: number) => tones.value[i % tones.value.length];
 const viewProducts = computed(() => textOf(props.section, 'viewProducts'));
 const tileLabel = computed(() => props.section.texts?.viewProducts || 'Explorar');
+const bentoCats = computed(() => roots.value.slice(0, 8));
 </script>
 
 <template>
@@ -62,6 +66,44 @@ const tileLabel = computed(() => props.section.texts?.viewProducts || 'Explorar'
             </NuxtLink>
           </li>
         </ul>
+      </nav>
+
+      <!-- Bento: celdas de color con malla (cada tono con su paleta AA) -->
+      <nav v-else-if="variant === 'bento'" :aria-label="title">
+        <ul class="vy-bento grid auto-rows-[9.5rem] grid-cols-2 gap-3 sm:auto-rows-[12rem] sm:gap-4 md:grid-cols-4">
+          <li v-for="(c, i) in bentoCats" :key="c.id" :class="bentoSpan(i, bentoCats.length)">
+            <NuxtLink :to="to(`/c/${c.slug}`)" class="vy-tile vy-card vy-tilt group flex h-full flex-col justify-between p-5 sm:p-6" :class="tileTone(i)">
+              <span class="vy-zoom absolute inset-0 -z-10" aria-hidden="true"><BrandBackdrop :pattern="pattern === 'noise' ? 'noise' : 'none'" force="mesh" /></span>
+              <span class="flex items-center justify-between">
+                <span class="vy-eyebrow opacity-80" aria-hidden="true">{{ String(i + 1).padStart(2, '0') }}</span>
+                <span class="flex h-10 w-10 items-center justify-center rounded-full bg-ink/10 transition group-hover:bg-ink/20" aria-hidden="true">
+                  <ArrowUpRight class="h-5 w-5 transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                </span>
+              </span>
+              <span>
+                <span class="block font-heading font-bold leading-[1.02] tracking-tight" :class="bentoIsLarge(i, bentoCats.length) ? 'text-3xl sm:text-5xl' : 'text-lg sm:text-2xl'">{{ c.name }}</span>
+                <span v-if="bentoIsLarge(i, bentoCats.length)" class="mt-2 block text-sm opacity-85">{{ tileLabel }}</span>
+              </span>
+            </NuxtLink>
+          </li>
+        </ul>
+      </nav>
+
+      <!-- Marquesina de fichas -->
+      <nav v-else-if="variant === 'marquee'" :aria-label="title" class="-mx-4 sm:mx-0">
+        <VyMarquee :count="roots.length" gap="sm" speed="slow">
+          <template #default="{ clone }">
+            <li v-for="c in roots" :key="c.id">
+              <NuxtLink
+                :to="to(`/c/${c.slug}`)"
+                :tabindex="clone ? -1 : undefined"
+                class="vy-pill group inline-flex min-h-[52px] items-center gap-2 whitespace-nowrap rounded-full border border-line bg-bg px-5 font-heading text-lg font-semibold transition hover:border-primary hover:bg-primary hover:text-on-primary"
+              >
+                {{ c.name }}<ArrowUpRight class="h-4 w-4 opacity-60 transition group-hover:opacity-100" aria-hidden="true" />
+              </NuxtLink>
+            </li>
+          </template>
+        </VyMarquee>
       </nav>
 
       <!-- Mosaicos -->

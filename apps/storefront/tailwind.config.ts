@@ -16,7 +16,7 @@ export default {
   content: ['./components/**/*.vue', './pages/**/*.vue', './app.vue', './error.vue', './composables/**/*.ts', './utils/**/*.ts'],
   darkMode: ['class', '[data-mode="dark"]'],
   // Clases construidas dinámicamente desde tokens (cardStyle) y estados de disponibilidad.
-  safelist: ['card-minimal', 'card-shadow', 'card-border', 'card-full-image', 'badge-ok', 'badge-warn', 'badge-off', 'badge-info'],
+  safelist: ['card-minimal', 'card-shadow', 'card-border', 'card-full-image', 'card-glass', 'card-lift', 'badge-ok', 'badge-warn', 'badge-off', 'badge-info'],
   theme: {
     extend: {
       colors: {

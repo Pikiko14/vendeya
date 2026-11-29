@@ -1,4 +1,4 @@
-import { derivePalette, sectionPalette, type Palette, type SectionBackground, type ThemeTokens } from '@vendeya/shared';
+import { derivePalette, relativeLuminance, sectionPalette, type Palette, type SectionBackground, type ThemeTokens } from '@vendeya/shared';
 import { Banknote, Clock, CreditCard, Gift, Heart, Leaf, MessageCircle, Package, ShieldCheck, Sparkles, Star, Store, Tag, Truck } from 'lucide-vue-next';
 import type { Component } from 'vue';
 import { fontStack } from './api';
@@ -50,3 +50,36 @@ export function paletteOf(tokens: Omit<ThemeTokens, 'preset' | 'showWhatsappButt
 }
 
 export const RATIO_CLASS = { auto: '', square: 'aspect-square', portrait: 'aspect-[3/4]', landscape: 'aspect-[4/3]' } as const;
+
+/**
+ * Estilo de tarjeta según el token `cardStyle` (vista previa y miniaturas; la tienda tiene el suyo).
+ * `radius` en px. El vidrio se aclara u oscurece según la luminosidad del fondo.
+ */
+export function cardCss(style: ThemeTokens['cardStyle'], p: Palette, radius: number): Record<string, string> {
+  const c: Record<string, string> = { borderRadius: `${radius}px`, overflow: 'hidden', background: p.surface, color: p.text };
+  const darkBg = relativeLuminance(p.background) < 0.4;
+  switch (style) {
+    case 'shadow':
+      c.boxShadow = darkBg ? '0 2px 10px rgb(0 0 0 / .5)' : '0 2px 10px rgb(15 23 42 / .12)';
+      break;
+    case 'border':
+      c.border = `1px solid ${p.border}`;
+      break;
+    case 'minimal':
+      c.background = 'transparent';
+      break;
+    case 'glass':
+      c.background = darkBg ? 'rgb(255 255 255 / .08)' : 'rgb(255 255 255 / .55)';
+      c.border = darkBg ? '1px solid rgb(255 255 255 / .16)' : '1px solid rgb(255 255 255 / .7)';
+      c.backdropFilter = 'blur(10px)';
+      c.boxShadow = '0 4px 16px rgb(15 23 42 / .10)';
+      break;
+    case 'lift':
+      c.boxShadow = darkBg ? '0 12px 24px -10px rgb(0 0 0 / .7)' : '0 12px 24px -10px rgb(15 23 42 / .35)';
+      c.transform = 'translateY(-1px)';
+      break;
+    default:
+      break;
+  }
+  return c;
+}

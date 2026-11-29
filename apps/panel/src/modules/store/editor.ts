@@ -72,6 +72,8 @@ export function errorsFor(errors: Record<string, string>, layerId: string): Reco
   for (const [k, v] of Object.entries(errors)) {
     if (k === layerId) out[''] = v;
     else if (k.startsWith(prefix)) out[k.slice(prefix.length)] = v;
+    // El navbar vive en los tokens pero se edita en la cabecera.
+    else if (layerId === '@header' && k.startsWith('@tokens.header.')) out[k.slice('@tokens.'.length)] = v;
   }
   return out;
 }
@@ -82,6 +84,7 @@ export function errorCount(errors: Record<string, string>, layerId: string): num
 
 /** Nombre legible de un error para el resumen. */
 export function describeErrorKey(key: string, sections: EditableSection[]): string {
+  if (key.startsWith('@tokens.header')) return 'Cabecera (navbar)';
   if (key.startsWith('@tokens')) return 'Estilos globales';
   if (key.startsWith('@copy')) return 'Textos de la tienda';
   if (key.startsWith('@')) return 'Diseño';

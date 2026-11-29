@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { HEADER_STYLES, type GlobalTextKey, type Palette, type ThemeTokens } from '@vendeya/shared';
+import { type GlobalTextKey, type Palette, type ThemeTokens } from '@vendeya/shared';
 import { ExternalLink, Upload } from 'lucide-vue-next';
 import { computed } from 'vue';
 import Switch from '@/components/ui/Switch.vue';
 import { initials } from '@/lib/utils';
-import { fontStack, HEADER_LABELS } from './api';
+import { fontStack } from './api';
+import { resolveHeader, surfaceCss } from './navbar';
+import NavbarEditor from './NavbarEditor.vue';
 import { FOOTER_TEXT_KEYS, globalDefault, HEADER_TEXT_KEYS, setGlobalText, type FixedLayer } from './editor';
-import Segmented from './Segmented.vue';
+import HeaderStylePicker from './HeaderStylePicker.vue';
 import TextOverrides from './TextOverrides.vue';
 
 /** Inspector de la cabecera (logo, estilo, textos de la tienda) o del pie de página. */
@@ -24,6 +26,27 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ uploadLogo: [e: Event] }>();
 const header = computed(() => props.layer === '@header');
+/** Muestra de la cabecera: en flotante y transparente va sobre el inicio de la portada. */
+const sampleWrap = computed(() => {
+  const hs = props.tokens.headerStyle;
+  if (hs === 'floating' || hs === 'transparent') return { background: `linear-gradient(135deg, ${props.palette.primary}, ${props.palette.accent})`, padding: '8px' };
+  return {};
+});
+const nb = computed(() => resolveHeader(props.tokens));
+const sampleBar = computed((): Record<string, string> => {
+  const p = props.palette;
+  const hs = props.tokens.headerStyle;
+  let css: Record<string, string>;
+  if (hs === 'bold') css = { background: p.primary, color: p.onPrimary };
+  else if (hs === 'transparent') css = { background: 'transparent', color: '#ffffff' };
+  else if (hs === 'floating') css = { background: 'rgb(255 255 255 / .75)', color: '#111827', borderRadius: '999px', border: '1px solid rgb(255 255 255 / .6)', boxShadow: '0 4px 14px rgb(15 23 42 / .18)', backdropFilter: 'blur(8px)' };
+  else css = { background: p.surface, color: p.text, border: `1px solid ${p.border}` };
+  css = { ...css, ...(surfaceCss(nb.value.surface, p, props.tokens.mode === 'dark') ?? {}) };
+  css.padding = { compact: '6px 12px', normal: '10px 12px', tall: '14px 12px' }[nb.value.height];
+  if (!nb.value.divider && hs !== 'floating') css.border = 'none';
+  return css;
+});
+const logoPx = computed(() => ({ sm: 22, md: 28, lg: 36 })[nb.value.logoSize]);
 const entries = (keys: GlobalTextKey[]) => keys.map((key) => ({ key, def: globalDefault(key) }));
 </script>
 
@@ -43,19 +66,25 @@ const entries = (keys: GlobalTextKey[]) => keys.map((key) => ({ key, def: global
     </section>
 
     <section class="space-y-3">
-      <Segmented v-model="tokens.headerStyle" :options="HEADER_STYLES" :labels="HEADER_LABELS" label="Estilo de la cabecera" wrap />
-      <div
-        class="flex items-center gap-2 rounded-lg px-3 py-2.5"
-        :style="tokens.headerStyle === 'bold' ? { background: palette.primary, color: palette.onPrimary } : { background: palette.surface, color: palette.text, border: `1px solid ${palette.border}` }"
-        :class="['centered', 'split'].includes(tokens.headerStyle) && 'justify-center'"
-        aria-hidden="true"
-      >
-        <img v-if="logoUrl" :src="logoUrl" alt="" class="h-7 w-7 object-cover" :style="{ borderRadius: `${tokens.radius}px` }" />
-        <span v-else class="flex h-7 w-7 items-center justify-center text-[11px] font-bold" :style="{ background: palette.primary, color: palette.onPrimary, borderRadius: `${tokens.radius}px` }">{{ initials(storeName) }}</span>
-        <span class="text-sm font-semibold" :style="{ fontFamily: fontStack(tokens.fontHeading) }">{{ storeName }}</span>
+      <HeaderStylePicker v-model="tokens.headerStyle" :palette="palette" :header="tokens.header" />
+      <div class="overflow-hidden rounded-lg" :style="sampleWrap" aria-hidden="true" data-part="navbar-sample">
+        <div class="flex flex-wrap items-center gap-2 rounded-lg" :style="sampleBar" :class="['centered', 'split', 'stacked'].includes(nb.layout) && 'justify-center'">
+          <span class="flex items-center gap-2" :class="nb.layout === 'stacked' && 'w-full justify-center'">
+            <img v-if="logoUrl" :src="logoUrl" alt="" class="object-cover" :style="{ width: `${logoPx}px`, height: `${logoPx}px`, borderRadius: `${tokens.radius}px` }" />
+            <span v-else class="flex items-center justify-center text-[11px] font-bold" :style="{ width: `${logoPx}px`, height: `${logoPx}px`, background: palette.primary, color: palette.onPrimary, borderRadius: `${tokens.radius}px` }">{{ initials(storeName) }}</span>
+            <span v-if="nb.showName" class="text-sm font-semibold" :style="{ fontFamily: fontStack(tokens.fontHeading) }">{{ storeName }}</span>
+          </span>
+          <span v-if="nb.layout === 'search' || nb.search === 'bar'" class="min-w-[80px] flex-1 rounded-full px-3 py-1 text-[11px] opacity-70" :style="{ border: '1px solid currentColor' }">Buscar…</span>
+          <span v-if="nb.navStyle !== 'none'" class="flex gap-2 text-[11px] opacity-80" :class="[nb.layout === 'stacked' && 'w-full justify-center', nb.navUppercase && 'uppercase tracking-wide']">
+            <span v-for="(c, i) in ['Inicio', 'Catálogo', 'Ofertas']" :key="c" :class="[nb.navStyle === 'pill' && i === 0 && 'rounded-full px-2', nb.navStyle === 'underline' && i === 0 && 'underline decoration-2 underline-offset-4']" :style="nb.navStyle === 'pill' && i === 0 ? { background: 'rgb(127 127 127 / .18)' } : {}">{{ c }}</span>
+          </span>
+          <span v-if="nb.cta !== 'none'" class="ml-auto rounded-full px-2.5 py-1 text-[11px] font-semibold" :style="nb.cta === 'whatsapp' ? { background: '#25D366', color: '#fff' } : { background: palette.accent, color: palette.onAccent }">{{ nb.ctaLabel }}</span>
+        </div>
       </div>
       <Switch id="fx-wa" v-model="tokens.showWhatsappButton" label="Botón flotante de WhatsApp" />
     </section>
+
+    <NavbarEditor :tokens="tokens" :palette="palette" :errors="errors" />
 
     <section class="space-y-2">
       <h3 class="text-[13px] font-medium text-fg">Textos de la tienda</h3>

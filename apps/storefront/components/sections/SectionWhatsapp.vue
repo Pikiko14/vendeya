@@ -5,7 +5,8 @@ import type { StoreInfo, StoreSection } from '~/types/api';
 
 /**
  * Invitación a escribir por WhatsApp (mismo enlace que el botón flotante). Se oculta si la tienda no
- * tiene número. Variantes: card, band. section.icon reemplaza el logo de WhatsApp (null = sin ícono).
+ * tiene número. Variantes: card, band, glass (vidrio esmerilado sobre malla/aurora).
+ * section.icon reemplaza el logo de WhatsApp (null = sin ícono).
  */
 const props = defineProps<{ section: StoreSection; store: StoreInfo }>();
 const theme = useStoreTheme();
@@ -30,11 +31,33 @@ const legacy = computed(() => !props.section.buttons?.length);
     :section="shellSection"
     :colors="variant === 'card' ? 'inner' : 'shell'"
     class="relative isolate overflow-hidden"
-    :class="variant === 'card' ? 'py-d4' : 'py-d6'"
+    :class="variant === 'card' ? 'py-d4' : variant === 'glass' ? 'py-16 sm:py-24' : 'py-d6'"
+    :backdrop="variant === 'band'"
     :data-variant="variant"
   >
-    <template v-if="variant === 'band'">
-      <div class="absolute inset-0 -z-10 opacity-[.08]" aria-hidden="true"><DecorPattern :pattern="pattern === 'none' ? 'waves' : pattern" /></div>
+    <template v-if="variant === 'glass'">
+      <div class="absolute inset-0 -z-10"><BrandBackdrop :pattern="pattern" :force="pattern === 'aurora' ? null : 'mesh'" /></div>
+      <div class="wrap">
+        <div class="vy-glass vy-card vy-head mx-auto flex max-w-4xl flex-col items-center gap-6 rounded-theme-lg p-8 text-center sm:p-10 md:flex-row md:text-left">
+          <span v-if="!noIcon" class="flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-white shadow-lg" style="background: #128c4b" aria-hidden="true">
+            <component :is="customIcon" v-if="customIcon" class="h-8 w-8" /><WhatsAppIcon v-else class="h-8 w-8" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <p v-if="section.eyebrow" class="vy-eyebrow mb-2 opacity-90" v-bind="pv.field('eyebrow')">{{ section.eyebrow }}</p>
+            <h2 :id="`s-${section.id}`" class="font-heading text-2xl font-bold leading-tight tracking-tight sm:text-4xl" v-bind="pv.field('title')">{{ title }}</h2>
+            <p v-if="section.subtitle" class="vy-sub mt-2 text-muted" v-bind="pv.field('subtitle')">{{ section.subtitle }}</p>
+            <p v-if="section.body" class="vy-body mt-2 whitespace-pre-line text-sm text-muted" v-bind="pv.field('body')">{{ section.body }}</p>
+          </div>
+          <a v-if="legacy" :href="href" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp shrink-0 px-6 shadow-lg" v-bind="pv.field('ctaLabel')">
+            <WhatsAppIcon class="h-5 w-5" /> {{ section.ctaLabel || 'Escríbenos' }}<span class="sr-only"> (abre WhatsApp)</span>
+          </a>
+          <SectionButtons v-else :section="section" :store="store" class="shrink-0 justify-center" />
+        </div>
+      </div>
+    </template>
+
+    <template v-else-if="variant === 'band'">
+      <div v-if="!isModernPattern(pattern)" class="absolute inset-0 -z-10 opacity-[.08]" aria-hidden="true"><DecorPattern :pattern="pattern === 'none' ? 'waves' : pattern" /></div>
       <div class="wrap vy-head flex flex-col items-start gap-5 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex items-center gap-4">
           <span v-if="!noIcon" class="hidden h-14 w-14 shrink-0 items-center justify-center rounded-full bg-ink/10 sm:flex" aria-hidden="true">

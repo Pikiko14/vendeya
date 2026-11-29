@@ -6,13 +6,24 @@ import type { StoreInfo, StoreSection } from '~/types/api';
 
 /**
  * Testimonios reales del comercio (si no hay, la sección no se muestra).
- * Variantes: cards (tarjetas con estrellas), quote (cita grande protagonista), grid (muro de reseñas).
+ * Variantes: cards (tarjetas con estrellas), quote (cita grande protagonista), grid (muro de reseñas),
+ * marquee (dos cintas en sentidos opuestos; cada reseña real aparece una vez) y bento.
  */
 const props = defineProps<{ section: StoreSection; store?: StoreInfo }>();
 const pv = usePreviewAttrs();
 const variant = computed(() => sectionVariant(props.section));
 const items = computed(() => props.section.items ?? []);
 const title = computed(() => props.section.title || 'Lo que dicen nuestros clientes');
+const indexed = computed(() => items.value.map((t, i) => ({ t, i })));
+/** Marquesina: con 4+ reseñas se reparten en dos filas (cada una aparece una sola vez). */
+const rows = computed(() => {
+  const list = indexed.value;
+  if (list.length < 4) return [list];
+  const half = Math.ceil(list.length / 2);
+  return [list.slice(0, half), list.slice(half)];
+});
+const bentoList = computed(() => indexed.value.slice(0, 10));
+const leadTone = computed(() => (props.section.background === 'primary' ? 'vy-bg-dark' : 'vy-bg-primary'));
 </script>
 
 <template>
@@ -37,6 +48,56 @@ const title = computed(() => props.section.title || 'Lo que dicen nuestros clien
             </figure>
           </li>
         </ScrollRow>
+      </template>
+
+      <!-- Marquesina: dos filas en sentidos opuestos -->
+      <template v-else-if="variant === 'marquee'">
+        <SectionHeader :section="section" :store="store" :title="title" class="mb-d3" />
+        <div class="-mx-4 space-y-4 sm:-mx-6 lg:mx-0">
+          <VyMarquee v-for="(row, r) in rows" :key="r" :count="row.length" :reverse="r === 1" speed="slow" gap="sm" :pausable="r === rows.length - 1">
+            <template #default="{ clone }">
+              <li v-for="{ t, i } in row" :key="t.id ?? i" class="w-[19rem] shrink-0 self-stretch sm:w-[24rem]" v-bind="clone ? {} : pv.item(i)">
+                <figure class="vy-card flex h-full flex-col justify-between gap-4 rounded-theme-lg border border-line bg-surface p-6">
+                  <blockquote>
+                    <div class="mb-3 flex gap-0.5 text-accent" aria-hidden="true">
+                      <Star v-for="n in 5" :key="n" class="h-4 w-4 fill-current" />
+                    </div>
+                    <p class="font-heading text-lg font-semibold leading-snug">{{ t.title }}</p>
+                    <p v-if="t.body" class="mt-2 line-clamp-4 whitespace-pre-line text-[15px] leading-relaxed text-muted">{{ t.body }}</p>
+                  </blockquote>
+                  <figcaption v-if="t.author" class="flex items-center gap-2 text-sm font-semibold">
+                    <span class="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-xs text-on-primary" aria-hidden="true">{{ initials(t.author) }}</span>
+                    {{ t.author }}
+                  </figcaption>
+                </figure>
+              </li>
+            </template>
+          </VyMarquee>
+        </div>
+      </template>
+
+      <!-- Bento: reseña protagonista + celdas combinadas -->
+      <template v-else-if="variant === 'bento'">
+        <SectionHeader :section="section" :store="store" :title="title" class="mb-d3" />
+        <ul class="vy-bento grid auto-rows-[minmax(12rem,auto)] grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
+          <li v-for="({ t, i }, k) in bentoList" :key="t.id ?? i" class="max-md:col-span-2" :class="bentoSpan(k, bentoList.length)" v-bind="pv.item(i)">
+            <figure
+              class="vy-card vy-tile flex h-full flex-col justify-between gap-6 p-6"
+              :class="k === 0 ? `${leadTone} sm:p-10` : 'border border-line bg-surface'"
+            >
+              <span v-if="k === 0" class="absolute inset-0 -z-10" aria-hidden="true"><BrandBackdrop force="mesh" /></span>
+              <StoreIcon :name="t.icon" :fallback="Quote" class="h-8 w-8 opacity-50" :class="k !== 0 && 'text-primary-text'" />
+              <blockquote>
+                <p class="font-heading font-semibold leading-snug" :class="bentoIsLarge(k, bentoList.length) ? 'text-2xl sm:text-4xl' : 'text-lg'">{{ t.title }}</p>
+                <p v-if="t.body" class="mt-3 whitespace-pre-line leading-relaxed text-muted" :class="bentoIsLarge(k, bentoList.length) ? 'sm:text-lg' : 'text-[15px]'">{{ t.body }}</p>
+              </blockquote>
+              <figcaption v-if="t.author" class="flex items-center gap-3 text-sm font-semibold">
+                <span class="flex h-9 w-9 items-center justify-center rounded-full text-xs" :class="k === 0 ? 'bg-ink/15' : 'bg-primary text-on-primary'" aria-hidden="true">{{ initials(t.author) }}</span>
+                {{ t.author }}
+              </figcaption>
+            </figure>
+          </li>
+        </ul>
       </template>
 
       <!-- Muro (columnas tipo mampostería) -->

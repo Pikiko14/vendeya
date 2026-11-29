@@ -36,6 +36,32 @@ describe('catálogo de plantillas', () => {
     expect(new Set(sig).size).toBe(sig.length);
   });
 
+  it('plantillas insignia primero y el catálogo usa los recursos de vanguardia', () => {
+    const featured = STORE_TEMPLATES.filter((t) => t.featured);
+    expect(featured.length).toBeGreaterThanOrEqual(12);
+    expect(STORE_TEMPLATES.slice(0, featured.length).every((t) => t.featured)).toBe(true);
+    const variants = new Set(STORE_TEMPLATES.flatMap((t) => t.sections.map((s) => `${s.type}:${s.variant}`)));
+    for (const v of ['hero:bento', 'hero:mesh', 'hero:marquee', 'featured:bento', 'featured:rail', 'categories:marquee', 'banner:poster', 'banner:glass', 'announcement:marquee', 'testimonials:marquee']) {
+      expect(variants.has(v), v).toBe(true);
+    }
+    const headers = new Set(STORE_TEMPLATES.map((t) => t.tokens.headerStyle));
+    expect(headers.has('floating') && headers.has('transparent')).toBe(true);
+    const motion = STORE_TEMPLATES.filter((t) => t.tokens.motion === 'expressive').length;
+    expect(motion).toBeGreaterThan(10);
+  });
+
+  it('los navbars son variados: distribución, fondo y botón distintos según el rubro', () => {
+    const combos = new Set(STORE_TEMPLATES.map((t) => JSON.stringify([t.tokens.headerStyle, t.tokens.header.layout, t.tokens.header.surface ?? 'auto', t.tokens.header.cta ?? 'none'])));
+    expect(combos.size).toBeGreaterThanOrEqual(15);
+    const layouts = new Set(STORE_TEMPLATES.map((t) => t.tokens.header.layout));
+    expect([...layouts].sort()).toEqual(['centered', 'inline', 'search', 'split', 'stacked']);
+    // Los estilos transparente/flotante definen su fondo: no se mezclan con un fondo propio.
+    for (const t of STORE_TEMPLATES) {
+      if (['transparent', 'floating'].includes(t.tokens.headerStyle)) expect(t.tokens.header.surface, t.id).toBeUndefined();
+      if (t.tokens.header.ctaLabel) expect(t.tokens.header.ctaLabel.length, t.id).toBeLessThanOrEqual(24);
+    }
+  });
+
   it('no trae testimonios inventados', () => {
     for (const t of STORE_TEMPLATES) {
       for (const s of t.sections.filter((x) => x.type === 'testimonials')) expect(s.items ?? []).toHaveLength(0);

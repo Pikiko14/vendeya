@@ -10,6 +10,7 @@ import {
   type ThemeTokens,
   type TypeLevelStyle,
 } from '@vendeya/shared';
+import { meshStops, safeMotion } from './visual';
 
 /**
  * Motor de temas: convierte tokens validados → variables CSS.
@@ -74,6 +75,8 @@ const PALETTE_VARS: Array<[keyof Palette, string]> = [
 export function paletteVars(palette: Palette): Record<string, string> {
   const vars: Record<string, string> = {};
   for (const [key, name] of PALETTE_VARS) vars[`--c-${name}`] = hexToTriplet(palette[key]);
+  // Colores de la malla/aurora: cada uno con contraste AA para el texto de ESTA paleta.
+  meshStops(palette).forEach((c, i) => (vars[`--c-mesh-${i + 1}`] = hexToTriplet(c)));
   // Color de error con contraste AA sobre el fondo.
   vars['--c-danger'] = hexToTriplet(contrastRatio('#b91c1c', palette.background) >= 4.5 ? '#b91c1c' : '#fca5a5');
   return vars;
@@ -125,6 +128,8 @@ export function themeAttrs(tokens: ThemeTokens): Record<string, string> {
     'data-heading-case': tokens.headingCase,
     'data-header': tokens.headerStyle,
     'data-card': tokens.cardStyle,
+    'data-pattern': tokens.pattern,
+    'data-motion': safeMotion(tokens.motion),
   };
 }
 
@@ -132,7 +137,7 @@ export function themeAttrs(tokens: ThemeTokens): Record<string, string> {
 
 /** Selectores de cada tipo de componente (clases existentes del catálogo + marcadores vy-*). */
 export const COMPONENT_SELECTORS = {
-  card: '.card-minimal,.card-shadow,.card-border,.card-full-image,.panel,.vy-card',
+  card: '.card-minimal,.card-shadow,.card-border,.card-full-image,.card-glass,.card-lift,.panel,.vy-card',
   button: '.btn,.btn-primary,.btn-accent,.btn-ghost,.btn-outline,.btn-whatsapp',
   input: '.input',
   image: '.vy-img',

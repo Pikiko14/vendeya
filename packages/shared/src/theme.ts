@@ -34,12 +34,14 @@ export const SERIF_FONTS: readonly ThemeFont[] = ['Fraunces', 'Playfair Display'
 
 /** Familias de diseño (cómo se listan los productos). Las 50+ plantillas visuales se construyen sobre ellas. */
 export const THEME_TEMPLATES = ['boutique', 'grid', 'wholesale', 'menu'] as const;
-export const CARD_STYLES = ['minimal', 'shadow', 'border', 'full-image'] as const;
+export const CARD_STYLES = ['minimal', 'shadow', 'border', 'full-image', 'glass', 'lift'] as const;
 export const COLOR_MODES = ['light', 'dark', 'auto'] as const;
 export const DENSITIES = ['compact', 'comfortable', 'spacious'] as const;
-export const HEADER_STYLES = ['classic', 'centered', 'bold', 'minimal', 'split'] as const;
+export const HEADER_STYLES = ['classic', 'centered', 'bold', 'minimal', 'split', 'floating', 'transparent'] as const;
 export const BUTTON_STYLES = ['rounded', 'pill', 'square', 'outline'] as const;
-export const PATTERNS = ['none', 'dots', 'grid', 'waves', 'diagonal', 'circles'] as const;
+export const PATTERNS = ['none', 'dots', 'grid', 'waves', 'diagonal', 'circles', 'mesh', 'aurora', 'noise'] as const;
+/** Animaciones al hacer scroll y al pasar el cursor (siempre se desactivan con prefers-reduced-motion). */
+export const MOTIONS = ['none', 'subtle', 'expressive'] as const;
 export const HEADING_CASES = ['normal', 'upper'] as const;
 export const IMAGE_RATIOS = ['auto', 'square', 'portrait', 'landscape'] as const;
 export const GRID_COLUMNS = ['auto', '2', '3', '4', '5'] as const;
@@ -101,6 +103,39 @@ const typographySchema = z
   })
   .strict();
 
+// ─────────── Navbar (cabecera) ───────────
+
+/** Distribución: logo y menú en línea, logo centrado, dos filas, menú-logo-acciones o buscador protagonista. */
+export const HEADER_LAYOUTS = ['inline', 'centered', 'stacked', 'split', 'search'] as const;
+/** Fondo del navbar; 'auto' = lo que defina el estilo (headerStyle). */
+export const HEADER_SURFACES = ['auto', 'solid', 'surface', 'primary', 'accent', 'dark', 'glass'] as const;
+export const HEADER_HEIGHTS = ['compact', 'normal', 'tall'] as const;
+export const LOGO_SIZES = ['sm', 'md', 'lg'] as const;
+export const NAV_STYLES = ['plain', 'pill', 'underline', 'none'] as const;
+export const HEADER_SEARCH = ['icon', 'bar', 'none'] as const;
+export const HEADER_CTAS = ['none', 'whatsapp', 'products'] as const;
+
+export const headerOptionsSchema = z
+  .object({
+    layout: z.enum(HEADER_LAYOUTS).optional(),
+    surface: z.enum(HEADER_SURFACES).optional(),
+    height: z.enum(HEADER_HEIGHTS).optional(),
+    logoSize: z.enum(LOGO_SIZES).optional(),
+    /** Mostrar el nombre de la tienda junto al logo. */
+    showName: z.boolean().optional(),
+    /** Enlaces del menú (categorías de la tienda) y su estilo; 'none' oculta el menú. */
+    navStyle: z.enum(NAV_STYLES).optional(),
+    navUppercase: z.boolean().optional(),
+    search: z.enum(HEADER_SEARCH).optional(),
+    /** Botón destacado en la cabecera. */
+    cta: z.enum(HEADER_CTAS).optional(),
+    ctaLabel: z.string().trim().min(1).max(24).optional(),
+    sticky: z.boolean().optional(),
+    divider: z.boolean().optional(),
+  })
+  .strict();
+export type HeaderOptions = z.infer<typeof headerOptionsSchema>;
+
 /** Tokens de diseño: ÚNICA forma de personalizar la tienda (sin CSS/JS arbitrario). */
 export const themeTokensSchema = z
   .object({
@@ -122,7 +157,10 @@ export const themeTokensSchema = z
     headingCase: z.enum(HEADING_CASES).default('normal'),
     imageRatio: z.enum(IMAGE_RATIOS).default('auto'),
     gridColumns: z.enum(GRID_COLUMNS).default('auto'),
+    motion: z.enum(MOTIONS).default('subtle'),
     showWhatsappButton: z.boolean().default(true),
+    /** Opciones finas del navbar (distribución, fondo, altura, logo, menú, buscador, botón). */
+    header: headerOptionsSchema.default({}),
     /** Bordes, radio y sombra por tipo de componente. */
     components: componentsSchema.default({}),
     /** Tamaño, peso, espaciado y mayúsculas por nivel de texto. */
@@ -153,19 +191,19 @@ export type SectionType = (typeof SECTION_TYPES)[number];
 
 /** Variantes visuales por tipo de sección (la primera es la predeterminada). */
 export const SECTION_VARIANTS = {
-  hero: ['gradient', 'image', 'split', 'minimal', 'centered', 'editorial'],
-  announcement: ['bar', 'accent'],
-  featured: ['grid', 'carousel', 'showcase'],
-  categories: ['chips', 'cards', 'circles', 'tiles'],
-  offers: ['grid', 'carousel', 'showcase'],
-  bestsellers: ['grid', 'carousel', 'showcase'],
-  banner: ['split', 'reverse', 'full', 'card'],
-  benefits: ['icons', 'strip', 'cards'],
-  gallery: ['grid', 'mosaic', 'strip'],
-  brands: ['row', 'grid'],
-  testimonials: ['cards', 'quote', 'grid'],
-  whatsapp: ['card', 'band'],
-  info: ['columns', 'compact', 'cards'],
+  hero: ['gradient', 'image', 'split', 'minimal', 'centered', 'editorial', 'bento', 'mesh', 'marquee'],
+  announcement: ['bar', 'accent', 'marquee'],
+  featured: ['grid', 'carousel', 'showcase', 'bento', 'rail'],
+  categories: ['chips', 'cards', 'circles', 'tiles', 'bento', 'marquee'],
+  offers: ['grid', 'carousel', 'showcase', 'bento', 'rail'],
+  bestsellers: ['grid', 'carousel', 'showcase', 'bento', 'rail'],
+  banner: ['split', 'reverse', 'full', 'card', 'glass', 'poster'],
+  benefits: ['icons', 'strip', 'cards', 'bento', 'marquee'],
+  gallery: ['grid', 'mosaic', 'strip', 'bento'],
+  brands: ['row', 'grid', 'marquee'],
+  testimonials: ['cards', 'quote', 'grid', 'marquee', 'bento'],
+  whatsapp: ['card', 'band', 'glass'],
+  info: ['columns', 'compact', 'cards', 'bento'],
   faq: ['accordion', 'columns'],
   products: ['default'],
 } as const satisfies Record<SectionType, readonly [string, ...string[]]>;

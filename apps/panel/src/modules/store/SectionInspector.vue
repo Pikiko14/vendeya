@@ -23,7 +23,7 @@ import Textarea from '@/components/ui/Textarea.vue';
 import { notifyError } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toast';
-import { BACKGROUND_LABELS, cleanStyle, SECTION_LABELS, storeApi, VARIANT_LABELS, type EditableSection } from './api';
+import { BACKGROUND_LABELS, cleanStyle, SECTION_LABELS, storeApi, VARIANT_DESCRIPTIONS, VARIANT_LABELS, type EditableSection, type SectionVariantName } from './api';
 import ButtonsEditor from './ButtonsEditor.vue';
 import ColorInput from './ColorInput.vue';
 import { contrastInfo, convertCtaToButtons, effectiveText, sectionTextKeys, setSectionText, templateHasSection, type InspectorTab } from './editor';
@@ -93,7 +93,7 @@ function setEndsAt(v: string | number | null | undefined) {
 }
 
 // ── Estilo ──
-const variants = computed(() => SECTION_VARIANTS[s.value.type] as readonly string[]);
+const variants = computed(() => SECTION_VARIANTS[s.value.type] as readonly SectionVariantName[]);
 const currentVariant = computed(() => sectionVariant(s.value));
 const st = computed<SectionStyle>(() => s.value.style ?? {});
 function setStyle<K extends keyof SectionStyle>(k: K, v: SectionStyle[K] | undefined) {
@@ -229,11 +229,13 @@ const errorList = computed(() => Object.entries(props.errors));
             role="radio"
             :aria-checked="currentVariant === v"
             :class="cn('inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors', currentVariant === v ? 'border-primary bg-primary/10 text-primary' : 'border-border text-fg-muted hover:bg-muted')"
+            :title="VARIANT_DESCRIPTIONS[v]"
             @click="s.variant = v"
           >
-            <VariantGlyph :variant="v" />{{ VARIANT_LABELS[v] ?? v }}
+            <VariantGlyph :variant="v" />{{ VARIANT_LABELS[v] }}
           </button>
         </div>
+        <p class="mt-1.5 text-xs text-fg-muted">{{ VARIANT_DESCRIPTIONS[currentVariant as SectionVariantName] }}</p>
       </fieldset>
 
       <fieldset v-if="s.type !== 'products'" class="space-y-3" data-field="style.bg">

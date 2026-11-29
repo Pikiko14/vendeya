@@ -6,7 +6,8 @@ import type { ProductList, StoreInfo, StoreSection } from '~/types/api';
 /**
  * Destacados / Más vendidos / Ofertas (con cuenta regresiva). Se oculta si no hay productos.
  * Variantes: grid (cuadrícula), carousel (desplazamiento horizontal con botones),
- * showcase (un producto protagonista + otros más pequeños).
+ * showcase (un producto protagonista + otros más pequeños), bento (celdas de distintos tamaños con
+ * foto a sangre) y rail (tarjetas grandes a sangre con scroll-snap, flechas y barra de progreso).
  */
 const props = defineProps<{ section: StoreSection; store: StoreInfo }>();
 const slug = useStoreSlug();
@@ -35,6 +36,8 @@ const ratio = (feature: boolean) => productImageRatio(cardTemplate.value, tokens
 const fallbackBg = computed(() => (kind.value === 'offers' && !props.section.background ? 'soft' : undefined));
 const gridItems = computed(() => (template.value === 'wholesale' ? items.value.slice(0, 6) : items.value.slice(0, template.value === 'boutique' ? 5 : 10)));
 const showcaseRest = computed(() => items.value.slice(1, 5));
+const bentoItems = computed(() => items.value.slice(0, 8));
+const railRatio = computed(() => (tokens.value.imageRatio === 'auto' ? '4/5' : ratio(true)));
 // En la vista previa del editor la sección se muestra aunque no haya productos (con su texto "vacío").
 const preview = useVyPreview();
 const showEmpty = computed(() => preview.value && !items.value.length && status.value !== 'pending');
@@ -57,6 +60,21 @@ const showEmpty = computed(() => preview.value && !items.value.length && status.
 
       <!-- Carrusel -->
       <template v-if="showEmpty" />
+      <!-- Bento: un protagonista 2×2 y celdas combinadas sin huecos -->
+      <ul
+        v-else-if="variant === 'bento'"
+        class="vy-bento grid auto-rows-[11.5rem] grid-cols-2 gap-3 sm:auto-rows-[14rem] sm:gap-4 md:auto-rows-[15.5rem] md:grid-cols-4"
+      >
+        <li v-for="(p, i) in bentoItems" :key="p.id" :class="bentoSpan(i, bentoItems.length)">
+          <ProductTile
+            :product="p"
+            :size="bentoIsLarge(i, bentoItems.length) ? 'lg' : 'sm'"
+            :eager="kind === 'featured' && i === 0"
+            :sizes="bentoIsLarge(i, bentoItems.length) ? '(max-width: 768px) 100vw, 50vw' : '(max-width: 768px) 50vw, 25vw'"
+          />
+        </li>
+      </ul>
+      <template v-else-if="variant === 'rail'" />
       <ScrollRow v-else-if="variant === 'carousel'" :label="title">
         <li v-for="(p, i) in items" :key="p.id" class="shrink-0" :class="carouselItemClass(tokens.gridColumns)">
           <ProductCard :product="p" :template="cardTemplate" :card-style="tokens.cardStyle" :eager="kind === 'featured' && i < 2" :ratio="ratio(false)" class="h-full" />
@@ -84,5 +102,7 @@ const showEmpty = computed(() => preview.value && !items.value.length && status.
         :eager-first="kind === 'featured' ? 2 : 0"
       />
     </div>
+    <!-- Rail a sangre (fuera de .wrap para llegar a los bordes) -->
+    <ProductRail v-if="variant === 'rail' && !showEmpty" :items="items" :label="title" :ratio="railRatio" :eager-first="kind === 'featured' ? 1 : 0" />
   </SectionShell>
 </template>
