@@ -90,9 +90,32 @@ describe('Fase 1 — auth, multi-tenant, RLS, roles', () => {
     const r1 = await http.post('/api/auth/refresh').set('Cookie', cookie1).set('X-Vendeya-Csrf', '1').expect(200);
     const cookie2 = String(r1.headers['set-cookie'][0]).split(';')[0];
     expect(cookie2).not.toBe(cookie1);
-    // Reutilizar el token viejo revoca toda la sesión.
-    await http.post('/api/auth/refresh').set('Cookie', cookie1).set('X-Vendeya-Csrf', '1').expect(401);
-    await http.post('/api/auth/refresh').set('Cookie', cookie2).set('X-Vendeya-Csrf', '1').expect(401);
+    const refresh = (c: string) => http.post('/api/auth/refresh').set('Cookie', c).set('X-Vendeya-Csrf', '1');
+    const cookieOf = (r: { headers: Record<string, unknown> }) => String((r.headers['set-cookie'] as string[])[0]).split(';')[0];
+
+    // Carrera de F5: la respuesta con cookie2 se perdió y el navegador reenvía cookie1 enseguida.
+    // Como cookie2 nunca se usó, se reemite la cadena (y cookie2 deja de servir sola).
+    const race = await refresh(cookie1).expect(200);
+    const cookie3 = cookieOf(race);
+    expect(cookie3).not.toBe(cookie2);
+
+    // Robo: el cliente legítimo ya usó su token (cookie3 → cookie4) y alguien repite cookie1 → se revoca todo.
+    const r4 = await refresh(cookie3).expect(200);
+    const cookie4 = cookieOf(r4);
+    await refresh(cookie1).expect(401);
+    await refresh(cookie4).expect(401);
+    await http.get('/api/merchant').set(auth(r4.body.accessToken)).expect(401);
+  });
+
+  it('reutilizar un refresh fuera de la ventana de gracia revoca la sesión', async () => {
+    const login = await http.post('/api/auth/login').send({ email: a.email, password: a.password }).expect(200);
+    const c1 = String(login.headers['set-cookie'][0]).split(';')[0];
+    const r1 = await http.post('/api/auth/refresh').set('Cookie', c1).set('X-Vendeya-Csrf', '1').expect(200);
+    // Simula que pasaron 60 s desde que se usó c1.
+    const { createHash } = await import('node:crypto');
+    const hash = createHash('sha256').update(decodeURIComponent(c1.split('=')[1]!)).digest('hex');
+    await app.get(PrismaService).system.refreshToken.updateMany({ where: { tokenHash: hash }, data: { usedAt: new Date(Date.now() - 60_000) } });
+    await http.post('/api/auth/refresh').set('Cookie', c1).set('X-Vendeya-Csrf', '1').expect(401);
     await http.get('/api/merchant').set(auth(r1.body.accessToken)).expect(401);
   });
 

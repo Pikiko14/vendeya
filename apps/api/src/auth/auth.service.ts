@@ -221,6 +221,12 @@ export class AuthService {
     const row = await this.prisma.system.refreshToken.findUnique({ where: { tokenHash: hash }, include: { session: true } });
     if (!row) throw new UnauthorizedException('Sesión expirada');
     if (row.usedAt) {
+      // Carrera benigna: recargar la página (F5) mientras un refresh está en vuelo aborta la respuesta
+      // y el navegador nunca guarda la cookie nueva, así que vuelve a enviar la anterior. Si eso pasa
+      // dentro de la ventana de gracia y el token sucesor NUNCA se usó, se reemite la cadena (el
+      // sucesor queda invalidado: sigue habiendo un solo token válido). Fuera de ese caso es robo.
+      const recovered = await this.recoverRefreshRace(row);
+      if (recovered) return recovered;
       await this.revokeSession(row.sessionId, 'REFRESH_REUSE');
       await this.alerts.raise('auth.refresh_reuse', 'HIGH', { sessionId: row.sessionId }, row.session.merchantId ?? undefined);
       throw new UnauthorizedException('Sesión revocada por seguridad. Inicia sesión de nuevo.');
@@ -240,6 +246,39 @@ export class AuthService {
     await this.prisma.system.$transaction([
       this.prisma.system.refreshToken.create({
         data: { sessionId: row.sessionId, tokenHash: this.crypto.sha256(next), expiresAt: new Date(Date.now() + REFRESH_TTL_MS) },
+      }),
+      this.prisma.system.authSession.update({ where: { id: row.sessionId }, data: { lastUsedAt: new Date() } }),
+    ]);
+    return {
+      accessToken: await this.signAccess(row.session.userId, row.session.merchantId, row.sessionId),
+      refreshToken: next,
+      expiresIn: ACCESS_TTL_SEC,
+    };
+  }
+
+  /** Ventana de gracia para la carrera de recarga descrita en refresh(). */
+  private static readonly REFRESH_REUSE_GRACE_MS = 30_000;
+
+  private async recoverRefreshRace(row: { id: string; sessionId: string; usedAt: Date | null; expiresAt: Date; session: { userId: string; merchantId: string | null; revokedAt: Date | null } }): Promise<Tokens | null> {
+    const now = Date.now();
+    if (!row.usedAt || now - row.usedAt.getTime() > AuthService.REFRESH_REUSE_GRACE_MS) return null;
+    if (row.session.revokedAt || row.expiresAt.getTime() < now) return null;
+    // Sucesores emitidos al usar este token: deben existir y no haberse usado nunca.
+    const successors = await this.prisma.system.refreshToken.findMany({
+      where: { sessionId: row.sessionId, id: { not: row.id }, createdAt: { gte: row.usedAt } },
+      select: { id: true, usedAt: true },
+    });
+    if (!successors.length || successors.some((s) => s.usedAt)) return null;
+    // Invalidación atómica: si otra petición ya los usó, no hay recuperación (se trata como robo).
+    const invalidated = await this.prisma.system.refreshToken.updateMany({
+      where: { id: { in: successors.map((s) => s.id) }, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    if (invalidated.count !== successors.length) return null;
+    const next = this.crypto.randomToken(48);
+    await this.prisma.system.$transaction([
+      this.prisma.system.refreshToken.create({
+        data: { sessionId: row.sessionId, tokenHash: this.crypto.sha256(next), expiresAt: new Date(now + REFRESH_TTL_MS) },
       }),
       this.prisma.system.authSession.update({ where: { id: row.sessionId }, data: { lastUsedAt: new Date() } }),
     ]);

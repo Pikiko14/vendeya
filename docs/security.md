@@ -23,7 +23,7 @@ Internet ─▶ Cloudflare (WAF/CDN/DDoS) ─▶ Caddy (TLS, rate limit, CSP) �
 
 | Módulo | Amenaza principal | Controles |
 |---|---|---|
-| Auth | Fuerza bruta, robo de sesión, reutilización de refresh | argon2id, bloqueo progresivo, rate limit (Caddy + throttler Redis), MFA TOTP con anti-reutilización, JWT 15 min en memoria, refresh rotativo httpOnly/Secure/SameSite=Strict con detección de reutilización (revoca la sesión completa), CSRF (cabecera propia + Origin) |
+| Auth | Fuerza bruta, robo de sesión, reutilización de refresh | argon2id, bloqueo progresivo, rate limit (Caddy + throttler Redis), MFA TOTP con anti-reutilización, JWT 15 min en memoria, refresh rotativo httpOnly/Secure/SameSite=Strict con detección de reutilización (revoca la sesión completa; ventana de gracia de 30 s solo si el token sucesor nunca se usó, para la carrera de recargar la página con un refresh en vuelo), CSRF (cabecera propia + Origin) |
 | Multi-tenant | Fuga de datos entre comercios (IDOR) | merchantId SIEMPRE del token; extensión de Prisma que inyecta/sobrescribe merchantId; RLS de PostgreSQL forzado (`app.merchant_id` por transacción) con rol `vendeya_app` sin BYPASSRLS; el hash de contraseña no es legible por el rol de aplicación (permisos por columna) |
 | Roles y sedes | Escalamiento horizontal/vertical | Guard global deny-by-default; RBAC (owner, admin, vendedor, bodeguero, agente, solo lectura); filtro por sedes asignadas en inventario, pedidos y Chat Center; solo el propietario asigna owner/admin |
 | Planes | Uso de funciones no pagadas | `@RequireFeature` + verificación en servicios (campañas, Cloud API, IA, traslados…) y límites numéricos (sedes, SKUs, usuarios, números, destinatarios) |
