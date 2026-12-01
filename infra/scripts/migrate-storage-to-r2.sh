@@ -53,11 +53,14 @@ docker create --name "$NAME" --network vendeya_internal \
     set -e
     mc alias set src http://minio:9000 "$SRC_USER" "$SRC_PASS" >/dev/null
     mc alias set dst "$DST_URL" "$DST_USER" "$DST_PASS" --api S3v4 >/dev/null
-    echo "▶ Origen (MinIO):"; mc du src/vendeya
-    mc mirror --overwrite --preserve src/vendeya "dst/$DST_BUCKET"
-    echo "▶ Destino (R2):"; mc du "dst/$DST_BUCKET"
+    # R2 no implementa el listado con metadatos que usa "mc mirror --preserve": copia recursiva simple.
+    mc cp --recursive src/vendeya/ "dst/$DST_BUCKET/"
+    n_src=$(mc ls --recursive src/vendeya | wc -l)
+    n_dst=$(mc ls --recursive "dst/$DST_BUCKET" | wc -l)
+    echo "▶ Archivos en MinIO: $n_src · en R2: $n_dst"
+    [ "$n_dst" -ge "$n_src" ] || { echo "✖ Faltan archivos en R2"; exit 1; }
   ' >/dev/null
 docker network connect vendeya_egress "$NAME"
 trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
 docker start -a "$NAME"
-echo "✔ Copia terminada. Revisa que el tamaño de origen y destino coincidan y luego ejecuta con --activate."
+echo "✔ Copia verificada. Activa R2 con: bash infra/scripts/migrate-storage-to-r2.sh --activate"
