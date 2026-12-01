@@ -15,7 +15,7 @@
 # orígenes del catálogo separados por espacio (prod: "https://DOMAIN https://*.DOMAIN"); por defecto
 # solo 'self' (desarrollo: panel y catálogo comparten http://localhost:8088).
 (panel_csp) {
-	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org {$ASSETS_ORIGIN:http://localhost:9000}; connect-src 'self' wss: ws:; frame-src 'self' {$STOREFRONT_ORIGINS:'self'} https://www.facebook.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org {$ASSETS_ORIGIN:http://localhost:9000}; connect-src 'self' wss: ws:; frame-src 'self' {$STOREFRONT_ORIGINS:'self'} https://www.facebook.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 }
 
 # Rate limiting por IP real ({client_ip} respeta trusted_proxies: Cloudflare en VPS, borde en Railway) (mitigación de abuso / DoS de capa 7; Cloudflare delante para volumen).
