@@ -10,6 +10,8 @@ import { RedisService } from '../common/redis.service';
 import { PlansService } from '../plans/plans.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
+import { detectType, processImage } from '../storage/images';
+import { randomUUID } from 'node:crypto';
 import { ChannelSenderService, OutboundContent } from './channel-sender.service';
 import { BOT_HANDLER, BotHandler, BotReplyOut, InboundMessage } from './chat.types';
 import { WaUsageService } from '../whatsapp/wa-usage.service';
@@ -314,6 +316,34 @@ export class ChatService {
     const c = await this.getVisible(conversationId);
     await this.prisma.db.conversation.update({ where: { id: c.id }, data: { unreadCount: 0 } });
     this.notify(c);
+  }
+
+  /**
+   * Guarda un adjunto ENTRANTE (comprobante, foto, PDF) recibido por WhatsApp. Las imágenes se
+   * re-procesan con sharp (sin metadatos, a WebP) y los PDF se validan por magic bytes; cualquier otro
+   * tipo se descarta. Se guarda en almacenamiento privado; el panel lo ve con URL firmada.
+   */
+  async storeInboundMedia(buf: Buffer): Promise<{ key: string; type: 'IMAGE' | 'DOCUMENT' } | null> {
+    if (!buf?.length || buf.length > 8 * 1024 * 1024) return null;
+    const merchantId = requireMerchantId();
+    const kind = detectType(buf);
+    try {
+      if (kind === 'pdf') {
+        if (buf.length > 5 * 1024 * 1024) return null;
+        const key = `m/${merchantId}/chat/${randomUUID()}.pdf`;
+        await this.storage.put(key, buf, 'application/pdf');
+        return { key, type: 'DOCUMENT' };
+      }
+      if (kind && ['jpeg', 'png', 'webp', 'gif'].includes(kind)) {
+        const img = await processImage(buf, 1600);
+        const key = `m/${merchantId}/chat/${randomUUID()}.webp`;
+        await this.storage.put(key, img.main, 'image/webp');
+        return { key, type: 'IMAGE' };
+      }
+    } catch (e) {
+      this.logger.warn(`Adjunto entrante descartado: ${(e as Error).message}`);
+    }
+    return null;
   }
 
   /** Adjuntos con URL firmada de corta duración. */

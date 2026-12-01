@@ -6,6 +6,7 @@ import { env } from '../config/env';
  */
 const ALLOWED_HOSTS = new Set([
   'graph.facebook.com',
+  'lookaside.fbsbx.com', // descarga de adjuntos de WhatsApp Cloud API
   'api.anthropic.com',
   'challenges.cloudflare.com',
   'production.wompi.co',

@@ -4,6 +4,7 @@ import { runAsMerchant } from '../common/context';
 import { env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { ChatService } from '../chat/chat.service';
+import { ChannelSenderService } from '../chat/channel-sender.service';
 
 type MetaMessage = {
   id: string;
@@ -41,6 +42,7 @@ export class MetaWebhookService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly chat: ChatService,
+    private readonly sender: ChannelSenderService,
   ) {}
 
   /** Firma HMAC-SHA256 del cuerpo crudo con el App Secret (comparación en tiempo constante). */
@@ -103,10 +105,21 @@ export class MetaWebhookService {
               m.button?.text ??
               m.image?.caption ??
               (m.type === 'image' ? '[Imagen]' : m.type === 'audio' ? '[Audio]' : m.type === 'document' ? `[Documento ${m.document?.filename ?? ''}]` : `[${m.type}]`);
+            let mediaKey: string | undefined;
+            const mediaId = m.type === 'image' ? m.image?.id : m.type === 'document' ? m.document?.id : undefined;
+            if (mediaId) {
+              try {
+                const buf = await this.sender.meta.downloadMedia(this.sender.cloudCreds(channel), mediaId);
+                if (buf) mediaKey = (await this.chat.storeInboundMedia(buf))?.key;
+              } catch (e) {
+                this.logger.warn(`No se pudo descargar el adjunto de Meta: ${(e as Error).message}`);
+              }
+            }
             await this.chat.ingest(channel, {
               from: m.from,
               name,
               text,
+              mediaKey,
               type: m.type === 'image' ? 'IMAGE' : m.type === 'audio' ? 'AUDIO' : m.type === 'document' ? 'DOCUMENT' : interactiveId ? 'INTERACTIVE' : 'TEXT',
               externalId: m.id,
               referral: m.referral ?? null,

@@ -1,5 +1,6 @@
 import makeWASocket, {
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   generateWAMessageFromContent,
   makeCacheableSignalKeyStore,
@@ -21,7 +22,7 @@ import { SessionCipher } from './security';
 
 export type GatewayEvent =
   | { type: 'status'; merchantId: string; channelId: string; status: 'CONNECTED' | 'QR' | 'CONNECTING' | 'DISCONNECTED'; phone?: string; error?: string }
-  | { type: 'inbound'; merchantId: string; channelId: string; from: string; name?: string; text: string; externalId: string; kind?: string }
+  | { type: 'inbound'; merchantId: string; channelId: string; from: string; name?: string; text: string; externalId: string; kind?: string; media?: { data: string } }
   | { type: 'ack'; merchantId: string; channelId: string; messageId: string; status: 'SENT' | 'FAILED'; externalId?: string; error?: string };
 
 export interface Hooks {
@@ -212,6 +213,12 @@ export class BaileysSessions extends AntiBanSender implements SessionProvider {
     if (msg.key.fromMe || !jid || !(jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid'))) return;
     const text = this.extractText(msg);
     if (!text) return;
+    // Imágenes y PDF (comprobantes) se envían de inmediato con el archivo, sin agrupar.
+    const content = normalizeMessageContent(msg.message);
+    if (content?.imageMessage || content?.documentMessage?.mimetype === 'application/pdf') {
+      void this.flushMedia(channelId, msg, text);
+      return;
+    }
     const key = `${channelId}:${jid}`;
     const pending = this.inboundTimers.get(key) ?? { timer: undefined as unknown as NodeJS.Timeout, texts: [] };
     clearTimeout(pending.timer);
@@ -223,7 +230,25 @@ export class BaileysSessions extends AntiBanSender implements SessionProvider {
     this.inboundTimers.set(key, pending);
   }
 
-  private async flushInbound(channelId: string, msg: WAMessage, texts: string[]) {
+  /** Descarga el adjunto (máx. 8 MB) y lo envía en base64 dentro del sobre firmado hacia el API. */
+  private async flushMedia(channelId: string, msg: WAMessage, text: string) {
+    const s = this.sessions.get(channelId);
+    if (!s?.sock) return;
+    let data: string | undefined;
+    try {
+      const content = normalizeMessageContent(msg.message);
+      const size = Number(content?.imageMessage?.fileLength ?? content?.documentMessage?.fileLength ?? 0);
+      if (size <= 8 * 1024 * 1024) {
+        const buf = (await downloadMediaMessage(msg, 'buffer', {}, { logger: this.logger, reuploadRequest: s.sock.updateMediaMessage })) as Buffer;
+        if (buf.length <= 8 * 1024 * 1024) data = buf.toString('base64');
+      }
+    } catch {
+      data = undefined; // se registra el mensaje sin adjunto
+    }
+    await this.flushInbound(channelId, msg, [text], data ? { data } : undefined);
+  }
+
+  private async flushInbound(channelId: string, msg: WAMessage, texts: string[], media?: { data: string }) {
     const s = this.sessions.get(channelId);
     if (!s) return;
     const jid = msg.key.remoteJid!;
@@ -235,7 +260,7 @@ export class BaileysSessions extends AntiBanSender implements SessionProvider {
       /* ignore */
     }
     await this.hooks.markInbound(channelId, phone);
-    await this.hooks.emit({ type: 'inbound', merchantId: s.merchantId, channelId, from: phone, name: msg.pushName ?? undefined, text: texts.join('\n').slice(0, 4000), externalId: msg.key.id ?? `${Date.now()}` });
+    await this.hooks.emit({ type: 'inbound', merchantId: s.merchantId, channelId, from: phone, name: msg.pushName ?? undefined, text: texts.join('\n').slice(0, 4000), externalId: msg.key.id ?? `${Date.now()}`, media });
   }
 
   private extractText(msg: WAMessage): string | null {

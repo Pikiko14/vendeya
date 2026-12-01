@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChatMediaImage from './ChatMediaImage.vue';
 import { formatCOP, formatDate, formatDateTime, ORDER_STATUS_LABELS, type OrderStatus } from '@vendeya/shared';
 import {
   ArrowLeft,
@@ -449,8 +450,9 @@ const bubbleClass = (m: ChatMessage) =>
               <div :class="cn('max-w-[85%] rounded-2xl px-3.5 py-2 text-sm shadow-sm sm:max-w-[70%]', bubbleClass(m))">
                 <p v-if="m.direction === 'NOTE'" class="mb-0.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide"><StickyNote class="h-3 w-3" aria-hidden="true" /> Nota interna</p>
                 <p v-else-if="m.senderType === 'BOT'" class="mb-0.5 flex items-center gap-1 text-[11px] font-medium text-fg-muted"><Bot class="h-3 w-3" aria-hidden="true" /> Bot</p>
-                <p class="whitespace-pre-wrap break-words">{{ m.content }}</p>
-                <button v-if="m.hasMedia" type="button" class="mt-1 inline-flex items-center gap-1 text-xs underline" @click="openAttachment(m)"><Paperclip class="h-3 w-3" aria-hidden="true" /> Ver adjunto</button>
+                <p v-if="!(m.type === 'IMAGE' && m.hasMedia && m.content === '[Imagen]')" class="whitespace-pre-wrap break-words">{{ m.content }}</p>
+                <ChatMediaImage v-if="m.type === 'IMAGE' && m.hasMedia" :key="m.id" :conversation-id="conv!.id" :message-id="m.id" />
+                <button v-else-if="m.hasMedia" type="button" class="mt-1 inline-flex items-center gap-1 text-xs underline" @click="openAttachment(m)"><Paperclip class="h-3 w-3" aria-hidden="true" /> Ver adjunto</button>
                 <div v-if="m.interactive?.length" class="mt-2 flex flex-wrap gap-1">
                   <span v-for="a in m.interactive" :key="a.id" class="rounded-full border border-current/20 bg-surface/60 px-2 py-0.5 text-xs text-fg">{{ a.title }}</span>
                 </div>

@@ -16,6 +16,8 @@ export interface MetaPort {
   subscribeApp(creds: CloudCreds): Promise<void>;
   createTemplate(creds: CloudCreds, t: { name: string; category: string; language: string; body: string; buttons: unknown[] }): Promise<{ id: string; status: string }>;
   templateStatus(creds: CloudCreds, metaTemplateId: string): Promise<{ status: string; reason?: string }>;
+  /** Descarga un adjunto entrante (imagen/documento) por su media id. null si no aplica o es muy grande. */
+  downloadMedia(creds: CloudCreds, mediaId: string): Promise<Buffer | null>;
 }
 
 const cut = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);
@@ -47,6 +49,9 @@ export function cloudInteractive(text: string, actions: BotAction[], page = 1) {
 }
 
 export class SimulatedMeta implements MetaPort {
+  async downloadMedia() {
+    return null;
+  }
   private readonly logger = new Logger('MetaSimulated');
   /** Bandeja de salida en memoria para pruebas y el simulador. */
   static outbox: Array<{ to: string; kind: string; payload: unknown; at: Date }> = [];
@@ -98,6 +103,18 @@ export class GraphMeta implements MetaPort {
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
     if (!res.ok) throw new Error(`Meta ${res.status}: ${String(data?.error?.message ?? 'error').slice(0, 200)}`);
     return data;
+  }
+
+  async downloadMedia(c: CloudCreds, mediaId: string) {
+    if (!/^[0-9]{5,30}$/.test(mediaId)) return null;
+    const info = await this.call(mediaId, c.accessToken, { method: 'GET' });
+    const url = String(info.url ?? '');
+    if (!url.startsWith('https://') || Number(info.file_size ?? 0) > 8 * 1024 * 1024) return null;
+    // La URL del medio (lookaside.fbsbx.com) exige el mismo token; dominio en lista blanca de salida.
+    const res = await safeFetch(url, { headers: { Authorization: `Bearer ${c.accessToken}` }, timeoutMs: 20_000 });
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length > 8 * 1024 * 1024 ? null : buf;
   }
 
   private async message(c: CloudCreds, payload: Record<string, unknown>) {

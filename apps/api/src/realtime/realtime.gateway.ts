@@ -28,13 +28,13 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit {
   ) {}
 
   onModuleInit() {
-    this.events.on('message.created', (e) => this.emitConversation(e.merchantId, e.conversationId, 'message.created', { conversationId: e.conversationId, messageId: e.messageId, direction: e.direction }));
-    this.events.on('conversation.updated', (e) => this.emitConversation(e.merchantId, e.conversationId, 'conversation.updated', { conversationId: e.conversationId }));
-    this.events.on('order.created', (e) => this.emitOrder(e.merchantId, e.orderId, 'order.created', { orderId: e.orderId, channel: e.channel }));
-    this.events.on('order.status', (e) => this.emitOrder(e.merchantId, e.orderId, 'order.status', { orderId: e.orderId, to: e.to }));
-    this.events.on('payment.created', (e) => this.emitOrder(e.merchantId, e.orderId, 'payment.created', { orderId: e.orderId }));
-    this.events.on('einvoice.status', (e) => this.server?.to(`m:${e.merchantId}:all`).emit('einvoice.status', { documentId: e.documentId, status: e.status }));
-    this.events.on('channel.status', (e) => this.server?.to(`m:${e.merchantId}:all`).emit('channel.status', { channelId: e.channelId, status: e.status }));
+    this.events.onRealtime('message.created', (e) => this.emitConversation(e.merchantId, e.conversationId, 'message.created', { conversationId: e.conversationId, messageId: e.messageId, direction: e.direction }));
+    this.events.onRealtime('conversation.updated', (e) => this.emitConversation(e.merchantId, e.conversationId, 'conversation.updated', { conversationId: e.conversationId }));
+    this.events.onRealtime('order.created', (e) => this.emitOrder(e.merchantId, e.orderId, 'order.created', { orderId: e.orderId, channel: e.channel }));
+    this.events.onRealtime('order.status', (e) => this.emitOrder(e.merchantId, e.orderId, 'order.status', { orderId: e.orderId, to: e.to }));
+    this.events.onRealtime('payment.created', (e) => this.emitOrder(e.merchantId, e.orderId, 'payment.created', { orderId: e.orderId }));
+    this.events.onRealtime('einvoice.status', (e) => this.server?.to(`m:${e.merchantId}:all`).emit('einvoice.status', { documentId: e.documentId, status: e.status }));
+    this.events.onRealtime('channel.status', (e) => this.server?.to(`m:${e.merchantId}:all`).emit('channel.status', { channelId: e.channelId, status: e.status }));
   }
 
   async handleConnection(socket: Socket) {

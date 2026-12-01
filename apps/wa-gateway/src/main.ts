@@ -31,7 +31,9 @@ class GatewayService implements OnModuleInit, OnApplicationShutdown {
   async onModuleInit() {
     const hooks: Hooks = {
       emit: async (evt: GatewayEvent) => {
-        await this.events.add(evt.type, sign(evt));
+        // Los eventos con adjunto pesan hasta ~11 MB: no se conservan en Redis después de procesarse.
+        const heavy = evt.type === 'inbound' && !!evt.media;
+        await this.events.add(evt.type, sign(evt), heavy ? { removeOnComplete: true, removeOnFail: 20 } : undefined);
       },
       setQr: async (channelId, dataUrl) => {
         if (dataUrl) await this.redis.set(`wa:qr:${channelId}`, dataUrl, 'EX', 90);
