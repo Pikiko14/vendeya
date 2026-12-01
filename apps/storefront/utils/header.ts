@@ -142,3 +142,16 @@ export function navLinkClass(style: NavStyle, uppercase: boolean, current: boole
 
 /** ¿El menú va en una fila propia bajo la principal? (centrada, dos filas, buscador). */
 export const navOnOwnRow = (layout: HeaderLayout): boolean => layout === 'centered' || layout === 'stacked' || layout === 'search';
+
+/**
+ * Alto (px) de la cabecera cuando se superpone a la portada, por dispositivo: fila principal +
+ * buscador protagonista en móvil (< md) + fila del menú (≥ md) + 1 px de borde. La portada recibe
+ * ese mismo relleno arriba para que el menú de categorías y el botón nunca tapen su texto. En el
+ * cliente se reemplaza por la medida real (ResizeObserver en el layout).
+ */
+export function headerOverlayInset(c: Pick<HeaderConfig, 'height' | 'layout' | 'search'>, hasNav: boolean): { m: number; d: number } {
+  const row = c.height === 'compact' ? 52 : c.height === 'tall' ? 76 : 64;
+  const mobileSearch = c.layout === 'search' && c.search === 'bar' ? 52 : 0;
+  const navRow = hasNav && navOnOwnRow(c.layout) ? 45 : 0;
+  return { m: row + mobileSearch + 1, d: row + navRow + 1 };
+}

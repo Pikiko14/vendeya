@@ -2,6 +2,9 @@
 import type { SectionType } from '@vendeya/shared';
 import {
   Award,
+  Braces,
+  GalleryHorizontalEnd,
+  Lock,
   BadgePercent,
   Copy,
   Eye,
@@ -30,13 +33,21 @@ import {
 import { computed, ref, type Component } from 'vue';
 import { cn } from '@/lib/utils';
 import { addableTypes, MAX_SECTIONS, SECTION_LABELS, type EditableSection } from './api';
-import { errorCount, FOOTER_ID, HEADER_ID, layerLabel } from './editor';
+import { errorCount, FOOTER_ID, HEADER_ID, layerLabel, type CssAccess } from './editor';
 
 /** Capas del diseño: cabecera, secciones (arrastrables) y pie de página. */
-const props = defineProps<{ sections: EditableSection[]; selected: string | null; errors: Record<string, string>; preset?: string }>();
+const props = defineProps<{
+  sections: EditableSection[];
+  selected: string | null;
+  errors: Record<string, string>;
+  preset?: string;
+  /** Acceso al CSS personalizado (oculto para quien no es dueño ni administrador). */
+  cssAccess?: CssAccess;
+}>();
 const emit = defineEmits<{
   select: [id: string];
   global: [];
+  css: [];
   templates: [];
   move: [from: number, to: number];
   toggle: [index: number];
@@ -61,7 +72,10 @@ const SECTION_ICONS: Record<SectionType, Component> = {
   info: Info,
   faq: CircleHelp,
   products: ShoppingBag,
+  imageBanner: GalleryHorizontalEnd,
 };
+/** Tipos destacados al agregar: el banner de imagen resuelve el caso de artes que ya traen texto. */
+const HIGHLIGHT: Partial<Record<SectionType, string>> = { imageBanner: 'Ideal para banners que ya traen texto' };
 
 const dragFrom = ref<number | null>(null);
 const dragOver = ref<number | null>(null);
@@ -81,7 +95,10 @@ function onKey(e: KeyboardEvent, i: number) {
   }
 }
 const adding = ref(false);
-const addable = computed(() => addableTypes(props.sections));
+const addable = computed(() => {
+  const list = addableTypes(props.sections);
+  return [...list.filter((t) => HIGHLIGHT[t]), ...list.filter((t) => !HIGHLIGHT[t])];
+});
 function add(t: SectionType) {
   adding.value = false;
   emit('add', t);
@@ -96,6 +113,18 @@ const rowClass = (active: boolean) =>
       <button type="button" :class="rowClass(selected === '@global')" :aria-current="selected === '@global' || undefined" @click="emit('global')">
         <Paintbrush class="h-4 w-4 shrink-0" aria-hidden="true" /><span class="flex-1 truncate font-medium">Estilos globales</span>
         <span v-if="errorCount(errors, '@tokens')" class="h-2 w-2 rounded-full bg-danger" aria-label="Con errores" />
+      </button>
+      <button
+        v-if="cssAccess && cssAccess !== 'role'"
+        type="button"
+        :class="cn(rowClass(selected === '@css'), 'pl-6')"
+        :aria-current="selected === '@css' || undefined"
+        data-layer="css"
+        @click="emit('css')"
+      >
+        <Braces class="h-4 w-4 shrink-0" aria-hidden="true" /><span class="flex-1 truncate">CSS personalizado</span>
+        <Lock v-if="cssAccess === 'plan'" class="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-label="Requiere plan Pro" />
+        <span v-else-if="errors['@customCss']" class="h-2 w-2 rounded-full bg-danger" aria-label="Con errores" />
       </button>
       <button type="button" :class="rowClass(false)" @click="emit('templates')">
         <LayoutTemplate class="h-4 w-4 shrink-0" aria-hidden="true" /><span class="flex-1 truncate font-medium">Plantillas</span>
@@ -161,14 +190,23 @@ const rowClass = (active: boolean) =>
       >
         <Plus class="h-4 w-4" aria-hidden="true" /> Agregar sección
       </button>
-      <ul v-if="adding" class="mt-1 max-h-72 space-y-0.5 overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-pop" aria-label="Tipos de sección">
+      <ul v-if="adding" class="mt-1 max-h-80 space-y-0.5 overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-pop" aria-label="Tipos de sección">
         <li v-for="t in addable" :key="t">
-          <button type="button" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-fg hover:bg-muted" @click="add(t)">
-            <component :is="SECTION_ICONS[t]" class="h-4 w-4 shrink-0 text-fg-muted" aria-hidden="true" />{{ SECTION_LABELS[t] }}
+          <button
+            type="button"
+            :class="cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-fg hover:bg-muted', HIGHLIGHT[t] && 'mb-1 border border-primary/30 bg-primary/5 py-2')"
+            :data-add="t"
+            @click="add(t)"
+          >
+            <component :is="SECTION_ICONS[t]" :class="cn('h-4 w-4 shrink-0', HIGHLIGHT[t] ? 'text-primary' : 'text-fg-muted')" aria-hidden="true" />
+            <span class="min-w-0 flex-1">
+              <span :class="HIGHLIGHT[t] && 'font-medium'">{{ SECTION_LABELS[t] }}</span>
+              <span v-if="HIGHLIGHT[t]" class="block text-[11px] text-fg-muted">{{ HIGHLIGHT[t] }}</span>
+            </span>
           </button>
         </li>
       </ul>
-      <p class="mt-1 px-1 text-[11px] text-fg-muted">{{ sections.length }}/{{ MAX_SECTIONS }} secciones · Arrastra para reordenar</p>
+      <p class="mt-1 px-1 text-[11px] text-fg-muted">{{ sections.length }}/{{ MAX_SECTIONS }} secciones · Arrastra para reordenar (o usa ↑ ↓ en la sección)</p>
     </div>
   </nav>
 </template>

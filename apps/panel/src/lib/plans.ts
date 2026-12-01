@@ -37,6 +37,7 @@ export const FEATURE_MIN_PLAN: Partial<Record<PlanFeature, PlanCode>> = {
   privateCatalog: 'DISTRIBUTOR',
   unlimitedPriceLists: 'DISTRIBUTOR',
   eInvoicing: 'PRO',
+  customCss: 'PRO',
 };
 
 export const FEATURE_LABELS: Partial<Record<PlanFeature, string>> = {
@@ -55,6 +56,7 @@ export const FEATURE_LABELS: Partial<Record<PlanFeature, string>> = {
   privateCatalog: 'Catálogo privado por cliente',
   unlimitedPriceLists: 'Listas de precios ilimitadas',
   eInvoicing: 'Facturación electrónica DIAN',
+  customCss: 'CSS personalizado de la tienda',
 };
 
 export const SALES_EMAIL = `ventas@${PUBLIC_DOMAIN}`;

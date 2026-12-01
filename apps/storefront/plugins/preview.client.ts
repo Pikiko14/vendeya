@@ -5,7 +5,8 @@ import { PREVIEW_QUERY, type PreviewSelection } from '@vendeya/shared';
  *
  * Solo se activa con `?vy_preview=1` DENTRO de un iframe. Protocolo (packages/shared/src/preview.ts):
  *  - catálogo → panel: {source:'vendeya-store', type:'ready'} al hidratar; 'select' al hacer clic;
- *    'invalid' si el borrador no pasa el esquema (se conserva el último válido).
+ *    'invalid' si el borrador no pasa el esquema (se conserva el último válido) o si su CSS
+ *    personalizado no pasa el saneador (no se inyecta nada).
  *  - panel → catálogo: 'design' (borrador + URLs firmadas), 'select' (resaltar), 'scrollTo'.
  * Seguridad: se aceptan mensajes SOLO de window.parent y de un origen en la lista blanca
  * (runtimeConfig.public.panelOrigins; por defecto el propio origen), validados con Zod. El
@@ -68,6 +69,30 @@ export default defineNuxtPlugin({
     };
     watch(() => [state.value.selected, state.value.design], () => nextTick(() => requestAnimationFrame(paint)), { deep: false });
 
+    // ── CSS personalizado del borrador: se re-sanea aquí (el saneador se carga solo en la vista previa) ──
+    let cssSeq = 0;
+    let lastCssSource: string | null = null;
+    const applyCustomCss = async (design: NonNullable<typeof state.value.design>) => {
+      const source = previewCssSource(design);
+      if (source === lastCssSource) return;
+      lastCssSource = source;
+      const seq = ++cssSeq;
+      let css = '';
+      let error: string | null = null;
+      if (source.trim()) {
+        try {
+          const mod = await import('~/utils/custom-css');
+          ({ css, error } = mod.resolveCustomCss(source, config.public.assetsOrigin));
+        } catch {
+          error = 'No se pudo validar el CSS personalizado';
+        }
+      }
+      if (seq !== cssSeq) return; // llegó un borrador más nuevo
+      // Si falla el saneado no se inyecta nada y se avisa al editor con el primer error.
+      state.value = { ...state.value, customCss: error ? '' : css };
+      if (error) post({ type: 'invalid', message: error });
+    };
+
     // ── Mensajes del panel ──
     window.addEventListener('message', (event: MessageEvent) => {
       if (event.source !== window.parent) return;
@@ -77,6 +102,7 @@ export default defineNuxtPlugin({
       switch (action.kind) {
         case 'design':
           state.value = { ...state.value, design: action.design, media: action.media };
+          void applyCustomCss(action.design);
           break;
         case 'invalid':
           post({ type: 'invalid', message: action.message });

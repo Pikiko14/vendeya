@@ -377,8 +377,16 @@ html[data-vy-preview] [data-vy-section][data-vy-selected] { outline-offset: -2px
   :root:not([data-motion='none']) .vy-header-float[data-scrolled] .vy-float-pill { transform: scale(0.975) translateY(-2px); }
 }
 /* La superposición es constante (sin saltos de diseño); solo cambian los colores al hacer scroll. */
-.vy-header-overlap { margin-bottom: -4rem; transition: background-color 0.35s, color 0.35s, border-color 0.35s, box-shadow 0.35s; }
-.vy-header-overlap + main > div > .vy-shell[data-section='hero']:first-child { padding-top: 4rem; }
+/*
+ * Cabecera superpuesta a la portada: el alto real va en --vy-hh (estimado en SSR por dispositivo con
+ * --vy-hh-m / --vy-hh-d desde el layout y luego medido en el cliente). La portada recibe ese relleno
+ * arriba para que el menú de categorías y el botón nunca tapen su texto; la portada "solo imagen" con
+ * cabecera encima (data-hero-bleed) deja la imagen debajo de la cabecera, como pidió el comercio.
+ */
+.vy-store { --vy-hh: var(--vy-hh-m, 65px); }
+@media (min-width: 768px) { .vy-store { --vy-hh: var(--vy-hh-d, 65px); } }
+.vy-header-overlap { margin-bottom: calc(-1 * var(--vy-hh, 4rem)); transition: background-color 0.35s, color 0.35s, border-color 0.35s, box-shadow 0.35s; }
+.vy-header-overlap + main > div > .vy-shell[data-section='hero']:first-child:not([data-hero-bleed]) { padding-top: var(--vy-hh, 4rem); }
 .vy-header-clear { background-color: transparent !important; background-image: none !important; border-color: transparent !important; box-shadow: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 .vy-header-clear[data-photo] { color: #fff; background-image: linear-gradient(to bottom, rgb(0 0 0 / 0.5), transparent) !important; }
 
@@ -517,10 +525,6 @@ html[data-vy-preview] [data-vy-section][data-vy-selected] { outline-offset: -2px
 }
 .vy-header-float .vy-float-pill.vy-pill-opaque { background-color: rgb(var(--c-bg)); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .vy-header-float .vy-float-pill.vy-pill-surface { background-color: rgb(var(--c-surface)); }
-.vy-header-overlap.vy-hh-sm { margin-bottom: -52px; }
-.vy-header-overlap.vy-hh-lg { margin-bottom: -76px; }
-.vy-header-overlap.vy-hh-sm + main > div > .vy-shell[data-section='hero']:first-child { padding-top: 52px; }
-.vy-header-overlap.vy-hh-lg + main > div > .vy-shell[data-section='hero']:first-child { padding-top: 76px; }
 .vy-search {
   display: flex;
   min-height: 40px;
@@ -552,3 +556,40 @@ html[data-vy-preview] [data-vy-section][data-vy-selected] { outline-offset: -2px
 .vy-nav-underline:hover::after, .vy-nav-underline[aria-current='page']::after { transform: scaleX(1); }
 /* Píldora flotante con color de marca: opaca (la translucidez aclararía el fondo y bajaría el contraste AA). */
 .vy-header-float .vy-float-pill:is(.vy-bg-primary, .vy-bg-accent, .vy-bg-dark) { background-color: rgb(var(--c-bg)); }
+
+/* ───── Titular del hero por tamaño (hero.titleSize) ───── */
+:is(.vy-title-sm, .vy-title-md, .vy-title-lg, .vy-title-xl) { font-family: var(--font-heading); font-weight: 700; text-wrap: balance; }
+.vy-title-sm { font-size: calc(clamp(1.75rem, 1.3rem + 1.6vw, 2.6rem) * var(--fs, 1)); line-height: 1.08; }
+.vy-title-md { font-size: calc(clamp(2.2rem, 1.4rem + 2.8vw, 3.8rem) * var(--fs, 1)); line-height: 1.02; }
+.vy-title-lg { font-size: calc(clamp(2.6rem, 1.2rem + 5.4vw, 6.5rem) * var(--fs, 1)); line-height: 0.96; }
+.vy-title-xl { font-size: calc(clamp(3rem, 0.6rem + 9vw, 9.5rem) * var(--fs, 1)); line-height: 0.92; }
+
+/* ───── Banner de imagen / carrusel (sin texto encima; ver utils/banner.ts) ───── */
+.vy-bn-media { position: relative; overflow: hidden; }
+.vy-bn-media img { display: block; width: 100%; height: auto; }
+.vy-bn-media[data-hm] { height: var(--vy-bh-m); }
+.vy-bn-media[data-hm] img { height: 100%; object-fit: var(--vy-fit, cover); object-position: var(--vy-pos, 50% 50%); }
+@media (min-width: 768px) {
+  .vy-bn-media[data-hm]:not([data-hd]) { height: auto; }
+  .vy-bn-media[data-hm]:not([data-hd]) img { height: auto; object-fit: fill; }
+  .vy-bn-media[data-hd] { height: var(--vy-bh-d); }
+  .vy-bn-media[data-hd] img { height: 100%; object-fit: var(--vy-fit, cover); object-position: var(--vy-pos, 50% 50%); }
+}
+.vy-bn-link:focus-visible { outline: 3px solid rgb(var(--c-primary)); outline-offset: -3px; }
+.vy-bn-track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+.vy-bn-track::-webkit-scrollbar { display: none; }
+.vy-bn-track > * { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
+@media (prefers-reduced-motion: no-preference) { :root:not([data-motion='none']) .vy-bn-track { scroll-behavior: smooth; } }
+.vy-bn-ctrl { display: inline-flex; height: 2.75rem; width: 2.75rem; align-items: center; justify-content: center; border-radius: 9999px; background: rgb(17 24 39 / 0.62); color: #fff; box-shadow: 0 2px 10px rgb(0 0 0 / 0.25); transition: background-color 0.2s; }
+.vy-bn-ctrl:hover { background: rgb(17 24 39 / 0.82); }
+.vy-bn-ctrl:focus-visible, .vy-bn-dot:focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 5px rgb(17 24 39 / 0.85); }
+.vy-bn-dots { display: inline-flex; align-items: center; gap: 0.25rem; border-radius: 9999px; background: rgb(17 24 39 / 0.55); padding: 0.125rem 0.375rem; }
+.vy-bn-dot { display: inline-flex; height: 1.75rem; min-width: 1.5rem; align-items: center; justify-content: center; border-radius: 9999px; }
+.vy-bn-dot > span { display: block; height: 0.5rem; width: 0.5rem; border-radius: 9999px; background: rgb(255 255 255 / 0.6); transition: width 0.25s, background-color 0.25s; }
+.vy-bn-dot[aria-current='true'] > span { width: 1.25rem; background: #fff; }
+
+/* ───── Imagen de fondo de una sección (style.bgMediaKey) con capa de contraste ───── */
+.vy-bgmedia { position: relative; isolation: isolate; }
+.vy-bgmedia-layer { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.vy-bgmedia-layer > img { height: 100%; width: 100%; object-fit: cover; }
+.vy-bgmedia-layer > span { position: absolute; inset: 0; }

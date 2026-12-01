@@ -14,6 +14,16 @@ import type { ProductList, StoreInfo, StoreSection } from '~/types/api';
  * (mesh / aurora / noise → BrandBackdrop). Nunca se anima al hacer scroll (LCP): solo una entrada
  * breve al cargar (.vy-intro, transform/opacity) que se desactiva con reduced motion / motion none.
  * Contenido editable: eyebrow (+ ícono), título, subtítulo, párrafo, botones y textos de las fichas.
+ *
+ * Opciones (section.hero, utils/hero.ts):
+ *  - hideText: SOLO la imagen (para banners que ya traen su texto): sin título visible, botones ni
+ *    fichas; la imagen va a todo lo ancho con alto natural (nunca se recorta) o, con `height`, recortada
+ *    con el punto focal. El h1 sigue existiendo para lectores de pantalla.
+ *  - textPosition (9 posiciones), height, titleSize, imagen móvil (<picture>) y punto focal.
+ *  - Contraste: con texto sobre foto se aplica la capa (overlayColor, negro por defecto) con una
+ *    opacidad mínima calculada para que el texto (blanco o casi negro según la capa) cumpla AA 4.5:1
+ *    sobre cualquier píxel de la imagen (siempre ≥ 45 %).
+ *  - headerMode: lo resuelve la cabecera (utils/visual.ts → headerOverlay).
  */
 const props = defineProps<{ section: StoreSection; store: StoreInfo }>();
 const theme = useStoreTheme();
@@ -23,6 +33,12 @@ const pattern = computed(() => theme.value.tokens.pattern);
 const variant = computed(() => sectionVariant(props.section));
 const modern = computed(() => isModernPattern(pattern.value));
 const media = computed(() => props.section.mediaUrl || null);
+const opts = computed(() => heroOptions(props.section.hero));
+const mediaMobile = computed(() => safeMediaUrl(props.section.mediaUrlMobile));
+const focal = computed(() => (opts.value.focalX !== undefined || opts.value.focalY !== undefined ? focalPosition(opts.value.focalX, opts.value.focalY) : null));
+/** Portada "solo imagen": nada de texto encima (la imagen del comercio ya trae el suyo). */
+const imageOnly = computed(() => !!opts.value.hideText);
+const isVideo = computed(() => !!media.value && /\.(mp4|webm)(\?|$)/i.test(media.value));
 const openState = computed(() => storeOpenState(props.store.locations));
 const title = computed(() => props.section.title || props.store.name);
 const mainZone = computed(() => props.store.zones[0]);
@@ -46,14 +62,31 @@ const bento = computed(() => variant.value === 'bento');
 const tileBg = computed(() => (props.section.background && props.section.background !== 'default' ? props.section.background : 'primary'));
 const shellSection = computed(() => ({ ...props.section, background: bento.value ? ('default' as const) : bg.value }));
 const brandBg = computed(() => (bg.value !== 'default' && bg.value !== 'surface') || !!props.section.style?.bg);
-const photo = computed(() => variant.value === 'image' && !!media.value);
+const photo = computed(() => !imageOnly.value && variant.value === 'image' && !!media.value);
+/** Capa de contraste sobre la foto (opacidad mínima AA) o, en "solo imagen", la que pidió el comercio. */
+const overlay = computed(() => heroOverlay(opts.value, !imageOnly.value));
+const photoLight = computed(() => photo.value && overlay.value.text === '#ffffff');
+const showOverlay = computed(() => (imageOnly.value ? overlay.value.opacity > 0 : photo.value));
+/** Posición del texto (gradient / image / centered). */
+const posClass = computed(() =>
+  opts.value.textPosition ? textPositionClass(opts.value.textPosition) : variant.value === 'centered' ? 'items-center justify-center text-center' : 'justify-end',
+);
+const pos = computed(() => opts.value.textPosition ?? (variant.value === 'centered' ? 'center' : undefined));
+const blockAlign = computed(() => {
+  const p = pos.value;
+  if (!p) return '';
+  return p.endsWith('right') ? 'ml-auto' : p === 'center' || p.endsWith('center') ? 'mx-auto' : '';
+});
+const heightClass = computed(() => (opts.value.height ? HERO_HEIGHT_CLASS[opts.value.height] : null));
+/** Clase del titular: el tamaño elegido o el de la variante. */
+const ts = (fallback: string) => (opts.value.titleSize ? TITLE_SIZE_CLASS[opts.value.titleSize] : fallback);
 
 const tall = computed(() =>
   template.value === 'boutique' ? 'min-h-[68svh] sm:min-h-[74svh]' : template.value === 'wholesale' ? 'min-h-[240px]' : 'min-h-[320px] sm:min-h-[420px]',
 );
-const titleSize = computed(() => (template.value === 'wholesale' ? 'text-3xl sm:text-5xl' : 'vy-display'));
-const chip = computed(() => (photo.value ? 'bg-black/35 text-white' : 'bg-ink/10'));
-const showChips = computed(() => template.value !== 'boutique');
+const titleSize = computed(() => ts(template.value === 'wholesale' ? 'text-3xl sm:text-5xl font-heading font-bold leading-[1.02]' : 'vy-display'));
+const chip = computed(() => (photoLight.value ? 'bg-black/35 text-white' : photo.value ? 'bg-white/45' : 'bg-ink/10'));
+const showChips = computed(() => template.value !== 'boutique' && !imageOnly.value);
 
 // Productos destacados para bento (celda de producto) y mesh (imágenes flotantes). Un fallo no rompe la portada.
 const slug = useStoreSlug();
@@ -85,9 +118,25 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
     class="relative isolate overflow-hidden"
     labelledby="hero-title"
     :data-variant="variant"
+    :data-hero-bleed="imageOnly && media ? '' : undefined"
   >
+    <!-- Solo imagen: sin texto encima (el banner del comercio ya trae el suyo) -->
+    <div v-if="imageOnly" class="relative" v-bind="pv.field('media')">
+      <h1 id="hero-title" class="sr-only">{{ title }}</h1>
+      <p v-if="section.subtitle" class="sr-only">{{ section.subtitle }}</p>
+      <div v-if="media" class="relative isolate w-full overflow-hidden" :class="opts.height && HERO_FIXED_HEIGHT_CLASS[opts.height]">
+        <SectionMedia v-if="opts.height || isVideo" :src="media" :src-mobile="mediaMobile" :position="focal" eager />
+        <picture v-else>
+          <source v-if="mediaMobile" media="(max-width: 767px)" :srcset="mediaMobile" />
+          <img :src="media" alt="" width="1600" height="700" class="block h-auto w-full" loading="eager" fetchpriority="high" decoding="async" />
+        </picture>
+        <div v-if="showOverlay" class="pointer-events-none absolute inset-0" :style="{ backgroundColor: overlay.color, opacity: overlay.opacity }" aria-hidden="true" />
+      </div>
+      <p v-else-if="pv.on.value" class="wrap py-16 text-center text-sm text-muted">Portada solo imagen: sube una imagen para mostrarla aquí.</p>
+    </div>
+
     <!-- Fondo de vanguardia (mesh / aurora / noise) -->
-    <div v-if="brandBg && !photo && modern && (variant === 'gradient' || variant === 'centered' || variant === 'image')" class="absolute inset-0 -z-10">
+    <div v-else-if="brandBg && !photo && modern && (variant === 'gradient' || variant === 'centered' || variant === 'image')" class="absolute inset-0 -z-10">
       <BrandBackdrop :pattern="pattern" />
     </div>
     <!-- Fondo decorativo (variantes con color) -->
@@ -99,42 +148,39 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
       <span v-if="variant === 'image'" class="absolute -bottom-10 right-2 select-none font-heading text-[11rem] font-bold leading-none opacity-[.06] sm:text-[18rem]">{{ initials(store.name) }}</span>
     </div>
 
-    <!-- Imagen a todo lo ancho -->
+    <!-- Imagen a todo lo ancho + capa de contraste (opacidad mínima AA con texto encima) -->
     <template v-if="photo">
-      <div class="vy-parallax absolute inset-0 -z-10"><SectionMedia :src="media!" eager /></div>
-      <div class="absolute inset-0 -z-10 bg-gradient-to-t from-black/75 via-black/35 to-black/5" aria-hidden="true" />
+      <div class="vy-parallax absolute inset-0 -z-10" v-bind="pv.field('media')"><SectionMedia :src="media!" :src-mobile="mediaMobile" :position="focal" eager /></div>
+      <div class="absolute inset-0 -z-10" :style="{ backgroundColor: overlay.color, opacity: overlay.opacity }" aria-hidden="true" />
     </template>
 
+    <template v-if="!imageOnly">
     <!-- gradient / image / centered -->
     <div
       v-if="variant === 'gradient' || variant === 'image' || variant === 'centered'"
       class="wrap vy-head vy-intro relative flex flex-col"
       :class="[
-        variant === 'image' ? 'min-h-[70svh] justify-end pb-12 pt-24 sm:min-h-[78svh] sm:pb-16' : tall,
-        variant === 'centered' ? 'items-center justify-center py-16 text-center sm:py-24' : variant === 'gradient' ? 'justify-end py-10 sm:py-16' : '',
-        photo && 'text-white',
+        heightClass ?? (variant === 'image' ? 'min-h-[70svh] sm:min-h-[78svh]' : tall),
+        variant === 'image' ? 'pb-12 pt-24 sm:pb-16' : variant === 'centered' ? 'py-16 sm:py-24' : 'py-10 sm:py-16',
+        posClass,
       ]"
+      :style="photo ? { color: overlay.text } : undefined"
     >
-      <p class="vy-eyebrow mb-4 inline-flex items-center gap-2 opacity-85" v-bind="pv.field('eyebrow')"><StoreIcon :name="section.icon" class="h-4 w-4" />{{ eyebrow }}</p>
-      <h1
-        id="hero-title"
-        class="max-w-5xl !text-current"
-        :class="[titleSize, template === 'wholesale' && 'font-heading font-bold leading-[1.02]']"
-        v-bind="pv.field('title')"
-      >
+      <p class="vy-eyebrow mb-4 inline-flex items-center gap-2" :class="!photo && 'opacity-85'" v-bind="pv.field('eyebrow')"><StoreIcon :name="section.icon" class="h-4 w-4" />{{ eyebrow }}</p>
+      <h1 id="hero-title" class="max-w-5xl !text-current" :class="titleSize" v-bind="pv.field('title')">
         {{ title }}
       </h1>
-      <p v-if="section.subtitle" class="vy-sub mt-4 max-w-xl text-base opacity-90 sm:text-lg" :class="variant === 'centered' && 'mx-auto'" v-bind="pv.field('subtitle')">{{ section.subtitle }}</p>
-      <p v-if="section.body" class="vy-body mt-3 max-w-xl whitespace-pre-line text-sm opacity-85 sm:text-base" :class="variant === 'centered' && 'mx-auto'" v-bind="pv.field('body')">{{ section.body }}</p>
+      <p v-if="section.subtitle" class="vy-sub mt-4 max-w-xl text-base sm:text-lg" :class="[blockAlign, !photo && 'opacity-90']" v-bind="pv.field('subtitle')">{{ section.subtitle }}</p>
+      <p v-if="section.body" class="vy-body mt-3 max-w-xl whitespace-pre-line text-sm sm:text-base" :class="[blockAlign, !photo && 'opacity-85']" v-bind="pv.field('body')">{{ section.body }}</p>
       <SectionButtons
         :section="section"
         :store="store"
         :legacy-label="cta"
         :legacy-trailing="ArrowDown"
         legacy-class="shadow-lg"
-        :on-photo="photo"
+        :on-photo="photoLight"
         class="mt-7"
-        :class="variant === 'centered' && 'justify-center'"
+        :class="buttonsAlignClass(pos)"
       >
         <template v-if="showChips">
           <span v-if="openState" class="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-sm font-medium backdrop-blur" :class="chip">
@@ -161,7 +207,7 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
           <div class="absolute inset-0 -z-10"><BrandBackdrop :pattern="pattern" :force="modern ? null : 'mesh'" /></div>
           <div class="vy-intro">
             <p class="vy-eyebrow mb-4 inline-flex items-center gap-2 opacity-90" v-bind="pv.field('eyebrow')"><StoreIcon :name="section.icon" class="h-4 w-4" />{{ eyebrow }}</p>
-            <h1 id="hero-title" class="vy-display-md !text-current" v-bind="pv.field('title')">{{ title }}</h1>
+            <h1 id="hero-title" class="!text-current" :class="ts('vy-display-md')" v-bind="pv.field('title')">{{ title }}</h1>
             <p v-if="section.subtitle" class="vy-sub mt-4 max-w-md text-base opacity-90 sm:text-lg" v-bind="pv.field('subtitle')">{{ section.subtitle }}</p>
             <p v-if="section.body" class="vy-body mt-3 max-w-md whitespace-pre-line text-sm opacity-85 sm:text-base" v-bind="pv.field('body')">{{ section.body }}</p>
             <SectionButtons :section="section" :store="store" :legacy-label="cta" :legacy-trailing="ArrowRight" class="mt-7" />
@@ -172,7 +218,7 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
           :class="[!media && sectionBgClass(tileBg === 'dark' ? 'accent' : 'dark'), !(pick || rootCategories.length || hasStatus) && 'md:row-span-2']"
           v-bind="pv.field('media')"
         >
-          <SectionMedia v-if="media" :src="media" eager sizes="(max-width: 768px) 100vw, 50vw" class="vy-zoom absolute inset-0" />
+          <SectionMedia v-if="media" :src="media" :src-mobile="mediaMobile" :position="focal" eager sizes="(max-width: 768px) 100vw, 50vw" class="vy-zoom absolute inset-0" />
           <div v-else class="absolute inset-0" aria-hidden="true">
             <BrandBackdrop :pattern="pattern === 'noise' ? 'noise' : 'aurora'" force="aurora" />
             <span class="absolute inset-0 flex items-center justify-center font-heading text-8xl font-bold tracking-tighter opacity-90 sm:text-9xl">{{ initials(store.name) }}</span>
@@ -239,7 +285,7 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
       <div class="wrap grid min-h-[72svh] items-center gap-10 py-14 sm:py-20 lg:grid-cols-12">
         <div class="vy-head vy-intro relative z-10" :class="floaters.length || media ? 'lg:col-span-7' : 'lg:col-span-12'">
           <p class="vy-eyebrow mb-5 inline-flex items-center gap-2 rounded-full bg-ink/10 px-3 py-1.5" v-bind="pv.field('eyebrow')"><StoreIcon :name="section.icon" class="h-4 w-4" />{{ eyebrow }}</p>
-          <h1 id="hero-title" class="!text-current" :class="floaters.length || media ? 'vy-display' : 'vy-display-xl'" v-bind="pv.field('title')">{{ title }}</h1>
+          <h1 id="hero-title" class="!text-current" :class="ts(floaters.length || media ? 'vy-display' : 'vy-display-xl')" v-bind="pv.field('title')">{{ title }}</h1>
           <p v-if="section.subtitle" class="vy-sub mt-8 max-w-xl text-lg opacity-90 sm:text-xl" v-bind="pv.field('subtitle')">{{ section.subtitle }}</p>
           <p v-if="section.body" class="vy-body mt-3 max-w-xl whitespace-pre-line opacity-85" v-bind="pv.field('body')">{{ section.body }}</p>
           <SectionButtons :section="section" :store="store" :legacy-label="cta" :legacy-trailing="ArrowRight" legacy-class="shadow-lg" class="mt-8">
@@ -250,11 +296,11 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
           </SectionButtons>
         </div>
         <div v-if="media" class="vy-img relative aspect-[4/3] overflow-hidden rounded-theme-lg lg:hidden" v-bind="pv.field('media')">
-          <SectionMedia :src="media" eager sizes="100vw" />
+          <SectionMedia :src="media" :src-mobile="mediaMobile" :position="focal" eager sizes="100vw" />
         </div>
         <div v-if="floaters.length || media" class="relative hidden aspect-square lg:col-span-5 lg:block">
           <div v-if="media" class="vy-float vy-img absolute left-[10%] top-[10%] w-[62%] overflow-hidden rounded-theme-lg shadow-2xl" style="--vy-rot: -2deg" v-bind="pv.field('media')">
-            <div class="aspect-[4/5]"><SectionMedia :src="media" eager sizes="30vw" /></div>
+            <div class="aspect-[4/5]"><SectionMedia :src="media" :position="focal" eager sizes="30vw" /></div>
           </div>
           <NuxtLink
             v-for="(p, i) in floaters"
@@ -296,7 +342,7 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
           </SectionButtons>
         </div>
         <div v-if="media" class="vy-img relative aspect-[4/3] overflow-hidden rounded-theme-lg md:col-span-5" v-bind="pv.field('media')">
-          <SectionMedia :src="media" eager sizes="(max-width: 768px) 100vw, 40vw" />
+          <SectionMedia :src="media" :src-mobile="mediaMobile" :position="focal" eager sizes="(max-width: 768px) 100vw, 40vw" />
         </div>
       </div>
     </div>
@@ -305,7 +351,7 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
     <div v-else-if="variant === 'split'" class="wrap grid items-center gap-8 py-10 sm:py-14 md:grid-cols-2 md:gap-12 lg:py-20">
       <div class="vy-head vy-intro">
         <p class="vy-eyebrow mb-4 inline-flex items-center gap-2 text-primary-text" v-bind="pv.field('eyebrow')"><StoreIcon :name="section.icon" class="h-4 w-4" />{{ eyebrow }}</p>
-        <h1 id="hero-title" :class="template === 'wholesale' ? 'font-heading text-3xl font-bold leading-[1.05] sm:text-5xl' : 'vy-display-md'" v-bind="pv.field('title')">{{ title }}</h1>
+        <h1 id="hero-title" :class="ts(template === 'wholesale' ? 'font-heading text-3xl font-bold leading-[1.05] sm:text-5xl' : 'vy-display-md')" v-bind="pv.field('title')">{{ title }}</h1>
         <p v-if="section.subtitle" class="vy-sub mt-4 max-w-lg text-base text-muted sm:text-lg" v-bind="pv.field('subtitle')">{{ section.subtitle }}</p>
         <p v-if="section.body" class="vy-body mt-3 max-w-lg whitespace-pre-line text-muted" v-bind="pv.field('body')">{{ section.body }}</p>
         <SectionButtons :section="section" :store="store" :legacy-label="cta" :legacy-trailing="ArrowRight" class="mt-7">
@@ -320,7 +366,7 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
         :class="!media && sectionBgClass(bg === 'primary' ? 'dark' : 'primary')"
         v-bind="pv.field('media')"
       >
-        <SectionMedia v-if="media" :src="media" eager sizes="(max-width: 768px) 100vw, 50vw" />
+        <SectionMedia v-if="media" :src="media" :src-mobile="mediaMobile" :position="focal" eager sizes="(max-width: 768px) 100vw, 50vw" />
         <div v-else class="absolute inset-0" aria-hidden="true">
           <div class="absolute inset-0 opacity-[.14]"><DecorPattern :pattern="pattern === 'none' ? 'circles' : pattern" :scale="1.4" /></div>
           <div class="absolute -right-10 -top-10 h-56 w-56 rounded-full bg-accent/70" />
@@ -334,7 +380,7 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
     <div v-else-if="variant === 'minimal'" class="wrap border-b border-line py-12 sm:py-20">
       <div class="vy-head vy-intro">
         <p class="vy-eyebrow mb-5 inline-flex items-center gap-2 text-muted" v-bind="pv.field('eyebrow')"><StoreIcon :name="section.icon" class="h-4 w-4" />{{ eyebrow }}</p>
-        <h1 id="hero-title" class="vy-display max-w-5xl font-semibold" v-bind="pv.field('title')">{{ title }}</h1>
+        <h1 id="hero-title" class="max-w-5xl font-semibold" :class="ts('vy-display')" v-bind="pv.field('title')">{{ title }}</h1>
       </div>
       <div class="vy-head mt-6 flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
         <div v-if="section.subtitle || section.body">
@@ -343,7 +389,7 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
         </div>
         <SectionButtons :section="section" :store="store" :legacy-label="cta" :legacy-trailing="ArrowRight" class="shrink-0 self-start sm:self-auto" />
       </div>
-      <div v-if="media" class="vy-img mt-10 aspect-[16/9] overflow-hidden rounded-theme-lg sm:aspect-[21/9]" v-bind="pv.field('media')"><SectionMedia :src="media" eager /></div>
+      <div v-if="media" class="vy-img mt-10 aspect-[16/9] overflow-hidden rounded-theme-lg sm:aspect-[21/9]" v-bind="pv.field('media')"><SectionMedia :src="media" :src-mobile="mediaMobile" :position="focal" eager /></div>
     </div>
 
     <!-- editorial -->
@@ -354,13 +400,13 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
       </div>
       <div class="grid items-end gap-8 md:grid-cols-12 md:gap-10">
         <div class="vy-head vy-intro md:col-span-7">
-          <h1 id="hero-title" class="vy-display font-semibold" v-bind="pv.field('title')">{{ title }}</h1>
+          <h1 id="hero-title" class="font-semibold" :class="ts('vy-display')" v-bind="pv.field('title')">{{ title }}</h1>
           <p v-if="section.subtitle" class="vy-sub mt-6 max-w-md text-base leading-relaxed text-muted sm:text-lg" v-bind="pv.field('subtitle')">{{ section.subtitle }}</p>
           <p v-if="section.body" class="vy-body mt-3 max-w-md whitespace-pre-line leading-relaxed text-muted" v-bind="pv.field('body')">{{ section.body }}</p>
           <SectionButtons :section="section" :store="store" :legacy-label="cta" legacy-variant="link" :legacy-trailing="ArrowRight" class="mt-8" />
         </div>
         <div class="vy-img relative aspect-[4/3] overflow-hidden rounded-theme sm:aspect-[3/4] md:col-span-5" :class="!media && 'bg-surface'" v-bind="pv.field('media')">
-          <SectionMedia v-if="media" :src="media" eager sizes="(max-width: 768px) 100vw, 40vw" />
+          <SectionMedia v-if="media" :src="media" :src-mobile="mediaMobile" :position="focal" eager sizes="(max-width: 768px) 100vw, 40vw" />
           <div v-else class="absolute inset-0" aria-hidden="true">
             <div class="absolute inset-0 text-primary-text opacity-[.10]"><DecorPattern :pattern="pattern === 'none' ? 'grid' : pattern" /></div>
             <div class="absolute inset-6 border border-ink/20" />
@@ -370,5 +416,6 @@ const marqueeReps = computed(() => (title.value.length < 12 ? 4 : title.value.le
         </div>
       </div>
     </div>
+    </template>
   </SectionShell>
 </template>

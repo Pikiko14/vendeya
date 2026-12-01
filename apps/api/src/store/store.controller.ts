@@ -95,6 +95,23 @@ export class StoreController {
     return this.store.discardDraft();
   }
 
+  /** Valida el CSS personalizado (errores por línea). Pro y Distribuidor. */
+  @Roles('OWNER', 'ADMIN')
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @Post('store/custom-css/validate')
+  @HttpCode(200)
+  validateCss(@Body() body: Record<string, unknown>) {
+    return this.store.checkCss(body?.source);
+  }
+
+  /** Interruptor rápido del CSS publicado (desactivar no requiere plan). */
+  @Roles('OWNER', 'ADMIN')
+  @Put('store/custom-css/enabled')
+  setCssEnabled(@Body() body: Record<string, unknown>) {
+    if (typeof body?.enabled !== 'boolean') throw new BadRequestException('enabled debe ser true o false');
+    return this.store.setCssEnabled(body.enabled);
+  }
+
   @Roles('OWNER', 'ADMIN')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('store/design/publish')

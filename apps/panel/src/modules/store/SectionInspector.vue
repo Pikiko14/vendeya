@@ -1,17 +1,14 @@
 <script setup lang="ts">
 import {
-  ALIGNS,
-  PADDINGS,
   SECTION_BACKGROUNDS,
   SECTION_VARIANTS,
   sectionVariant,
-  WIDTHS,
   type Palette,
   type SectionBackground,
   type SectionStyle,
   type ThemeTokens,
 } from '@vendeya/shared';
-import { Copy, ImagePlus, RotateCcw, Trash2, Wand2 } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, RotateCcw, Sparkles, Trash2, Wand2 } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import Alert from '@/components/ui/Alert.vue';
 import Button from '@/components/ui/Button.vue';
@@ -20,17 +17,29 @@ import Input from '@/components/ui/Input.vue';
 import Switch from '@/components/ui/Switch.vue';
 import Tabs from '@/components/ui/Tabs.vue';
 import Textarea from '@/components/ui/Textarea.vue';
-import { notifyError } from '@/lib/notify';
 import { cn } from '@/lib/utils';
-import { toast } from '@/stores/toast';
-import { BACKGROUND_LABELS, cleanStyle, SECTION_LABELS, storeApi, VARIANT_DESCRIPTIONS, VARIANT_LABELS, type EditableSection, type SectionVariantName } from './api';
+import { BACKGROUND_LABELS, SECTION_LABELS, VARIANT_DESCRIPTIONS, VARIANT_LABELS, type EditableSection, type SectionVariantName } from './api';
+import BannerEditor from './BannerEditor.vue';
 import ButtonsEditor from './ButtonsEditor.vue';
 import ColorInput from './ColorInput.vue';
-import { contrastInfo, convertCtaToButtons, effectiveText, sectionTextKeys, setSectionText, templateHasSection, type InspectorTab } from './editor';
+import {
+  contrastInfo,
+  convertCtaToButtons,
+  effectiveText,
+  isWideImage,
+  sectionTextKeys,
+  setSectionStyle,
+  setSectionText,
+  templateHasSection,
+  type InspectorTab,
+} from './editor';
+import HeroOptions from './HeroOptions.vue';
 import IconPicker from './IconPicker.vue';
 import ItemsEditor from './ItemsEditor.vue';
 import { paletteFor } from './look';
+import MediaUpload from './MediaUpload.vue';
 import ShapeEditor from './ShapeEditor.vue';
+import SpacingBackground from './SpacingBackground.vue';
 import TextOverrides from './TextOverrides.vue';
 import VariantGlyph from './VariantGlyph.vue';
 
@@ -41,8 +50,11 @@ const props = defineProps<{
   palette: Palette;
   errors: Record<string, string>;
   categories: { name: string; slug: string }[];
+  /** Posición de la sección (para los botones subir/bajar). */
+  index?: number;
+  total?: number;
 }>();
-const emit = defineEmits<{ duplicate: []; remove: []; reset: [] }>();
+const emit = defineEmits<{ duplicate: []; remove: []; reset: []; move: [dir: -1 | 1] }>();
 const tab = defineModel<InspectorTab>('tab', { default: 'content' });
 
 const s = computed(() => props.section);
@@ -56,35 +68,32 @@ const sub = (prefix: string) =>
 const fid = (k: string) => `si-${k}-${s.value.id}`;
 
 // ── Contenido ──
-const showBody = computed(() => !has('announcement', 'products'));
-const showEyebrow = computed(() => !has('announcement'));
-const showButtons = computed(() => !has('products'));
+const isBanner = computed(() => has('imageBanner'));
+const textHidden = computed(() => has('hero') && !!s.value.hero?.hideText);
+const showText = computed(() => !isBanner.value);
+const showBody = computed(() => !has('announcement', 'products', 'imageBanner'));
+const showEyebrow = computed(() => !has('announcement', 'imageBanner'));
+const showButtons = computed(() => !has('products', 'imageBanner'));
 const hasItems = computed(() => has('benefits', 'gallery', 'brands', 'testimonials', 'faq'));
 const hasImage = computed(() => has('hero', 'banner'));
 const textKeys = computed(() => sectionTextKeys(s.value.type));
 const titleLabel = computed(() => (s.value.type === 'announcement' ? 'Texto del anuncio' : 'Título'));
 
-const uploading = ref(false);
-async function uploadMain(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = '';
-  if (!file) return;
-  if (file.size > 5 * 1024 * 1024) return toast.error('La imagen supera 5 MB');
-  uploading.value = true;
-  try {
-    const r = await storeApi.media(file);
-    s.value.mediaKey = r.key;
-    s.value.mediaUrl = r.url;
-  } catch (err) {
-    notifyError(err, 'No se pudo subir la imagen');
-  } finally {
-    uploading.value = false;
-  }
+/** Sugerencia de «mostrar solo la imagen» cuando se sube una imagen ancha (tipo banner) a la portada. */
+const suggestImageOnly = ref(false);
+function onMainUploaded(m: { key: string; url: string; width: number; height: number }) {
+  s.value.mediaKey = m.key;
+  s.value.mediaUrl = m.url;
+  suggestImageOnly.value = s.value.type === 'hero' && !s.value.hero?.hideText && isWideImage(m.width, m.height);
 }
 function clearMain() {
   delete s.value.mediaKey;
   s.value.mediaUrl = null;
+  suggestImageOnly.value = false;
+}
+function applyImageOnly() {
+  s.value.hero = { ...(s.value.hero ?? {}), hideText: true };
+  suggestImageOnly.value = false;
 }
 const endsAtLocal = computed(() => (s.value.endsAt ? new Date(new Date(s.value.endsAt).getTime() - 5 * 3_600_000).toISOString().slice(0, 16) : ''));
 function setEndsAt(v: string | number | null | undefined) {
@@ -97,12 +106,7 @@ const variants = computed(() => SECTION_VARIANTS[s.value.type] as readonly Secti
 const currentVariant = computed(() => sectionVariant(s.value));
 const st = computed<SectionStyle>(() => s.value.style ?? {});
 function setStyle<K extends keyof SectionStyle>(k: K, v: SectionStyle[K] | undefined) {
-  const next = { ...(s.value.style ?? {}) } as SectionStyle;
-  if (v === undefined) delete next[k];
-  else next[k] = v;
-  const clean = cleanStyle(next);
-  if (clean) s.value.style = clean;
-  else delete s.value.style;
+  setSectionStyle(s.value, k, v);
 }
 const custom = computed(() => !!st.value.bg);
 const swatches = computed(() =>
@@ -130,10 +134,7 @@ const previewBg = computed(() =>
   st.value.bg ? (st.value.gradientTo ? `linear-gradient(${st.value.gradientAngle ?? 135}deg, ${st.value.bg}, ${st.value.gradientTo})` : st.value.bg) : undefined,
 );
 
-const PADDING_LABELS = { none: 'Sin', sm: 'S', md: 'M', lg: 'L', xl: 'XL' } as const;
-const ALIGN_LABELS = { left: 'Izquierda', center: 'Centro' } as const;
-const WIDTH_LABELS = { narrow: 'Angosto', normal: 'Normal', wide: 'Ancho', full: 'Completo' } as const;
-const showCols = computed(() => !has('announcement', 'hero', 'whatsapp', 'banner'));
+const showCols = computed(() => !has('announcement', 'hero', 'whatsapp', 'banner', 'imageBanner'));
 
 // ── Avanzado ──
 const canReset = computed(() => templateHasSection(s.value.type, props.tokens));
@@ -142,6 +143,18 @@ const errorList = computed(() => Object.entries(props.errors));
 
 <template>
   <div class="space-y-4">
+    <!-- Acciones rápidas de la sección -->
+    <div class="flex flex-wrap items-center gap-1 rounded-lg bg-muted/50 p-1" role="toolbar" aria-label="Acciones de la sección">
+      <Button variant="ghost" size="icon-sm" :disabled="index === undefined || index <= 0" aria-label="Subir sección" title="Subir sección" @click="emit('move', -1)"><ArrowUp class="h-4 w-4" /></Button>
+      <Button variant="ghost" size="icon-sm" :disabled="index === undefined || total === undefined || index >= total - 1" aria-label="Bajar sección" title="Bajar sección" @click="emit('move', 1)"><ArrowDown class="h-4 w-4" /></Button>
+      <Button variant="ghost" size="icon-sm" aria-label="Duplicar sección" title="Duplicar sección" @click="emit('duplicate')"><Copy class="h-4 w-4" /></Button>
+      <Button variant="ghost" size="icon-sm" :aria-label="s.enabled ? 'Ocultar sección' : 'Mostrar sección'" :title="s.enabled ? 'Ocultar sección' : 'Mostrar sección'" :aria-pressed="!s.enabled" @click="s.enabled = !s.enabled">
+        <Eye v-if="s.enabled" class="h-4 w-4" /><EyeOff v-else class="h-4 w-4" />
+      </Button>
+      <span class="flex-1" />
+      <Button variant="ghost" size="icon-sm" class="text-danger" aria-label="Eliminar sección" title="Eliminar sección" @click="emit('remove')"><Trash2 class="h-4 w-4" /></Button>
+    </div>
+
     <Tabs
       v-model="tab"
       label="Opciones de la sección"
@@ -158,6 +171,24 @@ const errorList = computed(() => Object.entries(props.errors));
 
     <!-- ─────────── Contenido ─────────── -->
     <div v-show="tab === 'content'" class="space-y-4">
+      <BannerEditor v-if="isBanner" :section="s" :categories="categories" :errors="sub('slides')" />
+
+      <!-- Portada: imagen primero, con el interruptor de «solo imagen» a la mano -->
+      <div v-if="has('hero')" class="space-y-3" data-field="media">
+        <p class="text-[13px] font-medium text-fg">Imagen de portada</p>
+        <MediaUpload :url="s.mediaUrl" :has-key="!!s.mediaKey" label="Imagen de portada" removable @uploaded="onMainUploaded" @remove="clearMain" />
+        <p class="text-xs text-fg-muted">JPG, PNG o WebP de hasta 5 MB. La optimizamos y quitamos los metadatos.</p>
+        <Alert v-if="suggestImageOnly" variant="info" class="text-xs">
+          <p>Tu imagen es ancha, como un banner. Si ya trae texto, muéstrala sola para que el título y los botones no la tapen.</p>
+          <Button size="sm" variant="outline" class="mt-2" @click="applyImageOnly"><Sparkles class="h-4 w-4" /> Mostrar solo la imagen</Button>
+        </Alert>
+        <HeroOptions :section="s" part="media" :errors="errors" />
+      </div>
+
+      <p v-if="textHidden" class="rounded-lg bg-muted/60 p-2.5 text-xs text-fg-muted">
+        Los textos y botones están ocultos en tu tienda. Los conservamos por si vuelves a mostrarlos.
+      </p>
+      <div v-if="showText" :class="cn('space-y-4', textHidden && 'opacity-50')">
       <FormField v-if="showEyebrow" label="Etiqueta superior" :for="fid('eyebrow')" :error="errors.eyebrow" hint="Texto pequeño sobre el título (opcional).">
         <Input :id="fid('eyebrow')" v-model="s.eyebrow" data-field="eyebrow" maxlength="60" :invalid="!!errors.eyebrow" />
       </FormField>
@@ -180,16 +211,9 @@ const errorList = computed(() => Object.entries(props.errors));
         <Input :id="fid('end')" :model-value="endsAtLocal" data-field="endsAt" type="datetime-local" @update:model-value="setEndsAt" />
       </FormField>
 
-      <div v-if="hasImage" data-field="media">
-        <p class="mb-1.5 text-[13px] font-medium text-fg">{{ s.type === 'hero' ? 'Imagen de portada' : 'Imagen del banner' }}</p>
-        <div class="flex items-center gap-3">
-          <img v-if="s.mediaUrl" :src="s.mediaUrl" alt="Imagen de la sección" class="h-14 w-24 rounded-lg object-cover" />
-          <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted">
-            <ImagePlus class="h-4 w-4" aria-hidden="true" />{{ uploading ? 'Subiendo…' : s.mediaUrl || s.mediaKey ? 'Cambiar' : 'Subir imagen' }}
-            <input type="file" accept="image/jpeg,image/png,image/webp" class="sr-only" :disabled="uploading" @change="uploadMain" />
-          </label>
-          <button v-if="s.mediaKey" type="button" class="text-sm text-danger hover:underline" @click="clearMain">Quitar</button>
-        </div>
+      <div v-if="hasImage && !has('hero')" data-field="media">
+        <p class="mb-1.5 text-[13px] font-medium text-fg">Imagen del banner</p>
+        <MediaUpload :url="s.mediaUrl" :has-key="!!s.mediaKey" label="Imagen del banner" removable @uploaded="onMainUploaded" @remove="clearMain" />
         <p class="mt-1 text-xs text-fg-muted">JPG, PNG o WebP de hasta 5 MB. La optimizamos y quitamos los metadatos.</p>
       </div>
 
@@ -209,6 +233,8 @@ const errorList = computed(() => Object.entries(props.errors));
         <h3 class="text-[13px] font-medium text-fg">Elementos</h3>
         <ItemsEditor :section="s" :errors="sub('items')" />
       </section>
+
+      </div>
 
       <section v-if="textKeys.length" class="space-y-2">
         <h3 class="text-[13px] font-medium text-fg">Textos internos</h3>
@@ -238,8 +264,12 @@ const errorList = computed(() => Object.entries(props.errors));
         <p class="mt-1.5 text-xs text-fg-muted">{{ VARIANT_DESCRIPTIONS[currentVariant as SectionVariantName] }}</p>
       </fieldset>
 
+      <HeroOptions v-if="has('hero')" :section="s" part="layout" :errors="errors" />
+
+      <SpacingBackground :section="s" :errors="errors" :show-align="!isBanner" :show-bg-image="!has('products', 'announcement')">
+        <template #color>
       <fieldset v-if="s.type !== 'products'" class="space-y-3" data-field="style.bg">
-        <legend class="mb-1.5 text-[13px] font-medium text-fg">Fondo y colores</legend>
+        <legend class="mb-1.5 text-xs font-medium text-fg">Color de fondo</legend>
         <div class="inline-flex rounded-lg bg-muted p-0.5" role="radiogroup" aria-label="Tipo de fondo">
           <button type="button" role="radio" :aria-checked="!custom" :class="cn('rounded-md px-2.5 py-1 text-xs', !custom ? 'bg-surface font-medium text-fg shadow-sm' : 'text-fg-muted')" @click="usePreset(currentBg)">Predefinido</button>
           <button type="button" role="radio" :aria-checked="custom" :class="cn('rounded-md px-2.5 py-1 text-xs', custom ? 'bg-surface font-medium text-fg shadow-sm' : 'text-fg-muted')" @click="!custom && useCustom()">Personalizado</button>
@@ -290,32 +320,12 @@ const errorList = computed(() => Object.entries(props.errors));
         </div>
       </fieldset>
 
-      <fieldset class="space-y-3">
-        <legend class="mb-1.5 text-[13px] font-medium text-fg">Espaciado y distribución</legend>
-        <div>
-          <p class="mb-1 text-xs text-fg">Espacio vertical</p>
-          <div class="inline-flex rounded-lg bg-muted p-0.5" role="radiogroup" aria-label="Espacio vertical" data-field="style.paddingY">
-            <button type="button" role="radio" :aria-checked="!st.paddingY" :class="cn('rounded-md px-2 py-1 text-xs', !st.paddingY ? 'bg-surface font-medium text-fg shadow-sm' : 'text-fg-muted')" @click="setStyle('paddingY', undefined)">Auto</button>
-            <button v-for="p in PADDINGS" :key="p" type="button" role="radio" :aria-checked="st.paddingY === p" :class="cn('rounded-md px-2 py-1 text-xs', st.paddingY === p ? 'bg-surface font-medium text-fg shadow-sm' : 'text-fg-muted')" @click="setStyle('paddingY', p)">{{ PADDING_LABELS[p] }}</button>
-          </div>
-        </div>
-        <div class="flex flex-wrap gap-4">
-          <div>
-            <p class="mb-1 text-xs text-fg">Alineación</p>
-            <div class="inline-flex rounded-lg bg-muted p-0.5" role="radiogroup" aria-label="Alineación" data-field="style.align">
-              <button type="button" role="radio" :aria-checked="!st.align" :class="cn('rounded-md px-2 py-1 text-xs', !st.align ? 'bg-surface font-medium text-fg shadow-sm' : 'text-fg-muted')" @click="setStyle('align', undefined)">Auto</button>
-              <button v-for="a in ALIGNS" :key="a" type="button" role="radio" :aria-checked="st.align === a" :class="cn('rounded-md px-2 py-1 text-xs', st.align === a ? 'bg-surface font-medium text-fg shadow-sm' : 'text-fg-muted')" @click="setStyle('align', a)">{{ ALIGN_LABELS[a] }}</button>
-            </div>
-          </div>
-          <div>
-            <p class="mb-1 text-xs text-fg">Ancho</p>
-            <div class="inline-flex rounded-lg bg-muted p-0.5" role="radiogroup" aria-label="Ancho del contenido" data-field="style.width">
-              <button type="button" role="radio" :aria-checked="!st.width" :class="cn('rounded-md px-2 py-1 text-xs', !st.width ? 'bg-surface font-medium text-fg shadow-sm' : 'text-fg-muted')" @click="setStyle('width', undefined)">Auto</button>
-              <button v-for="w in WIDTHS" :key="w" type="button" role="radio" :aria-checked="st.width === w" :class="cn('rounded-md px-2 py-1 text-xs', st.width === w ? 'bg-surface font-medium text-fg shadow-sm' : 'text-fg-muted')" @click="setStyle('width', w)">{{ WIDTH_LABELS[w] }}</button>
-            </div>
-          </div>
-        </div>
-        <div v-if="showCols" class="grid grid-cols-2 gap-2">
+        </template>
+      </SpacingBackground>
+
+      <fieldset v-if="showCols" class="space-y-3">
+        <legend class="mb-1.5 text-[13px] font-medium text-fg">Columnas</legend>
+        <div class="grid grid-cols-2 gap-2">
           <div>
             <label :for="fid('cd')" class="mb-1 block text-xs text-fg">Columnas en computador</label>
             <select :id="fid('cd')" class="h-9 w-full rounded-lg border border-border bg-surface px-2 text-xs text-fg" :value="st.colsDesktop ?? ''" @change="setStyle('colsDesktop', Number(($event.target as HTMLSelectElement).value) || undefined)">
@@ -336,7 +346,7 @@ const errorList = computed(() => Object.entries(props.errors));
       <fieldset class="space-y-2">
         <legend class="mb-1.5 text-[13px] font-medium text-fg">Forma (solo en esta sección)</legend>
         <ShapeEditor :model-value="st.container" label="Contenedor de la sección" kind="container" :palette="palette" :base-radius="0" :errors="sub('style.container')" data-field="style.container" @update:model-value="setStyle('container', $event)" />
-        <ShapeEditor :model-value="st.card" label="Tarjetas" kind="card" :palette="palette" :base-radius="tokens.radius" :errors="sub('style.card')" data-field="style.card" @update:model-value="setStyle('card', $event)" />
+        <ShapeEditor v-if="!isBanner" :model-value="st.card" label="Tarjetas" kind="card" :palette="palette" :base-radius="tokens.radius" :errors="sub('style.card')" data-field="style.card" @update:model-value="setStyle('card', $event)" />
         <ShapeEditor v-if="showButtons" :model-value="st.button" label="Botones" kind="button" :palette="palette" :base-radius="tokens.radius" :errors="sub('style.button')" data-field="style.button" @update:model-value="setStyle('button', $event)" />
       </fieldset>
     </div>
@@ -344,9 +354,7 @@ const errorList = computed(() => Object.entries(props.errors));
     <!-- ─────────── Avanzado ─────────── -->
     <div v-show="tab === 'advanced'" class="space-y-4">
       <div class="space-y-3">
-        <Switch :id="fid('hm')" :model-value="!!st.hideOnMobile" label="Ocultar en celulares" @update:model-value="setStyle('hideOnMobile', $event || undefined)" />
-        <Switch :id="fid('hd')" :model-value="!!st.hideOnDesktop" label="Ocultar en computadores" @update:model-value="setStyle('hideOnDesktop', $event || undefined)" />
-        <p v-if="errors['style.hideOnDesktop']" class="text-xs text-danger" role="alert">{{ errors['style.hideOnDesktop'] }}</p>
+        <p class="text-xs text-fg-muted">Para ocultarla solo en celulares o computadores, usa «Estilo › Espaciado y fondo».</p>
         <Switch :id="fid('en')" v-model="s.enabled" label="Sección visible" description="Si la ocultas, se guarda pero no se muestra en la tienda." />
       </div>
       <FormField label="Identificador" :for="fid('id')" hint="Se usa para enlazar a esta sección. No se puede cambiar.">

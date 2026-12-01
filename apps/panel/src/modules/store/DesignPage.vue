@@ -32,7 +32,7 @@ import {
   Undo2,
   Upload,
 } from 'lucide-vue-next';
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import Button from '@/components/ui/Button.vue';
 import Checkbox from '@/components/ui/Checkbox.vue';
@@ -41,6 +41,7 @@ import DropdownItem from '@/components/ui/DropdownItem.vue';
 import DropdownMenu from '@/components/ui/DropdownMenu.vue';
 import Skeleton from '@/components/ui/Skeleton.vue';
 import { confirm } from '@/composables/useConfirm';
+import { toApiError } from '@/lib/errors';
 import { notifyError } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import { productsApi } from '@/modules/products/api';
@@ -56,11 +57,13 @@ import {
   storeApi,
   STOREFRONT_URL,
   toDesignPayload,
+  type CustomCss,
   type EditableDesign,
   type EditableSection,
 } from './api';
 import {
   buildPreviewMedia,
+  customCssAccess,
   describeErrorKey,
   duplicateSection,
   errorsFor,
@@ -85,7 +88,11 @@ import TemplateGallery from './TemplateGallery.vue';
 import TemplateThumb from './TemplateThumb.vue';
 import { timeAgo, useAutosave } from './useAutosave';
 import { useDesignHistory } from './useDesignHistory';
+import { useCssCheck } from './useCssCheck';
 import { usePreviewBridge } from './usePreviewBridge';
+
+/** El editor de CSS (y su validador con css-tree) se carga solo al abrir ese panel. */
+const CustomCssPanel = defineAsyncComponent(() => import('./CustomCssPanel.vue'));
 
 const auth = useAuthStore();
 const loading = ref(true);
@@ -94,6 +101,7 @@ const publishing = ref(false);
 const tokens = reactive<ThemeTokens>(themeTokensSchema.parse({}));
 const sections = ref<EditableSection[]>([]);
 const copy = ref<Record<string, string>>({});
+const customCss = ref<CustomCss | null>(null);
 const hasDraft = ref(false);
 const publishedAt = ref<string | null>(null);
 const products = ref<{ id: string; name: string; price: number; thumbUrl: string | null; category?: string | null }[]>([]);
@@ -119,20 +127,51 @@ const storeOrigin = (() => {
 const previewSrc = computed(() => `${storeUrl.value}?${PREVIEW_QUERY}=1`);
 const palette = computed(() => derivePalette(tokens));
 
+// ── CSS personalizado (Pro / Distribuidor, dueño o administrador) ──
+const cssAccess = computed(() => customCssAccess((f) => auth.can(f), auth.role));
+/** Solo se envía con acceso: sin plan, el API rechaza CSS y el publicado se conserva tal cual. */
+const cssForPayload = computed(() => (cssAccess.value === 'ok' ? customCss.value : null));
+/** Origen de las imágenes de la tienda (para validar `url()` en el navegador; el API tiene la última palabra). */
+const assetsOrigin = computed(() => {
+  const urls = [logoUrl.value, ...sections.value.flatMap((s) => [s.mediaUrl, s.style?.bgMediaUrl, ...(s.slides ?? []).map((b) => b.mediaUrl)])];
+  for (const u of urls) {
+    if (!u || !/^https?:\/\//i.test(u)) continue;
+    try {
+      return new URL(u).origin;
+    } catch {
+      /* siguiente */
+    }
+  }
+  return null;
+});
+const cssCheck = useCssCheck({
+  source: () => customCss.value?.source ?? '',
+  active: () => cssAccess.value === 'ok',
+  assetsOrigin: () => assetsOrigin.value,
+  server: (source) => storeApi.validateCss(source),
+});
+
 // ── Diseño derivado: carga útil limpia, validación y huella ──
-const payload = computed(() => toDesignPayload(tokens, sections.value, copy.value));
+const payload = computed(() => toDesignPayload(tokens, sections.value, copy.value, { customCss: cssForPayload.value }));
 const payloadKey = computed(() => JSON.stringify(payload.value));
-const validation = computed(() => validateDesign(tokens, sections.value, copy.value));
+const validation = computed(() => {
+  const v = validateDesign(tokens, sections.value, copy.value, cssForPayload.value);
+  const n = cssForPayload.value?.source.trim() ? cssCheck.issues.value.length : 0;
+  if (!n) return v;
+  const errors = { ...v.errors, '@customCss': n === 1 ? 'El CSS tiene un error' : `El CSS tiene ${n} errores` };
+  const first = v.first ?? { key: '@customCss', message: errors['@customCss'] };
+  return { ok: false, errors, first };
+});
 const media = computed(() => buildPreviewMedia(sections.value, logoUrl.value));
 
 // ── Historial ──
-const history = useDesignHistory(tokens, sections, { copy });
+const history = useDesignHistory(tokens, sections, { copy, customCss });
 const { past, future, undo, redo, commit } = history;
 
 // ── Autoguardado del borrador ──
 const autosave = useAutosave({
   source: () => payloadKey.value,
-  canSave: () => validation.value.ok,
+  canSave: () => validation.value.ok && !cssCheck.checking.value,
   save: async () => {
     const r = await storeApi.saveDraft(payload.value);
     hasDraft.value = true;
@@ -158,13 +197,17 @@ const statusText = computed(() => {
       return hasDraft.value ? 'Borrador guardado' : 'Todo publicado';
   }
 });
-const canPublish = computed(() => !publishing.value && validation.value.ok && (hasDraft.value || autosave.unsaved.value));
+const canPublish = computed(() => !publishing.value && validation.value.ok && !cssCheck.checking.value && (hasDraft.value || autosave.unsaved.value));
+// Al terminar la revisión del CSS se reintenta el autoguardado que quedó en espera.
+watch(cssCheck.checking, (busy) => {
+  if (!busy) autosave.schedule();
+});
 
 // ── Vista previa en vivo ──
 const previewRef = ref<InstanceType<typeof PreviewFrame> | null>(null);
 const frameKey = ref(0);
 const frameEl = computed(() => (previewRef.value?.frame as HTMLIFrameElement | null | undefined) ?? null);
-const selectedId = computed(() => (view.value.kind === 'layer' ? view.value.id : '@global'));
+const selectedId = computed(() => (view.value.kind === 'layer' ? view.value.id : view.value.kind === 'css' ? '@css' : '@global'));
 let selectFromStore = false;
 const bridge = usePreviewBridge({
   storeOrigin,
@@ -187,6 +230,7 @@ function applyDesign(d: EditableDesign) {
   Object.assign(tokens, next);
   sections.value = JSON.parse(JSON.stringify(d.sections ?? [])) as EditableSection[];
   copy.value = { ...((d.copy ?? {}) as Record<string, string>) };
+  customCss.value = d.customCss && typeof d.customCss.source === 'string' ? { source: d.customCss.source, enabled: !!d.customCss.enabled } : null;
 }
 
 async function load() {
@@ -230,7 +274,7 @@ watch(selectedId, (id) => {
     selectFromStore = false;
     return;
   }
-  bridge.select(id === '@global' ? null : { sectionId: id });
+  bridge.select(id === '@global' || id === '@css' ? null : { sectionId: id });
 });
 
 async function focusField(field?: string, item?: number) {
@@ -257,7 +301,8 @@ function selectFromPreview(sel: PreviewSelection) {
 }
 
 function goToError(key: string) {
-  if (key.startsWith('@tokens')) view.value = { kind: 'global' };
+  if (key.startsWith('@customCss')) view.value = { kind: 'css' };
+  else if (key.startsWith('@tokens')) view.value = { kind: 'global' };
   else if (key.startsWith('@copy')) {
     const k = key.split('.')[1] ?? '';
     selectLayer((FOOTER_TEXT_KEYS as string[]).includes(k) ? '@footer' : '@header');
@@ -275,6 +320,13 @@ function goToError(key: string) {
 // ── Capas ──
 function moveSection(from: number, to: number) {
   sections.value = moveInList(sections.value, from, to);
+}
+function moveSelected(dir: -1 | 1) {
+  const s = selectedSection.value;
+  if (!s) return;
+  const i = sections.value.indexOf(s);
+  moveSection(i, i + dir);
+  bridge.select({ sectionId: s.id });
 }
 function toggleSection(i: number) {
   const s = sections.value[i];
@@ -414,10 +466,31 @@ async function publish() {
       action: { label: 'Ver tienda', onClick: () => window.open(storeUrl.value, '_blank', 'noopener') },
     });
   } catch (e) {
-    notifyError(e, 'No se pudo publicar el diseño');
+    if (!(await showCssRejection(e))) notifyError(e, 'No se pudo publicar el diseño');
   } finally {
     publishing.value = false;
   }
+}
+
+/**
+ * Si el servidor rechazó el CSS personalizado, muestra sus errores por línea en el panel de CSS.
+ * Usa los errores de la respuesta y, si no vienen, los pide al validador del servidor.
+ */
+async function showCssRejection(e: unknown): Promise<boolean> {
+  const src = cssForPayload.value?.source ?? '';
+  if (!src.trim()) return false;
+  const err = toApiError(e);
+  let list = err.errors ?? [];
+  if (!list.length && err.status === 400 && /css/i.test(err.messages.join(' '))) {
+    const r = await storeApi.validateCss(src).catch(() => null);
+    list = r && !r.ok ? r.errors : [];
+  }
+  if (!list.length) return false;
+  cssCheck.setServerIssues(list);
+  view.value = { kind: 'css' };
+  mobileView.value = 'edit';
+  toast.error('El servidor rechazó el CSS personalizado', 'Revisa las líneas marcadas en «CSS personalizado».');
+  return true;
 }
 async function discard() {
   const ok = await confirm({
@@ -563,8 +636,10 @@ const DEVICES = [
           :selected="selectedId"
           :errors="validation.errors"
           :preset="currentTemplate?.name"
+          :css-access="cssAccess"
           @select="selectLayer"
           @global="view = { kind: 'global' }"
+          @css="view = { kind: 'css' }"
           @templates="galleryOpen = true"
           @move="moveSection"
           @toggle="toggleSection"
@@ -622,8 +697,10 @@ const DEVICES = [
               :selected="selectedId"
               :errors="validation.errors"
               :preset="currentTemplate?.name"
+              :css-access="cssAccess"
               @select="selectLayer"
               @global="view = { kind: 'global' }"
+              @css="view = { kind: 'css' }"
               @templates="galleryOpen = true"
               @move="moveSection"
               @toggle="toggleSection"
@@ -638,6 +715,10 @@ const DEVICES = [
           <template v-if="view.kind === 'global'">
             <h2 class="mb-3 text-[15px] font-semibold text-fg">Estilos globales</h2>
             <GlobalStyles :tokens="tokens" :palette="palette" :errors="errorsFor(validation.errors, '@tokens')" />
+          </template>
+          <template v-else-if="view.kind === 'css'">
+            <h2 class="mb-3 text-[15px] font-semibold text-fg">CSS personalizado</h2>
+            <CustomCssPanel v-model="customCss" :access="cssAccess" :issues="cssCheck.issues.value" :checking="cssCheck.checking.value" :server-status="cssCheck.serverStatus.value" />
           </template>
           <template v-else-if="view.id === '@header' || view.id === '@footer'">
             <h2 class="mb-3 text-[15px] font-semibold text-fg">{{ view.id === '@header' ? 'Cabecera' : 'Pie de página' }}</h2>
@@ -668,6 +749,9 @@ const DEVICES = [
               :palette="palette"
               :errors="errorsFor(validation.errors, selectedSection.id)"
               :categories="categories"
+              :index="sections.indexOf(selectedSection)"
+              :total="sections.length"
+              @move="moveSelected"
               @duplicate="duplicateAt(sections.indexOf(selectedSection))"
               @remove="removeAt(sections.indexOf(selectedSection))"
               @reset="resetSelected"

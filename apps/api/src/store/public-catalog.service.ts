@@ -112,8 +112,13 @@ export class PublicCatalogService {
           sections: (await this.store.withMedia(sections)).map(({ mediaKey: _k, ...sec }) => ({
             ...sec,
             ...(sec.items ? { items: sec.items.map(({ mediaKey: _ik, ...it }: { mediaKey?: string }) => it) } : {}),
+            ...(sec.slides ? { slides: sec.slides.map(({ mediaKey: _sk, mediaKeyMobile: _mk, ...sl }: { mediaKey?: string; mediaKeyMobile?: string }) => sl) } : {}),
+            ...(sec.hero ? { hero: (({ mediaKeyMobile: _hm, ...h }: { mediaKeyMobile?: string }) => h)(sec.hero) } : {}),
+            ...(sec.style ? { style: (({ bgMediaKey: _bm, ...st }: { bgMediaKey?: string }) => st)(sec.style) } : {}),
           })),
           copy: parsedPage.copy ?? {},
+          // CSS ya saneado y con alcance; solo si el plan lo incluye y está activado.
+          customCss: plan.features.includes('customCss') && (page?.customCss as { enabled?: boolean } | null)?.enabled ? String((page?.customCss as { css?: string }).css ?? '') : '',
           categories,
           zones,
           locations: locations.map(({ schedules, closures, openOnHolidays: _o, active: _a, ...l }) => ({

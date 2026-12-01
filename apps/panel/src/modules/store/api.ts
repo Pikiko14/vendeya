@@ -9,8 +9,11 @@ import {
   TEMPLATE_CATEGORIES,
   THEME_FONTS,
   themeTokensSchema,
+  type BannerOptions,
+  type BannerSlide,
   type BenefitIcon,
   type ComponentStyle,
+  type HeroOptions,
   type SectionButton,
   type SectionStyle,
   type StoreCopy,
@@ -33,13 +36,36 @@ import { uploadFile } from '@/lib/download';
 type SectionItem = NonNullable<StoreSection['items']>[number];
 /** Elemento editable: el API devuelve `mediaUrl` firmado (solo para la vista previa). */
 export type EditableItem = SectionItem & { mediaUrl?: string | null };
-export type EditableSection = Omit<StoreSection, 'items'> & { mediaUrl?: string | null; items?: EditableItem[] };
+/** Banner editable: el API devuelve `mediaUrl` / `mediaUrlMobile` firmados (solo vista previa). */
+export type EditableSlide = BannerSlide & { mediaUrl?: string | null; mediaUrlMobile?: string | null };
+/** Estilo editable: `bgMediaUrl` firmado de la imagen de fondo (solo vista previa). */
+export type EditableStyle = SectionStyle & { bgMediaUrl?: string | null };
+/** Opciones del hero editables: `mediaUrlMobile` firmado (solo vista previa). */
+export type EditableHero = HeroOptions & { mediaUrlMobile?: string | null };
+export type EditableSection = Omit<StoreSection, 'items' | 'slides' | 'style' | 'hero'> & {
+  mediaUrl?: string | null;
+  /** Imagen móvil del hero (firmada, solo vista previa; el API puede enviarla aquí o en `hero`). */
+  mediaUrlMobile?: string | null;
+  items?: EditableItem[];
+  slides?: EditableSlide[];
+  style?: EditableStyle;
+  hero?: EditableHero;
+};
+
+/** CSS personalizado del diseño (Pro / Distribuidor). */
+export type CustomCss = NonNullable<StoreDesign['customCss']>;
+export interface CssIssue {
+  line: number;
+  column: number;
+  message: string;
+}
 
 /** Diseño tal como lo devuelve el API (con `mediaUrl` firmado en secciones y elementos). */
 export interface EditableDesign {
   tokens: ThemeTokens;
   sections: EditableSection[];
   copy: StoreCopy;
+  customCss?: CustomCss;
 }
 export interface DesignState {
   published: EditableDesign;
@@ -66,6 +92,8 @@ export const storeApi = {
   saveDraft: (design: StoreDesign) => http.put<{ ok: true; draftUpdatedAt: string }>('/store/design/draft', design, { silent: true }),
   discardDraft: () => http.delete<DesignState>('/store/design/draft'),
   publish: (design?: StoreDesign) => http.post<DesignState>('/store/design/publish', design ?? {}),
+  /** Valida el CSS personalizado en el servidor (fuente de verdad, exige el plan). */
+  validateCss: (source: string) => http.post<{ ok: boolean; css: string; errors: CssIssue[] }>('/store/custom-css/validate', { source }, { silent: true }),
   media: (file: File) => uploadFile<{ key: string; url: string; blurDataUrl?: string }>('/store/media', file),
   logo: (file: File) => uploadFile<{ key: string; url: string }>('/store/logo', file),
   /** Información pública de la tienda (incluye `logoUrl` firmado). */
@@ -111,10 +139,11 @@ export const SECTION_LABELS: Record<SectionType, string> = {
   info: 'Información (horarios, zonas, pagos)',
   faq: 'Preguntas frecuentes',
   products: 'Todos los productos',
+  imageBanner: 'Banner de imagen',
 };
 
 /** Tipos de sección que se pueden agregar más de una vez. */
-export const REPEATABLE_SECTIONS: readonly SectionType[] = ['featured', 'banner', 'benefits', 'gallery', 'testimonials', 'faq'];
+export const REPEATABLE_SECTIONS: readonly SectionType[] = ['imageBanner', 'featured', 'banner', 'benefits', 'gallery', 'testimonials', 'faq'];
 export const MAX_SECTIONS = 20;
 export const MAX_ITEMS = 12;
 
@@ -157,6 +186,7 @@ export const VARIANT_LABELS: Record<SectionVariantName, string> = {
   compact: 'Compacta',
   accordion: 'Acordeón',
   default: 'Predeterminada',
+  single: 'Una imagen',
 };
 
 /** Descripción breve de cada variante (se muestra al elegir el diseño de la sección). */
@@ -195,6 +225,7 @@ export const VARIANT_DESCRIPTIONS: Record<SectionVariantName, string> = {
   compact: 'Lista compacta',
   accordion: 'Preguntas que se despliegan',
   default: 'Diseño estándar',
+  single: 'Una sola imagen, sin texto encima',
 };
 
 
@@ -310,6 +341,8 @@ function defaultsFor(type: SectionType): Partial<EditableSection> {
   switch (type) {
     case 'announcement':
       return { title: 'Envíos a todo el país', icon: 'truck', background: 'primary' };
+    case 'imageBanner':
+      return { variant: 'single', slides: [] };
     case 'hero':
       return { title: 'Bienvenido', subtitle: 'Pide fácil y rápido', buttons: [{ id: 'btn-1', label: 'Ver catálogo', action: 'products', variant: 'primary' }] };
     case 'faq':
@@ -343,9 +376,13 @@ function defaultsFor(type: SectionType): Partial<EditableSection> {
 }
 
 /** Crea una sección nueva con un id único. */
+/** Prefijo de id válido para el esquema (`imageBanner` → `image-banner`). */
+export const sectionIdPrefix = (type: SectionType) => type.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+
 export function newSection(type: SectionType, existing: { id: string }[]): EditableSection {
   let n = 1;
-  const id = () => (n === 1 ? type : `${type}-${n}`);
+  const base = sectionIdPrefix(type);
+  const id = () => (n === 1 ? base : `${base}-${n}`);
   while (existing.some((s) => s.id === id())) n++;
   return { id: id(), type, enabled: true, ...defaultsFor(type) };
 }
@@ -370,9 +407,13 @@ export function cleanShape(st: ComponentStyle | undefined): ComponentStyle | und
 }
 
 /** Estilo propio de una sección sin claves vacías (undefined si no queda nada). */
-export function cleanStyle(st: SectionStyle | undefined): SectionStyle | undefined {
+export function cleanStyle(st: EditableStyle | undefined): SectionStyle | undefined {
   if (!st) return undefined;
-  const out = compact({ ...st, container: cleanShape(st.container), card: cleanShape(st.card), button: cleanShape(st.button) } as SectionStyle);
+  const rest: EditableStyle = { ...st };
+  delete rest.bgMediaUrl;
+  const out = compact({ ...rest, container: cleanShape(rest.container), card: cleanShape(rest.card), button: cleanShape(rest.button) } as SectionStyle);
+  // La capa sobre la imagen solo tiene sentido con imagen de fondo.
+  if (out && !out.bgMediaKey) delete out.bgMediaOverlay;
   if (out && !out.hideOnMobile) delete out.hideOnMobile;
   if (out && !out.hideOnDesktop) delete out.hideOnDesktop;
   return out && Object.keys(out).length ? out : undefined;
@@ -385,6 +426,37 @@ function cleanButton(b: SectionButton): SectionButton {
   if (out.action === 'category' && b.category) out.category = b.category;
   if (!out.url) delete out.url;
   return out;
+}
+
+/** Banner limpio para el API: sin URLs firmadas ni datos de enlace que no correspondan a la acción. */
+export function cleanSlide(b: EditableSlide): BannerSlide {
+  const out: BannerSlide = {
+    id: b.id,
+    mediaKey: b.mediaKey,
+    alt: (b.alt ?? '').trim(),
+    fit: b.fit ?? 'natural',
+    focalX: b.focalX ?? 50,
+    focalY: b.focalY ?? 50,
+    linkAction: b.linkAction ?? 'none',
+  };
+  if (b.mediaKeyMobile) out.mediaKeyMobile = b.mediaKeyMobile;
+  if (out.linkAction === 'url') {
+    const u = (b.url ?? '').trim();
+    if (u) out.url = u;
+  }
+  if (out.linkAction === 'category' && b.category) out.category = b.category;
+  if (out.linkAction === 'product' && b.product) out.product = b.product;
+  return out;
+}
+
+/** Opciones del hero sin claves vacías ni campos de vista previa. */
+export function cleanHero(h: EditableHero | undefined): HeroOptions | undefined {
+  if (!h) return undefined;
+  const rest: EditableHero = { ...h };
+  delete rest.mediaUrlMobile;
+  const out = compact(rest as HeroOptions);
+  if (out && !out.hideText) delete out.hideText;
+  return out && Object.keys(out).length ? out : undefined;
 }
 
 /** ¿El elemento tiene contenido? Los vacíos no se envían (ni se dibujan). */
@@ -423,6 +495,16 @@ export function cleanSections(sections: EditableSection[], opts: { keepEmptyItem
     if (items.length) out.items = items;
     const style = cleanStyle(s.style);
     if (style) out.style = style;
+    if (s.type === 'imageBanner') {
+      // Un banner sin imagen aún no se envía (la imagen de escritorio es obligatoria).
+      const slides = (s.slides ?? []).filter((b) => opts.keepEmptyItems || !!b.mediaKey).map(cleanSlide);
+      if (slides.length) out.slides = slides;
+      if (s.banner) out.banner = { ...s.banner } as BannerOptions;
+    }
+    if (s.type === 'hero') {
+      const hero = cleanHero(s.hero);
+      if (hero) out.hero = hero;
+    }
     const allowed = Object.keys(SECTION_TEXTS[s.type]);
     const texts = Object.fromEntries(Object.entries(s.texts ?? {}).filter(([k, v]) => allowed.includes(k) && typeof v === 'string' && v.trim() !== '').map(([k, v]) => [k, v.trim()]));
     if (Object.keys(texts).length) out.texts = texts;
@@ -455,9 +537,23 @@ export function cleanTokens(tokens: ThemeTokens): ThemeTokens {
   return t;
 }
 
+/** CSS personalizado listo para el API (undefined si nunca se escribió nada). */
+export function cleanCustomCss(css: CustomCss | null | undefined): CustomCss | undefined {
+  if (!css) return undefined;
+  return { source: typeof css.source === 'string' ? css.source : '', enabled: !!css.enabled };
+}
+
 /** Diseño completo listo para el API (borrador / publicar / vista previa). Objeto plano. */
-export function toDesignPayload(tokens: ThemeTokens, sections: EditableSection[], copy: Record<string, string | undefined> | undefined, opts: { keepEmptyItems?: boolean } = {}): StoreDesign {
-  return JSON.parse(JSON.stringify({ tokens: cleanTokens(tokens), sections: cleanSections(sections, opts), copy: cleanCopy(copy) })) as StoreDesign;
+export function toDesignPayload(
+  tokens: ThemeTokens,
+  sections: EditableSection[],
+  copy: Record<string, string | undefined> | undefined,
+  opts: { keepEmptyItems?: boolean; customCss?: CustomCss | null } = {},
+): StoreDesign {
+  const customCss = cleanCustomCss(opts.customCss);
+  return JSON.parse(
+    JSON.stringify({ tokens: cleanTokens(tokens), sections: cleanSections(sections, opts), copy: cleanCopy(copy), ...(customCss ? { customCss } : {}) }),
+  ) as StoreDesign;
 }
 
 /** Filtro de la galería: una categoría, todas o solo las insignia («Vanguardia»). */

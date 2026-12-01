@@ -17,6 +17,8 @@ export interface ApiErrorBody {
   requestId?: string;
   feature?: string;
   resource?: string;
+  /** Errores detallados por línea (p. ej. CSS personalizado rechazado). */
+  errors?: { line: number; column: number; message: string }[];
 }
 
 export class ApiError extends Error {
@@ -26,6 +28,7 @@ export class ApiError extends Error {
   readonly requestId?: string;
   readonly feature?: string;
   readonly resource?: string;
+  readonly errors?: { line: number; column: number; message: string }[];
 
   constructor(body: ApiErrorBody) {
     const messages = Array.isArray(body.message) ? body.message : [body.message];
@@ -37,6 +40,12 @@ export class ApiError extends Error {
     this.requestId = body.requestId;
     this.feature = body.feature;
     this.resource = body.resource;
+    if (Array.isArray(body.errors)) {
+      this.errors = body.errors
+        .filter((x) => x && typeof x.line === 'number' && typeof x.message === 'string')
+        .slice(0, 100)
+        .map((x) => ({ line: x.line, column: typeof x.column === 'number' ? x.column : 1, message: String(x.message).slice(0, 300) }));
+    }
   }
 }
 
@@ -58,6 +67,7 @@ export function toApiError(e: unknown): ApiError {
         requestId: data.requestId,
         feature: data.feature,
         resource: data.resource,
+        errors: data.errors,
       });
     }
     return new ApiError({ statusCode: e.response.status, code: 'ERROR', message: GENERIC });

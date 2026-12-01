@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -12,6 +14,12 @@ import { fileURLToPath } from 'node:url';
  *    (server/routes/_sf) y el API cachea en Redis.
  */
 const sharedSrc = fileURLToPath(new URL('../../packages/shared/src/index.ts', import.meta.url));
+/**
+ * css-tree (saneador del CSS personalizado de @vendeya/shared): su build ESM de node lee los datos con
+ * createRequire + rutas relativas, que se rompen al empaquetar el servidor. En el build del servidor
+ * se usa su bundle ESM autocontenido (mismo código y datos); resuelto desde @vendeya/shared.
+ */
+const cssTreeBundle = join(dirname(createRequire(new URL('../../packages/shared/package.json', import.meta.url)).resolve('css-tree/package.json')), 'dist', 'csstree.esm.js');
 
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
@@ -21,6 +29,17 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
   components: [{ path: '~/components', pathPrefix: false }],
   alias: { '@vendeya/shared': sharedSrc },
+  hooks: {
+    // Solo en el build del SERVIDOR: el cliente usa el campo `browser` de css-tree (datos ya
+    // empaquetados) y lo deja en un chunk aparte que solo carga la vista previa con import().
+    'vite:extendConfig'(config, { isServer }) {
+      if (!isServer) return;
+      const resolve = ((config as { resolve?: { alias?: unknown } }).resolve ??= {});
+      const alias = resolve.alias as Record<string, string> | Array<{ find: string | RegExp; replacement: string }> | undefined;
+      const entry = { find: /^css-tree$/, replacement: cssTreeBundle };
+      resolve.alias = Array.isArray(alias) ? [entry, ...alias] : [entry, ...Object.entries(alias ?? {}).map(([find, replacement]) => ({ find, replacement: String(replacement) }))];
+    },
+  },
 
   typescript: { strict: true },
 

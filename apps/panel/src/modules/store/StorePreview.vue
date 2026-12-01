@@ -206,7 +206,23 @@ const heroMin = computed(() => (phone.value ? '200px' : '260px'));
       <template v-for="s in visible" :key="s.id">
         <template v-if="s.type !== 'announcement'">
           <!-- ── Portada ── -->
-          <section v-if="s.type === 'hero'" :style="{ background: pal(s).background, color: pal(s).text, padding: v(s) === 'image' || v(s) === 'gradient' ? '0' : pad }">
+          <!-- ── Banner de imagen (solo imagen, sin texto encima) ── -->
+          <section v-if="s.type === 'imageBanner'" :style="{ padding: s.banner?.gap && s.banner.gap !== 'none' ? pad : '0' }">
+            <div class="relative overflow-hidden" :style="{ borderRadius: `${s.banner?.radius ?? 0}px` }">
+              <img
+                v-if="s.slides?.[0]?.mediaUrl"
+                :src="(phone && s.slides[0].mediaUrlMobile) || s.slides[0].mediaUrl || ''"
+                :alt="s.slides[0].alt"
+                class="block w-full"
+                :style="s.slides[0].fit === 'cover' ? { height: '160px', objectFit: 'cover', objectPosition: `${s.slides[0].focalX ?? 50}% ${s.slides[0].focalY ?? 50}%` } : s.slides[0].fit === 'contain' ? { height: '160px', objectFit: 'contain' } : {}"
+              />
+              <div v-else class="flex h-28 items-center justify-center bg-black/5 text-xs opacity-60">Sube la imagen del banner</div>
+              <div v-if="(s.slides?.length ?? 0) > 1" class="absolute bottom-2 left-1/2 flex -translate-x-1/2 gap-1">
+                <span v-for="(b, i) in s.slides" :key="b.id" class="h-1.5 w-1.5 rounded-full" :class="i === 0 ? 'bg-white' : 'bg-white/50'" />
+              </div>
+            </div>
+          </section>
+          <section v-else-if="s.type === 'hero'" :style="{ background: pal(s).background, color: pal(s).text, padding: v(s) === 'image' || v(s) === 'gradient' ? '0' : pad }">
             <!-- Imagen de fondo / degradado -->
             <div
               v-if="v(s) === 'image' || v(s) === 'gradient'"

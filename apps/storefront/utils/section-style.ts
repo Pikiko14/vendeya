@@ -114,8 +114,13 @@ export function sectionStyleCss(section: SectionLike, main: Palette): string {
     css += `.${sc}.${sc}{${block(paletteVars(p))};background-color:${bg}${image};color:rgb(var(--c-text))}`;
   }
 
-  const pad = typeof st.paddingY === 'string' && st.paddingY in PADDING_VALUES ? PADDING_VALUES[st.paddingY as keyof typeof PADDING_VALUES] : null;
-  if (pad) css += `${S}{padding-top:${pad};padding-bottom:${pad}}`;
+  // Espaciado: paddingTop / paddingBottom (independientes) mandan sobre paddingY.
+  const padOf = (v: unknown) => (typeof v === 'string' && v in PADDING_VALUES ? PADDING_VALUES[v as keyof typeof PADDING_VALUES] : null);
+  const pad = padOf(st.paddingY);
+  const top = padOf(st.paddingTop) ?? pad;
+  const bottom = padOf(st.paddingBottom) ?? pad;
+  const padDecl = [top && `padding-top:${top}`, bottom && `padding-bottom:${bottom}`].filter(Boolean).join(';');
+  if (padDecl) css += `${S}{${padDecl}}`;
 
   const width = typeof st.width === 'string' && st.width in WIDTH_VALUES ? WIDTH_VALUES[st.width as keyof typeof WIDTH_VALUES] : null;
   if (width) css += `${S} .wrap{max-width:${width}}`;

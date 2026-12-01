@@ -139,3 +139,26 @@ describe('vista previa', () => {
     expect(readPreviewMessage(panelMessageSchema, { origin: 'http://localhost:8088', data: { source: 'otro', type: 'select', selected: null } }, ['http://localhost:8088'])).toBeNull();
   });
 });
+
+describe('banner de imagen y opciones del hero', () => {
+  const slide = { id: 's1', mediaKey: 'm/abc/store/a.webp', alt: 'Promo de tecnología' };
+  it('banner solo imagen: alt obligatorio, enlaces seguros, máximo 8', () => {
+    expect(storeSectionSchema.safeParse({ id: 'b', type: 'imageBanner', variant: 'single', slides: [slide] }).success).toBe(true);
+    expect(storeSectionSchema.safeParse({ id: 'b', type: 'imageBanner', slides: [{ ...slide, alt: '' }] }).success).toBe(false);
+    expect(storeSectionSchema.safeParse({ id: 'b', type: 'imageBanner', slides: [{ ...slide, linkAction: 'url', url: 'javascript:alert(1)' }] }).success).toBe(false);
+    expect(storeSectionSchema.safeParse({ id: 'b', type: 'imageBanner', slides: [{ ...slide, linkAction: 'product' }] }).success).toBe(false);
+    expect(storeSectionSchema.safeParse({ id: 'b', type: 'imageBanner', slides: Array.from({ length: 9 }, (_, i) => ({ ...slide, id: `s${i}` })) }).success).toBe(false);
+    expect(storeSectionSchema.safeParse({ id: 'b', type: 'imageBanner', variant: 'carousel', slides: [slide], banner: { autoplay: true, intervalMs: 1000 } }).success).toBe(false);
+    expect(storeSectionSchema.safeParse({ id: 'b', type: 'imageBanner', slides: [{ ...slide, mediaKey: 'https://evil.example/x.png' }] }).success).toBe(false);
+  });
+  it('hero: imagen sola, posición, capa y navbar', () => {
+    expect(storeSectionSchema.safeParse({ id: 'hero', type: 'hero', hero: { hideText: true, headerMode: 'below', height: 'screen', textPosition: 'bottom-left', overlayColor: '#000000', overlayOpacity: 40 } }).success).toBe(true);
+    expect(storeSectionSchema.safeParse({ id: 'hero', type: 'hero', hero: { overlayOpacity: 95 } }).success).toBe(false);
+    expect(storeSectionSchema.safeParse({ id: 'hero', type: 'hero', hero: { textPosition: 'middle' } }).success).toBe(false);
+    expect(storeSectionSchema.safeParse({ id: 'hero', type: 'hero', hero: { css: 'x' } }).success).toBe(false);
+  });
+  it('estilo de sección: espaciado arriba/abajo e imagen de fondo con capa', () => {
+    expect(ok({ style: { paddingTop: 'none', paddingBottom: 'xl', bgMediaKey: 'm/abc/store/bg.webp', bgMediaOverlay: 60 } })).toBe(true);
+    expect(ok({ style: { bgMediaKey: 'url(x)' } })).toBe(false);
+  });
+});

@@ -70,6 +70,7 @@ useJsonLd(() => ({
       <SectionGallery v-else-if="sec.type === 'gallery'" :section="sec" :store="store" />
       <SectionBrands v-else-if="sec.type === 'brands'" :section="sec" :store="store" />
       <SectionWhatsapp v-else-if="sec.type === 'whatsapp'" :section="sec" :store="store" />
+      <SectionImageBanner v-else-if="sec.type === 'imageBanner'" :section="sec" :store="store" :priority="sec.id === sections[0]?.id" />
     </template>
   </div>
 </template>

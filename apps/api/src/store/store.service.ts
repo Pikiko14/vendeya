@@ -1,6 +1,6 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { derivePalette, storeDesignSchema, storePageSchema, themeTokensSchema, type StoreDesign, type StoreSection } from '@vendeya/shared';
+import { derivePalette, sanitizeStoreCss, storeDesignSchema, storePageSchema, themeTokensSchema, type CssIssue, type StoreDesign, type StoreSection } from '@vendeya/shared';
 import { randomUUID } from 'node:crypto';
 import { resolveTxt } from 'node:dns/promises';
 import { AuditService } from '../audit/audit.service';
@@ -55,14 +55,35 @@ export class StoreService {
     return { sections: await this.withMedia(page.sections) };
   }
 
-  /** Firma las imágenes de cada sección y de sus elementos (galería, marcas). Nunca expone la clave. */
-  async withMedia<T extends { mediaKey?: string; items?: Array<{ mediaKey?: string }> }>(sections: T[]) {
+  /**
+   * Firma las imágenes de cada sección: portada (y su versión móvil), elementos (galería, marcas),
+   * banners de imagen (escritorio y móvil) y fondo de sección. Nunca expone la clave en la URL pública.
+   */
+  async withMedia<
+    T extends {
+      mediaKey?: string;
+      items?: Array<{ mediaKey?: string }>;
+      slides?: Array<{ mediaKey: string; mediaKeyMobile?: string }>;
+      hero?: { mediaKeyMobile?: string };
+      style?: { bgMediaKey?: string };
+    },
+  >(sections: T[]) {
+    const sign = (k?: string | null) => this.storage.signedUrl(k ?? undefined);
     return Promise.all(
       sections.map(async (s) => ({
         ...s,
-        mediaUrl: await this.storage.signedUrl(s.mediaKey),
+        mediaUrl: await sign(s.mediaKey),
+        ...(s.hero?.mediaKeyMobile ? { mediaUrlMobile: await sign(s.hero.mediaKeyMobile) } : {}),
+        ...(s.style?.bgMediaKey ? { bgMediaUrl: await sign(s.style.bgMediaKey) } : {}),
         ...(s.items
-          ? { items: await Promise.all(s.items.map(async (i) => (i.mediaKey ? { ...i, mediaUrl: await this.storage.signedUrl(i.mediaKey) } : i))) }
+          ? { items: await Promise.all(s.items.map(async (i) => (i.mediaKey ? { ...i, mediaUrl: await sign(i.mediaKey) } : i))) }
+          : {}),
+        ...(s.slides
+          ? {
+              slides: await Promise.all(
+                s.slides.map(async (b) => ({ ...b, mediaUrl: await sign(b.mediaKey), ...(b.mediaKeyMobile ? { mediaUrlMobile: await sign(b.mediaKeyMobile) } : {}) })),
+              ),
+            }
           : {}),
       })),
     );
@@ -73,8 +94,60 @@ export class StoreService {
     const merchantId = requireMerchantId();
     const own = (k?: string) => !k || k.startsWith(`m/${merchantId}/store/`);
     for (const s of sections) {
-      if (!own(s.mediaKey) || !(s.items ?? []).every((i) => own(i.mediaKey))) throw new BadRequestException('Imagen inválida');
+      const keys = [
+        s.mediaKey,
+        s.hero?.mediaKeyMobile,
+        s.style?.bgMediaKey,
+        ...(s.items ?? []).map((i) => i.mediaKey),
+        ...(s.slides ?? []).flatMap((b) => [b.mediaKey, b.mediaKeyMobile]),
+      ];
+      if (!keys.every(own)) throw new BadRequestException('Imagen inválida');
     }
+  }
+
+  // ───────────── CSS personalizado (Pro y Distribuidor) ─────────────
+
+  private assetsOrigin(): string | null {
+    try {
+      return new URL(env().S3_PUBLIC_ENDPOINT).origin;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Sanea con css-tree (alcance .vy-store, listas blancas). Lanza 400 con errores por línea. */
+  validateCss(source: string): { ok: boolean; css: string; errors: CssIssue[] } {
+    return sanitizeStoreCss(source, { assetsOrigin: this.assetsOrigin() });
+  }
+
+  /** Prepara el CSS del diseño para guardarlo: exige el plan y que sea válido. */
+  private async prepareCss(customCss: StoreDesign['customCss']): Promise<{ source: string; enabled: boolean; css: string } | null> {
+    if (!customCss || !customCss.source.trim()) return customCss ? { source: '', enabled: false, css: '' } : null;
+    if (!(await this.plans.hasFeature('customCss'))) {
+      throw new ForbiddenException('El CSS personalizado está disponible en los planes Pro y Distribuidor');
+    }
+    const r = this.validateCss(customCss.source);
+    if (!r.ok) throw new BadRequestException({ statusCode: 400, message: 'El CSS personalizado tiene errores', errors: r.errors });
+    return { source: customCss.source, enabled: customCss.enabled, css: r.css };
+  }
+
+  async checkCss(source: unknown) {
+    await this.plans.assertFeature('customCss');
+    if (typeof source !== 'string') throw new BadRequestException('CSS inválido');
+    return this.validateCss(source);
+  }
+
+  /** Interruptor rápido: activa o desactiva el CSS publicado sin publicar el resto del borrador. */
+  async setCssEnabled(enabled: boolean) {
+    const p = await this.prisma.db.storePage.findFirst({ select: { id: true, customCss: true } });
+    const cur = (p?.customCss ?? null) as { source: string; enabled: boolean; css: string } | null;
+    if (!p || !cur) throw new BadRequestException('No hay CSS personalizado publicado');
+    if (enabled) await this.plans.assertFeature('customCss');
+    const next = { ...cur, enabled };
+    await this.prisma.db.storePage.update({ where: { id: p.id }, data: { customCss: next } });
+    await this.audit.log(enabled ? 'store.custom_css_enabled' : 'store.custom_css_disabled', 'StorePage', p.id, { enabled: cur.enabled }, { enabled });
+    await this.invalidate();
+    return { enabled };
   }
 
   async setPage(input: unknown) {
@@ -94,7 +167,9 @@ export class StoreService {
     const [t, p] = await Promise.all([this.prisma.db.storeTheme.findFirst(), this.prisma.db.storePage.findFirst()]);
     const tokens = themeTokensSchema.parse(t?.tokens ?? {});
     const page = storePageSchema.parse({ sections: p?.sections ?? [], copy: p?.copy ?? {} });
-    return { theme: t, page: p, design: { tokens, sections: page.sections, copy: page.copy ?? {} } as StoreDesign };
+    const css = (p?.customCss ?? null) as { source?: string; enabled?: boolean } | null;
+    const customCss = css && typeof css.source === 'string' ? { source: css.source, enabled: !!css.enabled } : undefined;
+    return { theme: t, page: p, design: { tokens, sections: page.sections, copy: page.copy ?? {}, ...(customCss ? { customCss } : {}) } as StoreDesign };
   }
 
   private async signed(design: StoreDesign) {
@@ -117,6 +192,7 @@ export class StoreService {
   async saveDraft(input: unknown) {
     const design = storeDesignSchema.parse(input);
     this.assertOwnMedia(design.sections);
+    await this.prepareCss(design.customCss); // valida plan y CSS también en el borrador
     const now = new Date();
     const p = await this.prisma.db.storePage.findFirst({ select: { id: true } });
     if (p) await this.prisma.db.storePage.update({ where: { id: p.id }, data: { draft: design, draftUpdatedAt: now } });
@@ -137,15 +213,26 @@ export class StoreService {
     if (!source) throw new BadRequestException('No hay cambios para publicar');
     const design = storeDesignSchema.parse(source);
     this.assertOwnMedia(design.sections);
+    const css = await this.prepareCss(design.customCss);
     const now = new Date();
     await this.prisma.tx(async (tx) => {
       if (theme) await tx.storeTheme.update({ where: { id: theme.id }, data: { tokens: design.tokens } });
       else await tx.storeTheme.create({ data: { tokens: design.tokens } as never });
-      const data = { sections: design.sections, copy: design.copy, draft: Prisma.DbNull, draftUpdatedAt: null, publishedAt: now };
+      const data = {
+        sections: design.sections,
+        copy: design.copy,
+        ...(css ? { customCss: css } : {}),
+        draft: Prisma.DbNull,
+        draftUpdatedAt: null,
+        publishedAt: now,
+      };
       if (page) await tx.storePage.update({ where: { id: page.id }, data });
       else await tx.storePage.create({ data: data as never });
     });
     await this.audit.log('store.publish', 'StorePage', page?.id, before, design);
+    if (css && (css.source !== before.customCss?.source || css.enabled !== before.customCss?.enabled)) {
+      await this.audit.log('store.custom_css', 'StorePage', page?.id, { bytes: before.customCss?.source.length ?? 0, enabled: before.customCss?.enabled ?? false }, { bytes: css.source.length, enabled: css.enabled });
+    }
     await this.invalidate();
     return this.getDesign();
   }

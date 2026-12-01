@@ -6,6 +6,10 @@ import type { StoreInfo } from '~/types/api';
  * blanca + estilos por sección), cabecera, carrito, botones flotantes (chat / WhatsApp) y pie.
  * En vista previa del editor (`?vy_preview=1`, plugins/preview.client.ts) el borrador recibido por
  * postMessage reemplaza tokens, secciones y textos SOLO en memoria.
+ *
+ * CSS personalizado: todo el catálogo vive dentro de `.vy-store` (los paneles teletransportados
+ * llevan la misma clase) y el CSS del comercio, siempre con ese prefijo, se RE-SANEA antes de
+ * inyectarse en un <style> después del tema (utils/custom-css.ts; nunca v-html).
  */
 const slug = useStoreSlug();
 const { get } = useApi();
@@ -45,6 +49,51 @@ const sectionCss = computed(() => {
   return sectionsCss(effective.value?.sections, main);
 });
 
+// ── CSS personalizado ──
+// Publicado: se re-sanea en el servidor y viaja en el payload (el navegador del visitante no
+// descarga el parser). En navegación del cliente hacia otra tienda se sanea con import() dinámico.
+// Vista previa: el plugin re-sanea el borrador (design.customCss.source si está activado).
+const config = useRuntimeConfig();
+const publishedCss = useState<{ src: string; css: string } | null>(`vy-css:${slug.value}`, () => null);
+async function sanitizePublished(src: string) {
+  if (publishedCss.value?.src === src) return;
+  if (!src.trim()) {
+    publishedCss.value = { src, css: '' };
+    return;
+  }
+  const mod = await import('~/utils/custom-css');
+  publishedCss.value = { src, css: mod.resolveCustomCss(src, config.public.assetsOrigin).css };
+}
+if (import.meta.server) await sanitizePublished(store.value?.customCss ?? '');
+else if (store.value?.customCss && publishedCss.value?.src !== store.value.customCss) void sanitizePublished(store.value.customCss);
+const customCss = computed(() => {
+  if (preview.value && previewState.value.design) return previewState.value.customCss;
+  const src = store.value?.customCss ?? '';
+  return publishedCss.value && publishedCss.value.src === src ? publishedCss.value.css : '';
+});
+
+// ── Alto de la cabecera superpuesta a la portada (--vy-hh): estimado en SSR y medido en el cliente ──
+const { overlay: headerOver, inset: headerInset } = useHeaderLayout(effective, computed(() => isCheckout.value));
+const headerRef = ref<{ $el?: Element } | null>(null);
+const measuredHeader = ref<number | null>(null);
+const rootStyle = computed(() => {
+  if (!headerOver.value.overlay) return undefined;
+  const st: Record<string, string> = { '--vy-hh-m': `${headerInset.value.m}px`, '--vy-hh-d': `${headerInset.value.d}px` };
+  if (measuredHeader.value) st['--vy-hh'] = `${measuredHeader.value}px`;
+  return st;
+});
+let headerObserver: ResizeObserver | null = null;
+onMounted(() => {
+  const el = headerRef.value?.$el;
+  if (!(el instanceof HTMLElement) || typeof ResizeObserver === 'undefined') return;
+  headerObserver = new ResizeObserver(() => {
+    const h = Math.round(el.getBoundingClientRect().height);
+    measuredHeader.value = h > 0 && h < 400 ? h : null;
+  });
+  headerObserver.observe(el);
+});
+onBeforeUnmount(() => headerObserver?.disconnect());
+
 useHead(() => ({
   htmlAttrs: {
     lang: 'es-CO',
@@ -55,6 +104,8 @@ useHead(() => ({
   style: [
     { key: 'vy-theme', textContent: theme.value.css },
     ...(sectionCss.value ? [{ key: 'vy-sections', textContent: sectionCss.value }] : []),
+    // Último: puede sobrescribir el tema. Solo CSS re-saneado y con alcance .vy-store.
+    ...(customCss.value ? [{ key: 'vy-custom-css', textContent: customCss.value }] : []),
   ],
   link: theme.value.fontsHref ? [{ key: 'vy-fonts', rel: 'stylesheet', href: theme.value.fontsHref }] : [],
   meta: [
@@ -83,10 +134,10 @@ onMounted(() => {
 </script>
 
 <template>
-  <div v-if="effective" class="flex min-h-dvh flex-col">
+  <div v-if="effective" class="flex min-h-dvh flex-col" :class="STORE_SCOPE" :style="rootStyle">
     <a href="#main" class="sr-only z-50 rounded-theme bg-primary px-4 py-2 text-on-primary focus:not-sr-only focus:fixed focus:left-3 focus:top-3">Saltar al contenido</a>
     <SectionAnnouncement v-if="announcement" :section="announcement" :store="effective" />
-    <StoreHeader :store="effective" :hide-cart="isCheckout" />
+    <StoreHeader ref="headerRef" :store="effective" :hide-cart="isCheckout" />
     <main id="main" class="flex-1">
       <NuxtPage />
     </main>

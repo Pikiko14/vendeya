@@ -1,6 +1,6 @@
 import type { ThemeTokens } from '@vendeya/shared';
 import { computed, ref, watch, type Ref } from 'vue';
-import type { EditableSection } from './api';
+import type { CustomCss, EditableSection } from './api';
 
 /**
  * Historial del editor de diseño (deshacer / rehacer). Los cambios se agrupan con un pequeño
@@ -9,12 +9,14 @@ import type { EditableSection } from './api';
 export function useDesignHistory(
   tokens: ThemeTokens,
   sections: Ref<EditableSection[]>,
-  opts: { limit?: number; delay?: number; copy?: Ref<Record<string, string>> } = {},
+  opts: { limit?: number; delay?: number; copy?: Ref<Record<string, string>>; customCss?: Ref<CustomCss | null> } = {},
 ) {
   const limit = opts.limit ?? 50;
   const delay = opts.delay ?? 300;
   const copy = opts.copy;
-  const snapshot = () => JSON.stringify(copy ? { tokens, sections: sections.value, copy: copy.value } : { tokens, sections: sections.value });
+  const css = opts.customCss;
+  const snapshot = () =>
+    JSON.stringify({ tokens, sections: sections.value, ...(copy ? { copy: copy.value } : {}), ...(css ? { customCss: css.value } : {}) });
   const past = ref<string[]>([]);
   const future = ref<string[]>([]);
   const current = ref('');
@@ -35,12 +37,13 @@ export function useDesignHistory(
   function restore(s: string) {
     clearTimeout(timer);
     restoring = true;
-    const v = JSON.parse(s) as { tokens: ThemeTokens; sections: EditableSection[]; copy?: Record<string, string> };
+    const v = JSON.parse(s) as { tokens: ThemeTokens; sections: EditableSection[]; copy?: Record<string, string>; customCss?: CustomCss | null };
     // Quita claves opcionales que no existían en ese estado (p. ej. `preset`).
     for (const k of Object.keys(tokens) as (keyof ThemeTokens)[]) if (!(k in v.tokens)) delete tokens[k];
     Object.assign(tokens, v.tokens);
     sections.value = v.sections;
     if (copy) copy.value = v.copy ?? {};
+    if (css) css.value = v.customCss ?? null;
     current.value = s;
     setTimeout(() => (restoring = false));
   }
@@ -68,7 +71,7 @@ export function useDesignHistory(
   }
 
   watch(
-    [() => ({ ...tokens }), sections, () => copy?.value],
+    [() => ({ ...tokens }), sections, () => copy?.value, () => css?.value],
     () => {
       if (restoring) return;
       clearTimeout(timer);

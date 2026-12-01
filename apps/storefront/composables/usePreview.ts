@@ -8,9 +8,11 @@ export interface PreviewState {
   design: StoreDesign | null;
   media: PreviewMedia | null;
   selected: PreviewSelection | null;
+  /** CSS personalizado del borrador ya re-saneado en el cliente ('' = nada que inyectar). */
+  customCss: string;
 }
 
-export const usePreviewState = () => useState<PreviewState>('vyPreview', () => ({ design: null, media: null, selected: null }));
+export const usePreviewState = () => useState<PreviewState>('vyPreview', () => ({ design: null, media: null, selected: null, customCss: '' }));
 
 /** true cuando la URL pide vista previa (en SSR y en el cliente, para que la hidratación coincida). */
 export function useVyPreview() {

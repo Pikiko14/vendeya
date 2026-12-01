@@ -37,7 +37,23 @@ const mediaUrl = z
 const previewMediaSchema = z
   .object({
     logoUrl: mediaUrl,
-    sections: z.record(z.string().regex(/^[a-z0-9-]{1,40}$/), z.object({ mediaUrl, items: z.array(mediaUrl).max(12).optional() }).strict()).optional(),
+    sections: z
+      .record(
+        z.string().regex(/^[a-z0-9-]{1,40}$/),
+        z
+          .object({
+            mediaUrl,
+            /** Imagen móvil del hero y fondo de la sección. */
+            mediaUrlMobile: mediaUrl,
+            bgMediaUrl: mediaUrl,
+            items: z.array(mediaUrl).max(12).optional(),
+            /** Banners de imagen (escritorio y móvil), por índice. */
+            slides: z.array(mediaUrl).max(8).optional(),
+            slidesMobile: z.array(mediaUrl).max(8).optional(),
+          })
+          .strict(),
+      )
+      .optional(),
   })
   .strict();
 export type PreviewMedia = z.infer<typeof previewMediaSchema>;

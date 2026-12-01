@@ -20,6 +20,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: string | string[] = 'Ocurrió un error inesperado. Intenta de nuevo.';
     let code = 'INTERNAL_ERROR';
+    /** Errores estructurados por línea (p. ej. CSS personalizado): solo 4xx y con forma fija. */
+    let errors: Array<{ line: number; column: number; message: string }> | undefined;
 
     if (exception instanceof ThrottlerException) {
       status = 429;
@@ -30,9 +32,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const body = exception.getResponse();
       if (typeof body === 'string') message = body;
       else if (body && typeof body === 'object') {
-        const b = body as { message?: string | string[]; code?: string };
+        const b = body as { message?: string | string[]; code?: string; errors?: unknown };
         message = b.message ?? exception.message;
         code = b.code ?? HttpStatus[status] ?? 'ERROR';
+        if (status < 500 && Array.isArray(b.errors)) {
+          errors = b.errors.slice(0, 50).flatMap((e) => {
+            const x = e as { line?: unknown; column?: unknown; message?: unknown };
+            return typeof x.line === 'number' && typeof x.message === 'string'
+              ? [{ line: x.line, column: typeof x.column === 'number' ? x.column : 1, message: x.message.slice(0, 300) }]
+              : [];
+          });
+        }
       }
       if (status >= 500) message = 'Ocurrió un error inesperado. Intenta de nuevo.';
     } else if (exception instanceof ZodError) {
@@ -61,6 +71,6 @@ export class AllExceptionsFilter implements ExceptionFilter {
       this.logger.error({ requestId, path: req?.route?.path ?? req?.path, err: err?.name, msg: err?.message?.slice(0, 300) });
     }
 
-    res.status(status).json({ statusCode: status, code, message, requestId });
+    res.status(status).json({ statusCode: status, code, message, ...(errors?.length ? { errors } : {}), requestId });
   }
 }

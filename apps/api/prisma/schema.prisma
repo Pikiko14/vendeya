@@ -801,6 +801,8 @@ model StorePage {
   draft          Json?
   draftUpdatedAt DateTime?
   publishedAt    DateTime?
+  /// CSS personalizado publicado { source, enabled, css (saneado con alcance .vy-store) }.
+  customCss      Json?
   updatedAt      DateTime  @updatedAt
 }
 

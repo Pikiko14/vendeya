@@ -11,6 +11,7 @@ import {
   type StoreMessage,
 } from '@vendeya/shared';
 import type { StoreInfo, StoreSection } from '~/types/api';
+import { safeMediaUrl } from './banner';
 
 /**
  * Vista previa del editor visual (lado catálogo). Funciones puras: el plugin
@@ -75,7 +76,26 @@ export function applyPreviewDesign(store: StoreInfo, design: StoreDesign, media:
       const pubItem = pub?.items?.find((p) => p.mediaKey && p.mediaKey === it.mediaKey);
       return { ...it, mediaUrl: fromMedia !== undefined ? fromMedia : it.mediaKey ? (pubItem?.mediaUrl ?? null) : null };
     });
-    return { ...s, mediaUrl, ...(items ? { items } : {}) };
+    // Banners (escritorio/móvil por índice), imagen móvil del hero y fondo de la sección: URLs firmadas
+    // que envía el panel en `media`. Si faltan (undefined), se reutiliza lo publicado SOLO si la clave
+    // coincide (el API público omite las claves, así que normalmente decide `media`); null = sin imagen.
+    const pick = (fromMedia: string | null | undefined, fallback: () => string | null | undefined): string | null =>
+      fromMedia !== undefined ? safeMediaUrl(fromMedia) : (safeMediaUrl(fallback()) ?? null);
+    const slides = s.slides?.map((sl, i) => {
+      const pubSlide = pub?.slides?.find((p) => p.mediaKey && p.mediaKey === sl.mediaKey);
+      const pubMobile = sl.mediaKeyMobile ? pub?.slides?.find((p) => p.mediaKeyMobile && p.mediaKeyMobile === sl.mediaKeyMobile) : undefined;
+      return {
+        ...sl,
+        mediaUrl: pick(m?.slides?.[i], () => pubSlide?.mediaUrl),
+        mediaUrlMobile: sl.mediaKeyMobile ? pick(m?.slidesMobile?.[i], () => pubMobile?.mediaUrlMobile) : null,
+        ...(pubSlide?.mediaWidth && pubSlide.mediaHeight ? { mediaWidth: pubSlide.mediaWidth, mediaHeight: pubSlide.mediaHeight } : {}),
+      };
+    });
+    const mobileKey = s.hero?.mediaKeyMobile;
+    const mediaUrlMobile = mobileKey ? pick(m?.mediaUrlMobile, () => (pub?.hero?.mediaKeyMobile === mobileKey ? pub.mediaUrlMobile : null)) : null;
+    const bgKey = s.style?.bgMediaKey;
+    const bgMediaUrl = bgKey ? pick(m?.bgMediaUrl, () => (pub?.style?.bgMediaKey === bgKey ? pub.bgMediaUrl : null)) : null;
+    return { ...s, mediaUrl, mediaUrlMobile, bgMediaUrl, ...(items ? { items } : {}), ...(slides ? { slides } : {}) };
   });
   return {
     ...store,
@@ -105,4 +125,10 @@ export function selectionSelector(sel: PreviewSelection, esc: (s: string) => str
   if (sel.item !== undefined) q += ` [data-vy-item="${sel.item}"]`;
   if (sel.field) q += ` [data-vy-field="${esc(sel.field)}"]`;
   return q;
+}
+
+/** Fuente del CSS personalizado en un borrador de la vista previa (solo si está activado). */
+export function previewCssSource(design: Pick<StoreDesign, 'customCss'> | null | undefined): string {
+  const c = design?.customCss;
+  return c && c.enabled && typeof c.source === 'string' ? c.source : '';
 }

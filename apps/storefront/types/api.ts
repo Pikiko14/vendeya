@@ -11,12 +11,29 @@ export type StoreSectionItem = NonNullable<SharedStoreSection['items']>[number] 
   mediaUrl?: string | null;
 };
 
+/**
+ * Banner de imagen tal como lo entrega el API: datos validados + URL firmada de cada imagen.
+ * `mediaWidth`/`mediaHeight` (opcionales) evitan saltos de diseño si el API conoce las dimensiones.
+ */
+export type StoreBannerSlide = Omit<NonNullable<SharedStoreSection['slides']>[number], 'mediaKey'> & {
+  mediaKey?: string;
+  mediaUrl?: string | null;
+  mediaUrlMobile?: string | null;
+  mediaWidth?: number | null;
+  mediaHeight?: number | null;
+};
+
 /** Sección tal como la entrega el API público: datos validados + URLs firmadas (nunca la clave). */
-export interface StoreSection extends Omit<SharedStoreSection, 'enabled' | 'items' | 'mediaKey'> {
+export interface StoreSection extends Omit<SharedStoreSection, 'enabled' | 'items' | 'mediaKey' | 'slides'> {
   enabled?: boolean;
   mediaKey?: string;
   mediaUrl?: string | null;
+  /** Imagen del hero solo para móvil (hero.mediaKeyMobile firmada). */
+  mediaUrlMobile?: string | null;
+  /** Imagen de fondo de la sección (style.bgMediaKey firmada). */
+  bgMediaUrl?: string | null;
   items?: StoreSectionItem[];
+  slides?: StoreBannerSlide[];
 }
 
 export interface StoreCategory {
@@ -79,6 +96,8 @@ export interface StoreInfo {
   closedBehavior: 'SCHEDULED' | 'CLOSED' | string;
   features: { watermark: boolean; webChat: boolean; bot: boolean; whatsappOrder: boolean };
   botName: string;
+  /** CSS personalizado publicado (ya saneado y con alcance .vy-store por el API; el catálogo lo re-sanea). */
+  customCss?: string | null;
 }
 
 export interface ProductImage {

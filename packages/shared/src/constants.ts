@@ -40,6 +40,8 @@ export const PLAN_FEATURES = [
   'watermark',
   /** Facturación electrónica DIAN (Pro y Distribuidor). */
   'eInvoicing',
+  /** CSS personalizado de la tienda (Pro y Distribuidor). */
+  'customCss',
 ] as const;
 export type PlanFeature = (typeof PLAN_FEATURES)[number];
 

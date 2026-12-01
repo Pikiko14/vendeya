@@ -4,7 +4,10 @@ import { X } from 'lucide-vue-next';
 /**
  * Diálogo accesible: aria-modal, foco atrapado, Esc para cerrar, devuelve el foco al cerrar.
  * side = right (drawer), bottom (hoja en móvil) o center (modal).
+ * Se teletransporta a <body>: lleva la clase de alcance de la tienda (vy-store) para que el CSS
+ * personalizado (siempre con prefijo .vy-store) también aplique al carrito, menú y diálogos.
  */
+const scope = STORE_SCOPE;
 const props = withDefaults(defineProps<{ open: boolean; title: string; side?: 'right' | 'center' | 'bottom'; wide?: boolean }>(), { side: 'center', wide: false });
 const emit = defineEmits<{ close: [] }>();
 const panel = ref<HTMLElement | null>(null);
@@ -71,7 +74,7 @@ const enterFrom = computed(() => (props.side === 'right' ? 'translate-x-full' : 
 <template>
   <Teleport to="body">
     <Transition enter-active-class="transition duration-200" leave-active-class="transition duration-150" enter-from-class="opacity-0" leave-to-class="opacity-0">
-      <div v-if="open" class="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px]" aria-hidden="true" @click="emit('close')" />
+      <div v-if="open" class="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px]" :class="scope" aria-hidden="true" @click="emit('close')" />
     </Transition>
     <Transition
       enter-active-class="transition duration-300 ease-out"
@@ -87,7 +90,7 @@ const enterFrom = computed(() => (props.side === 'right' ? 'translate-x-full' : 
         :aria-labelledby="titleId"
         tabindex="-1"
         class="fixed z-50 flex flex-col overflow-hidden bg-bg text-ink shadow-2xl focus:outline-none"
-        :class="panelClass"
+        :class="[panelClass, scope]"
       >
         <header class="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
           <h2 :id="titleId" class="text-lg font-bold">{{ title }}</h2>

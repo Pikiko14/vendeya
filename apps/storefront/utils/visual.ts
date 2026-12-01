@@ -107,6 +107,7 @@ interface HeroLike {
   mediaUrl?: string | null;
   enabled?: boolean;
   style?: { bg?: string; hideOnDesktop?: boolean; hideOnMobile?: boolean } | null;
+  hero?: { hideText?: boolean; headerMode?: string } | null;
 }
 
 const COLOR_HEROES = new Set(['gradient', 'centered', 'mesh']);
@@ -132,8 +133,13 @@ export interface HeaderOverlay {
 const NO_OVERLAY: HeaderOverlay = { overlay: false, bg: 'default', customId: null, photo: false };
 
 /**
- * Cabecera 'transparent': se superpone SOLO en el inicio cuando la primera sección visible es una
- * portada (en otras páginas o sin portada se comporta como la clásica).
+ * ¿La cabecera se superpone a la portada? SOLO en el inicio cuando la primera sección visible es una
+ * portada (en otras páginas o sin portada se comporta como la clásica). La portada manda con
+ * `hero.headerMode`:
+ *  - 'below': cabecera sólida encima de la portada (nunca superpuesta).
+ *  - 'over': transparente sobre la portada con cualquier piel (salvo la flotante, que ya es una píldora).
+ *  - 'auto' (por defecto): solo con la piel 'transparent' y NUNCA si la portada es solo imagen
+ *    (hideText): esas imágenes suelen traer su propio texto y la cabecera lo taparía.
  */
 export function headerOverlay(
   headerStyle: string,
@@ -141,15 +147,20 @@ export function headerOverlay(
   sections: readonly HeroLike[] | null | undefined,
   variantOf: (s: HeroLike) => string,
 ): HeaderOverlay {
-  if (headerStyle !== 'transparent' || !isHome) return NO_OVERLAY;
+  if (!isHome || headerStyle === 'floating') return NO_OVERLAY;
   const first = (sections ?? []).find((s) => s.enabled !== false && s.type !== 'announcement');
   if (!first || first.type !== 'hero' || first.style?.hideOnMobile || first.style?.hideOnDesktop) return NO_OVERLAY;
+  const mode = first.hero?.headerMode === 'over' || first.hero?.headerMode === 'below' ? first.hero.headerMode : 'auto';
+  const imageOnly = !!first.hero?.hideText;
+  if (mode === 'below') return NO_OVERLAY;
+  if (mode === 'auto' && (headerStyle !== 'transparent' || imageOnly)) return NO_OVERLAY;
   const variant = variantOf(first);
-  const bg = heroBackground(variant, first);
+  const photo = !!first.mediaUrl && (variant === 'image' || imageOnly);
+  const bg = photo ? 'dark' : heroBackground(variant, first);
   return {
     overlay: true,
     bg,
     customId: first.style?.bg && first.id && /^[a-z0-9-]{1,40}$/.test(first.id) ? first.id : null,
-    photo: variant === 'image' && !!first.mediaUrl,
+    photo,
   };
 }

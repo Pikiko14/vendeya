@@ -186,6 +186,7 @@ export const SECTION_TYPES = [
   'info',
   'faq',
   'products',
+  'imageBanner',
 ] as const;
 export type SectionType = (typeof SECTION_TYPES)[number];
 
@@ -206,6 +207,7 @@ export const SECTION_VARIANTS = {
   info: ['columns', 'compact', 'cards', 'bento'],
   faq: ['accordion', 'columns'],
   products: ['default'],
+  imageBanner: ['single', 'carousel'],
 } as const satisfies Record<SectionType, readonly [string, ...string[]]>;
 
 /** Fondo de cada sección; el contraste del texto se recalcula para cada uno (WCAG AA). */
@@ -269,6 +271,13 @@ export const sectionStyleSchema = z
     text: hex.optional(),
     accent: hex.optional(),
     paddingY: z.enum(PADDINGS).optional(),
+    /** Espaciado independiente arriba y abajo (si se definen, mandan sobre paddingY). */
+    paddingTop: z.enum(PADDINGS).optional(),
+    paddingBottom: z.enum(PADDINGS).optional(),
+    /** Imagen de fondo (subida por el comercio) con capa de color encima para garantizar contraste. */
+    bgMediaKey: z.string().regex(/^[a-z0-9/_.-]{1,200}$/i).optional(),
+    /** Opacidad (0-90 %) de la capa de color (style.bg u oscuro) sobre la imagen de fondo. */
+    bgMediaOverlay: z.number().int().min(0).max(90).optional(),
     align: z.enum(ALIGNS).optional(),
     width: z.enum(WIDTHS).optional(),
     colsDesktop: z.number().int().min(1).max(6).optional(),
@@ -321,6 +330,7 @@ export const SECTION_TEXTS = {
   info: { hoursTitle: 'Horario', zonesTitle: 'Domicilios', paymentsTitle: 'Medios de pago', contactTitle: 'Contacto', locationsTitle: 'Sedes', closed: 'Cerrado', today: 'Hoy', free: 'Gratis' },
   faq: {},
   products: { searchPlaceholder: 'Buscar productos, marcas…', allFilter: 'Todo', empty: 'No encontramos productos', loadMore: 'Ver más productos' },
+  imageBanner: {},
 } as const satisfies Record<SectionType, Record<string, string>>;
 
 /** Textos globales de la tienda (cabecera, carrito, pie de página…). */
@@ -353,6 +363,82 @@ const sectionItemSchema = z
   .strict();
 export type SectionItem = z.infer<typeof sectionItemSchema>;
 
+// ─────────── Banner de imagen y opciones del hero ───────────
+
+export const BANNER_FITS = ['cover', 'contain', 'natural'] as const;
+export const BANNER_HEIGHTS = ['auto', 'sm', 'md', 'lg', 'xl'] as const;
+export const BANNER_GAPS = ['none', 'sm', 'md', 'lg'] as const;
+export const BANNER_LINK_ACTIONS = ['none', 'products', 'product', 'category', 'url', 'whatsapp'] as const;
+
+/** Un banner: solo imagen (sin texto encima). El texto alternativo es obligatorio (accesibilidad). */
+export const bannerSlideSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+    /** Imagen de escritorio (obligatoria) y otra opcional para móvil. */
+    mediaKey: z.string().regex(/^[a-z0-9/_.-]{1,200}$/i),
+    mediaKeyMobile: z.string().regex(/^[a-z0-9/_.-]{1,200}$/i).optional(),
+    alt: z.string().trim().min(3, 'Describe la imagen (texto alternativo)').max(160),
+    fit: z.enum(BANNER_FITS).default('natural'),
+    /** Punto focal en % (para "cubrir"). */
+    focalX: z.number().int().min(0).max(100).default(50),
+    focalY: z.number().int().min(0).max(100).default(50),
+    linkAction: z.enum(BANNER_LINK_ACTIONS).default('none'),
+    url: safeUrlSchema.optional(),
+    category: z.string().regex(/^[a-z0-9-]{1,80}$/).optional(),
+    product: z.string().regex(/^[a-z0-9-]{1,120}$/).optional(),
+  })
+  .strict()
+  .superRefine((b, ctx) => {
+    if (b.linkAction === 'url' && !b.url) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['url'], message: 'Falta el enlace' });
+    if (b.linkAction === 'category' && !b.category) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['category'], message: 'Falta la categoría' });
+    if (b.linkAction === 'product' && !b.product) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['product'], message: 'Falta el producto' });
+  });
+export type BannerSlide = z.infer<typeof bannerSlideSchema>;
+
+export const bannerOptionsSchema = z
+  .object({
+    heightDesktop: z.enum(BANNER_HEIGHTS).default('auto'),
+    heightMobile: z.enum(BANNER_HEIGHTS).default('auto'),
+    radius: z.number().int().min(0).max(40).default(0),
+    /** Margen alrededor del banner (none = de borde a borde). */
+    gap: z.enum(BANNER_GAPS).default('none'),
+    autoplay: z.boolean().default(false),
+    intervalMs: z.number().int().min(3000).max(12000).default(5000),
+    arrows: z.boolean().default(true),
+    dots: z.boolean().default(true),
+  })
+  .strict();
+export type BannerOptions = z.infer<typeof bannerOptionsSchema>;
+
+export const TEXT_POSITIONS = ['top-left', 'top-center', 'top-right', 'center-left', 'center', 'center-right', 'bottom-left', 'bottom-center', 'bottom-right'] as const;
+export const HERO_HEIGHTS = ['sm', 'md', 'lg', 'xl', 'screen'] as const;
+export const TITLE_SIZES = ['sm', 'md', 'lg', 'xl'] as const;
+export const HERO_HEADER_MODES = ['auto', 'over', 'below'] as const;
+
+/** Opciones del hero: imagen sola, posición del texto, capa de color, alto y relación con el navbar. */
+/** Opacidad mínima de la capa cuando hay texto visible sobre una imagen (garantiza contraste AA). */
+export const HERO_MIN_TEXT_OVERLAY = 45;
+
+export const heroOptionsSchema = z
+  .object({
+    /** Oculta título, subtítulo, etiqueta y botones: la imagen se muestra sola (banners con texto propio). */
+    hideText: z.boolean().optional(),
+    textPosition: z.enum(TEXT_POSITIONS).optional(),
+    overlayColor: hex.optional(),
+    /** Opacidad de la capa (0-90 %). Con texto visible sobre imagen, el catálogo aplica un mínimo para AA. */
+    overlayOpacity: z.number().int().min(0).max(90).optional(),
+    height: z.enum(HERO_HEIGHTS).optional(),
+    titleSize: z.enum(TITLE_SIZES).optional(),
+    /** Navbar encima del hero (transparente), arriba (sólido) o lo que diga el estilo. */
+    headerMode: z.enum(HERO_HEADER_MODES).optional(),
+    /** Imagen opcional solo para móvil. */
+    mediaKeyMobile: z.string().regex(/^[a-z0-9/_.-]{1,200}$/i).optional(),
+    focalX: z.number().int().min(0).max(100).optional(),
+    focalY: z.number().int().min(0).max(100).optional(),
+  })
+  .strict();
+export type HeroOptions = z.infer<typeof heroOptionsSchema>;
+
 export const storeSectionSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9-]{1,40}$/),
@@ -377,6 +463,11 @@ export const storeSectionSchema = z
     items: z.array(sectionItemSchema).max(12).optional(),
     style: sectionStyleSchema.optional(),
     texts: textsRecord.optional(),
+    /** Banner de imagen / carrusel: banners y opciones. */
+    slides: z.array(bannerSlideSchema).max(8).optional(),
+    banner: bannerOptionsSchema.optional(),
+    /** Opciones del hero (portada). */
+    hero: heroOptionsSchema.optional(),
   })
   .strict()
   .superRefine((s, ctx) => {
@@ -422,6 +513,11 @@ export const storeDesignSchema = z
     tokens: themeTokensSchema,
     sections: sectionsArray,
     copy: storeCopySchema.default({}),
+    /** CSS personalizado (Pro/Distribuidor). Se sanea con sanitizeStoreCss en el API y en el catálogo. */
+    customCss: z
+      .object({ source: z.string().max(10 * 1024), enabled: z.boolean() })
+      .strict()
+      .optional(),
   })
   .strict();
 export type StoreDesign = z.infer<typeof storeDesignSchema>;

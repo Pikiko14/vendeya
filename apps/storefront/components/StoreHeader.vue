@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { initials } from '~/utils/availability';
 import { ArrowDown, Menu, Search, ShoppingBag } from 'lucide-vue-next';
-import { sectionVariant } from '@vendeya/shared';
 import type { StoreInfo } from '~/types/api';
 
 /**
@@ -11,6 +10,8 @@ import type { StoreInfo } from '~/types/api';
  *  - floating: píldora de vidrio separada del borde que se compacta al bajar.
  *  - transparent: en el inicio, si la primera sección es una portada, se superpone a ella con la
  *    paleta AA de esa portada y se vuelve sólida al hacer scroll; en el resto, clásica.
+ *    La portada decide con hero.headerMode: 'below' (sólida arriba), 'over' (encima con cualquier
+ *    piel) o 'auto' (solo la piel transparente y nunca sobre una portada "solo imagen").
  * Opciones: distribución (inline, centered, stacked, split, search), fondo (paletas AA .vy-bg-* o
  * vidrio), alto, logo, nombre, menú de categorías (plain, pill, underline, none; en móvil va en un
  * panel lateral accesible), búsqueda (ícono, barra o ninguna), botón destacado (WhatsApp o
@@ -22,19 +23,18 @@ const cart = useCart();
 const theme = useStoreTheme();
 const route = useRoute();
 const tokens = computed(() => theme.value.tokens);
-const cfg = computed(() => resolveHeader(tokens.value));
+// Configuración, menú y superposición compartidos con el layout (que reserva el alto de la cabecera).
+const { cfg, isHome, navRow, navCategories, hasNav, overlay } = useHeaderLayout(
+  toRef(props, 'store'),
+  toRef(props, 'hideCart'),
+);
 const style = computed(() => cfg.value.skin);
 const layout = computed(() => cfg.value.layout);
 const openState = computed(() => (tokens.value.template === 'menu' ? storeOpenState(props.store.locations) : null));
-const isHome = computed(() => route.path.replace(/\/$/, '') === to('').replace(/\/$/, ''));
-const overlay = computed(() => headerOverlay(style.value, isHome.value, props.store.sections, (s) => sectionVariant(s as Parameters<typeof sectionVariant>[0])));
 const scrolled = useScrolled(style.value === 'transparent' ? 24 : 12);
 /** Superpuesta y arriba del todo: transparente con los colores de la portada. */
 const clear = computed(() => overlay.value.overlay && !scrolled.value);
 const float = computed(() => style.value === 'floating');
-const navRow = computed(() => navOnOwnRow(layout.value));
-const navCategories = computed(() => props.store.categories.filter((c) => !c.parentId).slice(0, navRow.value ? 8 : layout.value === 'split' ? 5 : 6));
-const hasNav = computed(() => cfg.value.navStyle !== 'none' && navCategories.value.length > 0 && !props.hideCart);
 const isCurrent = (slug: string) => route.path.endsWith(`/c/${slug}`);
 const preview = useVyPreview();
 const pf = (name: string) => (preview.value ? name : undefined);
@@ -57,8 +57,8 @@ const headerClass = computed(() => {
   if (float.value) return 'vy-header-float';
   const divider = c.divider ? 'border-b border-line/70' : '';
   if (overlay.value.overlay) {
-    const h = c.height === 'compact' ? 'vy-hh-sm' : c.height === 'tall' ? 'vy-hh-lg' : '';
-    const base = `vy-header-overlap ${h}`;
+    // El alto que se superpone (--vy-hh) lo reserva el layout (estimado en SSR y medido en el cliente).
+    const base = 'vy-header-overlap';
     if (!clear.value) return `${base} ${divider} ${c.surface === 'skin' ? headerSurfaceClass({ skin: 'classic', surface: 'skin' }) : headerSurfaceClass(c)}`;
     if (overlay.value.photo) return `${base} border-b vy-header-clear vy-bg-dark`;
     const palette = overlay.value.customId ? sectionColorClass(overlay.value.customId) : sectionBgClass(overlay.value.bg);

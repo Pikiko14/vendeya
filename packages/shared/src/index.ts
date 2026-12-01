@@ -8,3 +8,4 @@ export * from './templates';
 export * from './icons';
 export * from './preview';
 export * from './einvoice';
+export * from './custom-css';
