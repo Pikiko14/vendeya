@@ -5,6 +5,9 @@ const bool = z
   .optional()
   .transform((v) => v === 'true' || v === '1');
 
+/** Secreto de desarrollo de los webhooks de facturación: en producción se rechazan los webhooks si no se cambia. */
+export const DEV_EINVOICING_SECRET = 'dev_einvoicing_webhook_secret_0123456789';
+
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -46,6 +49,12 @@ const schema = z
     TURNSTILE_MODE: z.enum(['simulated', 'live']).default('simulated'),
     TURNSTILE_SECRET: z.string().optional(),
     WA_GATEWAY_MODE: z.enum(['simulated', 'live']).default('simulated'),
+    /** Facturación electrónica: secreto HMAC de los webhooks del proveedor tecnológico. */
+    EINVOICING_WEBHOOK_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(24).default(DEV_EINVOICING_SECRET)),
+    /** URL base del proveedor tecnológico real (solo modo live). */
+    EINVOICING_PROVIDER_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
+    /** Retardo del acuse simulado de la DIAN (ms). */
+    EINVOICING_SIM_DELAY_MS: z.coerce.number().int().min(0).max(600_000).default(3000),
     SWAGGER_ENABLED: bool,
     SWAGGER_USER: z.string().optional(),
     SWAGGER_PASSWORD: z.string().optional(),

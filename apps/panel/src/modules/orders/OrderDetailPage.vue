@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { formatCOP, formatDateTime, ORDER_STATUS_LABELS, ORDER_TRANSITIONS, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, type OrderStatus, type PaymentMethodCode } from '@vendeya/shared';
-import { Check, ExternalLink, FileText, MapPin, MessageCircle, Phone, Plus, Repeat, Sparkles, Store, Truck, User, X } from 'lucide-vue-next';
+import { EDOC_STATUS_LABELS, formatCOP, formatDateTime, ORDER_STATUS_LABELS, ORDER_TRANSITIONS, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, type OrderStatus, type PaymentMethodCode } from '@vendeya/shared';
+import { Check, ExternalLink, FileCheck2, FileText, MapPin, MessageCircle, Phone, Plus, Repeat, Sparkles, Store, Truck, User, X } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import PageHeader from '@/components/PageHeader.vue';
@@ -23,6 +23,8 @@ import { useLocationsStore } from '@/stores/locations';
 import { useRealtime } from '@/stores/realtime';
 import { toast } from '@/stores/toast';
 import { aiApi, type ReceiptResult } from '@/modules/ai/api';
+import { edocVariant } from '@/modules/einvoicing/api';
+import { useEInvoicingStore } from '@/modules/einvoicing/store';
 import { CHANNEL_LABELS, ordersApi, PAYMENT_ROW_LABELS, PAYMENT_STATUS_LABELS, statusVariant, type Order, type OrderPayment } from './api';
 
 const route = useRoute();
@@ -34,6 +36,8 @@ const order = ref<Order | null>(null);
 const busy = ref(false);
 const canSell = computed(() => auth.hasRole('OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT'));
 const canMove = computed(() => auth.hasRole('OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT', 'WAREHOUSE'));
+const einv = useEInvoicingStore();
+const canInvoice = computed(() => einv.canEmit && !!order.value && !order.value.invoiceId && order.value.status !== 'CANCELLED' && order.value.status !== 'DRAFT');
 
 async function load() {
   try {
@@ -171,6 +175,11 @@ const reached = (s: OrderStatus) => order.value?.history.some((h) => h.toStatus 
     <PageHeader :title="order ? `Pedido #${order.number}` : 'Pedido'" :back="{ name: 'orders' }" back-label="Pedidos">
       <template v-if="order" #actions>
         <Badge :variant="statusVariant(order.status)" dot class="px-3 py-1 text-sm">{{ ORDER_STATUS_LABELS[order.status] }}</Badge>
+        <Button v-if="einv.enabled && order.invoiceId" variant="outline" size="sm" :to="{ name: 'einvoice', params: { id: order.invoiceId } }">
+          <FileCheck2 class="h-4 w-4" /> Ver factura
+          <Badge v-if="order.invoiceStatus" :variant="edocVariant(order.invoiceStatus)" class="ml-1">{{ EDOC_STATUS_LABELS[order.invoiceStatus] }}</Badge>
+        </Button>
+        <Button v-else-if="canInvoice" size="sm" :to="{ name: 'einvoice-new', query: { orderIds: order.id } }"><FileCheck2 class="h-4 w-4" /> Facturar</Button>
         <Button variant="outline" size="sm" @click="receipt"><FileText class="h-4 w-4" /> Recibo PDF</Button>
         <Button v-if="canSell" variant="outline" size="sm" @click="repeat"><Repeat class="h-4 w-4" /> Repetir</Button>
       </template>

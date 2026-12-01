@@ -200,7 +200,7 @@ model Membership {
   id           String   @id @default(uuid()) @db.Uuid
   userId       String   @db.Uuid
   merchantId   String   @db.Uuid
-  role         String // OWNER | ADMIN | SELLER | WAREHOUSE | CHAT_AGENT | READONLY
+  role         String // OWNER | ADMIN | SELLER | WAREHOUSE | CHAT_AGENT | ACCOUNTANT | READONLY
   allLocations Boolean  @default(false)
   locationIds  String[]
   active       Boolean  @default(true)
@@ -325,6 +325,8 @@ model Product {
   onDemandDays      Int?
   presaleUntil      DateTime?
   taxRate           Int            @default(0)
+  /// Tratamiento tributario DIAN (TAX_CODES): IVA_19 | IVA_5 | IVA_0 | EXCLUIDO | INC_8. Coherente con taxRate.
+  taxCode           String         @default("EXCLUIDO")
   soldOutBehavior   String         @default("SHOW") // HIDE | SHOW | WAITLIST
   lowStockThreshold Int?
   trackLots         Boolean        @default(false)
@@ -1081,4 +1083,174 @@ model DailyStats {
   units      Int    @default(0)
 
   @@unique([merchantId, date, dimension, key])
+}
+
+// ───────────────────────────── Facturación electrónica DIAN ─────────────────────────────
+// Ver docs/facturacion.md. VendeYa NO firma ni transmite a la DIAN: todo pasa por un proveedor
+// tecnológico autorizado detrás de EInvoicingProviderPort.
+
+/// Perfil fiscal del comercio (emisor). Los secretos del proveedor van cifrados (AES-256-GCM).
+model FiscalProfile {
+  id                String   @id @default(uuid()) @db.Uuid
+  merchantId        String   @unique @db.Uuid
+  /// Datos del emisor validados con fiscalPartySchema (tipo de persona, documento, DV, razón social…).
+  party             Json?
+  regime            String   @default("RESPONSABLE_IVA")
+  responsibilities  String[]
+  cityCode          String?
+  billingEmail      String?
+  providerMode      String   @default("simulated") // simulated | live
+  providerName      String   @default("Proveedor simulado VendeYa")
+  environment       String   @default("HABILITACION") // HABILITACION | PRODUCCION
+  /// {apiKey, apiSecret, softwareId, softwarePin, testSetId} cifrado. Nunca se devuelve.
+  providerConfigEnc String?
+  /// Años de conservación de XML/PDF (configurable; por defecto 10).
+  retentionYears    Int      @default(10)
+  /// {retefuenteBp, reteivaBp, reteicaPerMilThousandths} sugeridos al facturar a personas jurídicas.
+  retentionDefaults Json     @default("{}")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+/// Pasos del asistente de habilitación (ENABLEMENT_STEPS).
+model EInvoiceEnablementStep {
+  id          String    @id @default(uuid()) @db.Uuid
+  merchantId  String    @db.Uuid
+  step        String
+  status      String    @default("PENDING") // PENDING | IN_PROGRESS | DONE
+  notes       String?
+  completedAt DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([merchantId, step])
+}
+
+/// Resoluciones de numeración DIAN (o consecutivos internos de notas). Una ACTIVA por tipo (índice parcial).
+model NumberingResolution {
+  id               String   @id @default(uuid()) @db.Uuid
+  merchantId       String   @db.Uuid
+  documentType     String // INVOICE | CREDIT_NOTE | DEBIT_NOTE | POS
+  resolutionNumber String
+  prefix           String   @default("")
+  rangeFrom        Int
+  rangeTo          Int
+  /// Siguiente consecutivo a asignar (se incrementa con bloqueo de fila al emitir).
+  nextNumber       Int
+  validFrom        DateTime @db.Date
+  validTo          DateTime @db.Date
+  technicalKeyEnc  String?
+  active           Boolean  @default(false)
+  /// true = consecutivo interno de notas (las notas no requieren autorización de numeración).
+  internal         Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([merchantId, documentType, active])
+}
+
+/// Parámetros tributarios por año (global, editable en plataforma). verified=false si no se confirmó la fuente.
+model FiscalYearParams {
+  year              Int      @id
+  uvt               Int
+  retefuenteRateBp  Int
+  retefuenteBaseUvt Decimal  @db.Decimal(8, 2)
+  reteivaRateBp     Int
+  reteivaBaseUvt    Decimal  @db.Decimal(8, 2)
+  source            String
+  verified          Boolean  @default(false)
+  notes             String?
+  updatedAt         DateTime @updatedAt
+}
+
+/// Datos fiscales del cliente (adquiriente), cifrados porque incluyen el documento de identidad.
+model CustomerFiscal {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  customerId String   @unique @db.Uuid
+  partyEnc   String
+  updatedAt  DateTime @updatedAt
+
+  @@index([merchantId])
+}
+
+/// Documento electrónico (factura, nota crédito, nota débito, documento equivalente POS).
+/// Inmutable una vez sale de DRAFT (trigger en BD): solo cambian estado, datos del proveedor y archivos.
+/// Montos en CENTAVOS (BigInt: una factura puede superar los 21 millones de pesos).
+model ElectronicDocument {
+  id                String    @id @default(uuid()) @db.Uuid
+  merchantId        String    @db.Uuid
+  type              String // INVOICE | CREDIT_NOTE | DEBIT_NOTE | POS
+  status            String    @default("DRAFT") // DRAFT | QUEUED | SENT | ACCEPTED | REJECTED | VOIDED
+  environment       String    @default("HABILITACION")
+  prefix            String?
+  number            Int?
+  fullNumber        String?
+  resolutionId      String?   @db.Uuid
+  /// Copia de la resolución usada (número, rango, vigencia) para la representación gráfica.
+  resolution        Json?
+  issueDate         DateTime?
+  dueDate           DateTime?
+  customerId        String?   @db.Uuid
+  customer          Json
+  seller            Json
+  lines             Json
+  taxSubtotals      Json
+  withholdings      Json      @default("[]")
+  lineExtension     BigInt
+  taxExclusive      BigInt
+  taxTotal          BigInt
+  ivaTotal          BigInt
+  incTotal          BigInt
+  payable           BigInt
+  withholdingTotal  BigInt    @default(0)
+  paymentMeans      String // CASH | TRANSFER | CARD | CREDIT
+  notes             String?
+  orderIds          String[]
+  relatedDocumentId String?   @db.Uuid
+  reasonCode        String?
+  reasonDescription String?
+  fullCredit        Boolean   @default(false)
+  cufe              String?
+  qrData            String?
+  providerName      String?
+  providerTrackingId String?  @unique
+  xmlKey            String?
+  pdfKey            String?
+  retainUntil       DateTime?
+  idempotencyKey    String
+  attempts          Int       @default(0)
+  lastErrorCode     String?
+  lastErrorMessage  String?
+  errors            Json?
+  createdById       String?   @db.Uuid
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  sentAt            DateTime?
+  acceptedAt        DateTime?
+  rejectedAt        DateTime?
+  voidedAt          DateTime?
+  events            ElectronicDocumentEvent[]
+
+  @@unique([merchantId, idempotencyKey])
+  @@unique([merchantId, type, fullNumber])
+  @@index([merchantId, type, status, issueDate])
+  @@index([merchantId, customerId])
+  @@index([merchantId, relatedDocumentId])
+}
+
+/// Historial de estados del documento (solo inserción).
+model ElectronicDocumentEvent {
+  id         String             @id @default(uuid()) @db.Uuid
+  merchantId String             @db.Uuid
+  documentId String             @db.Uuid
+  fromStatus String?
+  toStatus   String
+  source     String // USER | WORKER | WEBHOOK | SYSTEM
+  code       String?
+  message    String?
+  userId     String?            @db.Uuid
+  createdAt  DateTime           @default(now())
+  document   ElectronicDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
+
+  @@index([merchantId, documentId, createdAt])
 }

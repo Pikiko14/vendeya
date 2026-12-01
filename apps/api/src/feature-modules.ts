@@ -2,6 +2,7 @@ import { AiModule } from './ai/ai.module';
 import { Phase8Module } from './phase8.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { ChatModule } from './chat/chat.module';
+import { EInvoicingModule } from './einvoicing/einvoicing.module';
 import { EventsModule } from './common/events';
 import { QueuesModule } from './common/queues';
 import { InventoryModule } from './inventory/inventory.module';
@@ -11,4 +12,4 @@ import { StorageModule } from './storage/storage.service';
 import { StoreModule } from './store/store.module';
 
 /** Módulos de negocio que se agregan por fases. */
-export const FEATURE_MODULES: any[] = [EventsModule, QueuesModule, StorageModule, ProductsModule, InventoryModule, StoreModule, OrdersModule, AiModule, AssistantModule, ChatModule, Phase8Module];
+export const FEATURE_MODULES: any[] = [EventsModule, QueuesModule, StorageModule, ProductsModule, InventoryModule, StoreModule, OrdersModule, AiModule, AssistantModule, ChatModule, Phase8Module, EInvoicingModule];

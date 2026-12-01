@@ -8,6 +8,7 @@ export type DomainEvents = {
   'message.created': { merchantId: string; conversationId: string; messageId: string; direction: string };
   'conversation.updated': { merchantId: string; conversationId: string };
   'channel.status': { merchantId: string; channelId: string; status: string; qr?: string | null };
+  'einvoice.status': { merchantId: string; documentId: string; status: string };
 };
 
 /** Bus de eventos de dominio en proceso (los manejadores nunca rompen el flujo principal). */

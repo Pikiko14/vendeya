@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { slugify } from '@vendeya/shared';
+import { slugify, TAX_CODES, taxCodeFromRate, type TaxCode } from '@vendeya/shared';
 import { randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
 import { requireMerchantId } from '../common/context';
@@ -60,6 +60,7 @@ export class ProductsService {
           status: true,
           featured: true,
           taxRate: true,
+          taxCode: true,
           updatedAt: true,
           category: { select: { id: true, name: true } },
           images: { select: { thumbKey: true, blurDataUrl: true }, orderBy: { sortOrder: 'asc' }, take: 1 },
@@ -206,9 +207,10 @@ export class ProductsService {
   }
 
   private productData(dto: Partial<ProductDto>) {
-    const { variants: _v, saleUnits: _s, basePrice: _b, baseCost: _c, generateMatrix: _g, attributes, tags, ...rest } = dto;
+    const { variants: _v, saleUnits: _s, basePrice: _b, baseCost: _c, generateMatrix: _g, attributes, tags, taxCode, taxRate, ...rest } = dto;
     return {
       ...rest,
+      ...productTax(taxCode, taxRate),
       ...(attributes ? { attributes: attributes as unknown as Prisma.InputJsonValue } : {}),
       ...(tags ? { tags: [...new Set(tags.map((t) => t.toLowerCase().trim()).filter(Boolean))] } : {}),
     };
@@ -402,4 +404,14 @@ export class ProductsService {
         .catch(() => undefined);
     }
   }
+}
+
+/**
+ * Mantiene coherentes taxCode (DIAN) y taxRate (tarifa usada en pedidos): el código manda; si solo
+ * llega la tarifa se deriva el código (8 % = impuesto al consumo).
+ */
+export function productTax(taxCode?: string, taxRate?: number): { taxCode?: string; taxRate?: number } {
+  if (taxCode && taxCode in TAX_CODES) return { taxCode, taxRate: TAX_CODES[taxCode as TaxCode].rate };
+  if (taxRate !== undefined) return { taxRate, taxCode: taxCodeFromRate(taxRate, taxRate === 8) };
+  return {};
 }

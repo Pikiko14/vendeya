@@ -18,7 +18,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { PRODUCT_STATUSES, SALE_CHANNELS } from '@vendeya/shared';
+import { PRODUCT_STATUSES, SALE_CHANNELS, TAX_CODE_KEYS } from '@vendeya/shared';
 import { PageQueryDto } from '../common/pagination';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -60,7 +60,9 @@ export class ProductDto {
   @IsOptional() @IsIn(PRODUCT_STATUSES as unknown as string[]) status?: string;
   @IsOptional() @IsInt() @Min(1) @Max(365) onDemandDays?: number | null;
   @IsOptional() @Type(() => Date) @IsDate() presaleUntil?: Date | null;
-  @IsOptional() @IsIn([0, 5, 19]) taxRate?: number;
+  @IsOptional() @IsIn([0, 5, 8, 19]) taxRate?: number;
+  /** Tratamiento tributario DIAN. Si llega, manda sobre taxRate (que se ajusta a su tarifa). */
+  @IsOptional() @IsIn(TAX_CODE_KEYS as unknown as string[]) taxCode?: string;
   @IsOptional() @IsIn(['HIDE', 'SHOW', 'WAITLIST']) soldOutBehavior?: string;
   @IsOptional() @IsInt() @Min(0) @Max(10_000) lowStockThreshold?: number | null;
   @IsOptional() @IsBoolean() trackLots?: boolean;

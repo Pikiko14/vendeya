@@ -67,6 +67,27 @@ export class PdfService {
     ]);
   }
 
+  /**
+   * HTML → PDF con Gotenberg (recursos adjuntos como archivos del mismo formulario: el contenedor
+   * solo permite file:///tmp) y respaldo PDF nativo de texto si Gotenberg no está disponible.
+   */
+  async renderHtml(html: string, fallbackLines: string[], assets: Array<{ name: string; data: Buffer; type: string }> = []): Promise<{ pdf: Buffer; engine: 'gotenberg' | 'native' }> {
+    if (env().NODE_ENV !== 'test') {
+      try {
+        const form = new FormData();
+        form.append('files', new Blob([html], { type: 'text/html' }), 'index.html');
+        for (const a of assets) form.append('files', new Blob([new Uint8Array(a.data)], { type: a.type }), a.name);
+        form.append('preferCssPageSize', 'false');
+        const res = await safeFetch(`${env().GOTENBERG_URL}/forms/chromium/convert/html`, { method: 'POST', body: form, timeoutMs: 20_000 });
+        if (res.ok) return { pdf: Buffer.from(await res.arrayBuffer()), engine: 'gotenberg' };
+        this.logger.warn(`Gotenberg respondió ${res.status}; se usa PDF de respaldo`);
+      } catch (e) {
+        this.logger.warn(`Gotenberg no disponible (${(e as Error).message}); se usa PDF de respaldo`);
+      }
+    }
+    return { pdf: this.fallbackPdf(fallbackLines), engine: 'native' };
+  }
+
   /** PDF 1.4 de texto plano (Helvetica) generado sin dependencias. */
   fallbackPdf(lines: string[]): Buffer {
     const ascii = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7e]/g, '?').replace(/[\\()]/g, (c) => `\\${c}`);

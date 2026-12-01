@@ -7,3 +7,4 @@ export * from './wa-ui';
 export * from './templates';
 export * from './icons';
 export * from './preview';
+export * from './einvoice';

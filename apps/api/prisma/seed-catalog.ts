@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { slugify } from '@vendeya/shared';
+import { slugify, taxCodeFromRate } from '@vendeya/shared';
 import { seedCommerce } from './seed-commerce';
 
 type P = {
@@ -90,7 +90,9 @@ export async function seedCatalog(sys: PrismaClient, merchantId: string, slug: s
         description: p.description,
         tags: p.tags ?? [],
         attributes: (p.attributes ?? []) as never,
-        taxRate: p.tax ?? 0,
+        taxRate: slug === 'sabor-paisa' ? 8 : (p.tax ?? 0),
+        // Restaurante: impuesto al consumo (INC 8 %), no IVA.
+        taxCode: slug === 'sabor-paisa' ? 'INC_8' : taxCodeFromRate(p.tax ?? 0),
         featured: !!p.featured,
         status: p.status ?? 'ACTIVE',
         soldOutBehavior: slug === 'moda-andina' ? 'WAITLIST' : 'SHOW',

@@ -45,6 +45,7 @@ const ROLE_DESCRIPTIONS: Record<Role, string> = {
   SELLER: 'Gestiona pedidos y clientes en sus sedes.',
   WAREHOUSE: 'Opera el inventario de sus sedes.',
   CHAT_AGENT: 'Atiende conversaciones en el Chat Center.',
+  ACCOUNTANT: 'Emite y consulta facturas electrónicas, notas y reportes contables.',
   READONLY: 'Consulta información sin modificarla.',
 };
 

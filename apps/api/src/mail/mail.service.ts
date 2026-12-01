@@ -11,7 +11,7 @@ export class MailService {
   private readonly logger = new Logger(MailService.name);
   private readonly transporter: Transporter;
   /** Últimos correos (solo en pruebas) para verificar flujos sin SMTP. */
-  readonly outbox: Array<{ to: string; subject: string; text: string }> = [];
+  readonly outbox: Array<{ to: string; subject: string; text: string; attachments?: string[] }> = [];
 
   constructor() {
     const e = env();
@@ -38,5 +38,18 @@ export class MailService {
     } catch (e) {
       this.logger.warn(`No se pudo enviar correo: ${(e as Error).message}`);
     }
+  }
+
+  /** Correo con adjuntos (factura electrónica: PDF + XML). Lanza si el SMTP falla, para informar al usuario. */
+  async sendWithAttachments(to: string, subject: string, text: string, attachments: Array<{ filename: string; content: Buffer; contentType: string }>) {
+    if (env().NODE_ENV === 'test') {
+      this.outbox.push({ to, subject, text, attachments: attachments.map((a) => a.filename) });
+      return;
+    }
+    const html = `<div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:auto;padding:24px">${text
+      .split('\n')
+      .map((l) => `<p style="margin:0 0 8px">${escapeHtml(l)}</p>`)
+      .join('')}</div>`;
+    await this.transporter.sendMail({ from: env().MAIL_FROM, to, subject, text, html, attachments });
   }
 }

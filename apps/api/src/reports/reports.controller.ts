@@ -18,7 +18,7 @@ function range(from?: string, to?: string) {
 }
 
 @ApiTags('reports')
-@Roles('OWNER', 'ADMIN', 'READONLY', 'SELLER')
+@Roles('OWNER', 'ADMIN', 'READONLY', 'SELLER', 'ACCOUNTANT')
 @Controller('reports')
 export class ReportsController {
   constructor(private readonly reports: ReportsService) {}
@@ -56,7 +56,7 @@ export class ReportsController {
     return this.reports.campaigns();
   }
 
-  @Roles('OWNER', 'ADMIN')
+  @Roles('OWNER', 'ADMIN', 'ACCOUNTANT')
   @Throttle({ default: { limit: 20, ttl: 3_600_000 } })
   @Get('export')
   async export(@Res({ passthrough: true }) res: Response, @Query('report') report = 'sales', @Query('from') from?: string, @Query('to') to?: string, @Query('by') by = 'TOTAL') {

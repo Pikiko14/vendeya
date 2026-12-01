@@ -1,4 +1,4 @@
-import type { ProductStatus, SaleChannel } from '@vendeya/shared';
+import type { ProductStatus, SaleChannel, TaxCode } from '@vendeya/shared';
 import { http } from '@/lib/api';
 import { uploadFile } from '@/lib/download';
 import type { Paged } from '@/lib/types';
@@ -55,6 +55,8 @@ export interface Product {
   onDemandDays: number | null;
   presaleUntil: string | null;
   taxRate: number;
+  /** Tratamiento tributario para facturación electrónica (IVA 19 %, exento, excluido, INC…). */
+  taxCode?: TaxCode | null;
   soldOutBehavior: SoldOutBehavior;
   lowStockThreshold: number | null;
   trackLots: boolean;

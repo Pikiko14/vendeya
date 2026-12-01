@@ -33,6 +33,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit {
     this.events.on('order.created', (e) => this.emitOrder(e.merchantId, e.orderId, 'order.created', { orderId: e.orderId, channel: e.channel }));
     this.events.on('order.status', (e) => this.emitOrder(e.merchantId, e.orderId, 'order.status', { orderId: e.orderId, to: e.to }));
     this.events.on('payment.created', (e) => this.emitOrder(e.merchantId, e.orderId, 'payment.created', { orderId: e.orderId }));
+    this.events.on('einvoice.status', (e) => this.server?.to(`m:${e.merchantId}:all`).emit('einvoice.status', { documentId: e.documentId, status: e.status }));
     this.events.on('channel.status', (e) => this.server?.to(`m:${e.merchantId}:all`).emit('channel.status', { channelId: e.channelId, status: e.status }));
   }
 
@@ -47,7 +48,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit {
         select: { role: true, allLocations: true, locationIds: true },
       });
       if (!m || m.role === 'WAREHOUSE') throw new Error('sin acceso');
-      const all = m.allLocations || m.role === 'OWNER' || m.role === 'ADMIN';
+      const all = m.allLocations || m.role === 'OWNER' || m.role === 'ADMIN' || m.role === 'ACCOUNTANT';
       const rooms = [`u:${p.sub}`, `m:${p.mid}:any`, ...(all ? [`m:${p.mid}:all`] : m.locationIds.map((l) => `m:${p.mid}:loc:${l}`))];
       await socket.join(rooms);
       // Expira con el token de acceso: el cliente reconecta con uno nuevo.

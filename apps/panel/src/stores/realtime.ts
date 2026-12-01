@@ -3,7 +3,7 @@ import { io, type Socket } from 'socket.io-client';
 import { onBeforeUnmount, ref } from 'vue';
 import { useAuthStore } from './auth';
 
-export type RealtimeEvent = 'message.created' | 'conversation.updated' | 'order.created' | 'order.status' | 'payment.created' | 'channel.status';
+export type RealtimeEvent = 'message.created' | 'conversation.updated' | 'order.created' | 'order.status' | 'payment.created' | 'channel.status' | 'einvoice.status';
 type Handler = (payload: Record<string, string>) => void;
 
 /**
@@ -14,7 +14,7 @@ export const useRealtimeStore = defineStore('realtime', () => {
   const connected = ref(false);
   let socket: Socket | null = null;
   const handlers = new Map<RealtimeEvent, Set<Handler>>();
-  const EVENTS: RealtimeEvent[] = ['message.created', 'conversation.updated', 'order.created', 'order.status', 'payment.created', 'channel.status'];
+  const EVENTS: RealtimeEvent[] = ['message.created', 'conversation.updated', 'order.created', 'order.status', 'payment.created', 'channel.status', 'einvoice.status'];
 
   function start() {
     const auth = useAuthStore();

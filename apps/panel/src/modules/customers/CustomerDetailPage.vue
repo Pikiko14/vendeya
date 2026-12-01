@@ -20,6 +20,8 @@ import { confirm } from '@/composables/useConfirm';
 import { saveJson } from '@/lib/download';
 import { notifyError } from '@/lib/notify';
 import { cn } from '@/lib/utils';
+import CustomerFiscalCard from '@/modules/einvoicing/components/CustomerFiscalCard.vue';
+import { useEInvoicingStore } from '@/modules/einvoicing/store';
 import { statusVariant } from '@/modules/orders/api';
 import { priceListsApi, type PriceList } from '@/modules/products/api';
 import { useAuthStore } from '@/stores/auth';
@@ -31,6 +33,8 @@ const router = useRouter();
 const auth = useAuthStore();
 const canEdit = computed(() => auth.hasRole('OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT'));
 const isAdmin = computed(() => auth.hasRole('OWNER', 'ADMIN'));
+const einv = useEInvoicingStore();
+const canEditFiscal = computed(() => canEdit.value || einv.canEmit);
 const customer = ref<Customer | null>(null);
 const priceLists = ref<PriceList[]>([]);
 const saving = ref(false);
@@ -214,6 +218,7 @@ const toggleDay = (wd: number) => (form.visitDays = form.visitDays.includes(wd) 
         </div>
 
         <div class="min-w-0 space-y-6">
+          <CustomerFiscalCard v-if="einv.enabled" :customer-id="customer.id" :customer-name="customer.name" :email="customer.email" :phone="customer.phone" :can-edit="canEditFiscal" />
           <Card title="Consentimientos" description="Ley 1581 de 2012. Cada cambio queda en el historial.">
             <div class="space-y-4">
               <div class="flex items-start justify-between gap-3">

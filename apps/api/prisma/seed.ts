@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { bootstrapPlans } from '../src/plans/plan-bootstrap';
 import { seedDemo } from './seed-data';
+import { seedEInvoicing } from './seed-einvoicing';
 
 const GLOBAL_PRODUCTS = [
   { barcode: '7702511000014', name: 'Arroz Diana 500 g', brand: 'Diana', category: 'Granos', description: 'Arroz blanco premium' },
@@ -52,6 +53,7 @@ async function main() {
         throw new Error('SEED_DEMO no se permite en producción');
       }
       await seedDemo(sys);
+      await seedEInvoicing(sys);
     }
   } finally {
     await sys.$disconnect();

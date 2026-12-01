@@ -11,6 +11,8 @@ import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
 import BarChart from '@/components/BarChart.vue';
+import Alert from '@/components/ui/Alert.vue';
+import { useEInvoicingStore } from '../einvoicing/store';
 import { reportsApi, shortDay, type DashboardKpis } from '../reports/api';
 import { locationsApi, merchantApi, teamApi, zonesApi } from '../settings/api';
 
@@ -23,7 +25,7 @@ const zones = ref<DeliveryZone[]>([]);
 const teamSize = ref(0);
 const isAdmin = computed(() => auth.hasRole('OWNER', 'ADMIN'));
 const kpis = ref<DashboardKpis | null>(null);
-const showKpis = computed(() => auth.hasRole('OWNER', 'ADMIN', 'READONLY', 'SELLER'));
+const showKpis = computed(() => auth.hasRole('OWNER', 'ADMIN', 'ACCOUNTANT', 'READONLY', 'SELLER'));
 const chart = computed(() => (kpis.value?.last7Days ?? []).map((d) => ({ label: shortDay(d.date), value: d.revenue })));
 
 const greeting = computed(() => {
@@ -32,7 +34,10 @@ const greeting = computed(() => {
 });
 const firstName = computed(() => auth.user?.name.split(' ')[0] ?? '');
 
+// Alertas de facturación electrónica (resoluciones por agotarse o vencer).
+const einv = useEInvoicingStore();
 onMounted(async () => {
+  if (einv.enabled) void einv.ensure();
   if (showKpis.value) void reportsApi.dashboard().then((k) => (kpis.value = k)).catch(() => undefined);
   try {
     const [m, l, z, t] = await Promise.allSettled([
@@ -126,6 +131,13 @@ const doneCount = computed(() => tasks.value.filter((t) => t.done).length);
         </p>
       </div>
       <Badge v-if="auth.plan" variant="primary" class="px-3 py-1 text-sm">Plan {{ PLAN_LABELS[auth.plan.code] }}</Badge>
+    </div>
+
+    <div v-if="einv.alerts.length" class="space-y-2">
+      <Alert v-for="a in einv.alerts" :key="a.id" :variant="a.kind === 'expired' ? 'danger' : 'warning'" title="Facturación electrónica">
+        {{ a.message }}
+        <RouterLink :to="{ name: 'einvoicing-resolutions' }" class="ml-1 font-medium text-primary hover:underline">Ver resoluciones</RouterLink>
+      </Alert>
     </div>
 
     <template v-if="showKpis">

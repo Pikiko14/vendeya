@@ -31,6 +31,7 @@ const isActive = (name: string) => activeName.value === name;
 <template>
   <div class="page-container">
     <h1 class="sr-only">{{ title }}</h1>
+    <slot name="top" />
     <div class="lg:grid lg:grid-cols-[210px_minmax(0,1fr)] lg:gap-8">
       <nav :aria-label="`Secciones de ${title}`" class="-mx-4 mb-6 border-b border-border px-4 lg:mx-0 lg:mb-0 lg:border-0 lg:px-0">
         <p class="mb-2 hidden px-3 text-xs font-medium uppercase tracking-wide text-fg-muted lg:block">{{ title }}</p>

@@ -2,9 +2,9 @@ import type { Role } from '@vendeya/shared';
 import { Plus, Receipt, Users } from 'lucide-vue-next';
 import type { PanelModule } from '../types';
 
-const viewers: Role[] = ['OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT', 'WAREHOUSE', 'READONLY'];
+const viewers: Role[] = ['OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT', 'WAREHOUSE', 'ACCOUNTANT', 'READONLY'];
 const sellers: Role[] = ['OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT'];
-const customerViewers: Role[] = ['OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT', 'READONLY'];
+const customerViewers: Role[] = ['OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT', 'ACCOUNTANT', 'READONLY'];
 
 /** Pedidos y clientes (fase 5). */
 export const ordersModule: PanelModule = {

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { formatCOP, formatDateTime, ORDER_CHANNELS, ORDER_STATUS_LABELS, ORDER_STATUSES } from '@vendeya/shared';
-import { Plus, Receipt, Search } from 'lucide-vue-next';
-import { computed, ref } from 'vue';
+import { EDOC_STATUS_LABELS, formatCOP, formatDateTime, ORDER_CHANNELS, ORDER_STATUS_LABELS, ORDER_STATUSES } from '@vendeya/shared';
+import { FileCheck2, Plus, Receipt, Search, X } from 'lucide-vue-next';
+import { computed, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import PageHeader from '@/components/PageHeader.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
@@ -18,7 +19,9 @@ import { useAuthStore } from '@/stores/auth';
 import { useLocationsStore } from '@/stores/locations';
 import { useRealtime } from '@/stores/realtime';
 import { toast } from '@/stores/toast';
-import { CHANNEL_LABELS, ordersApi, PAYMENT_STATUS_LABELS, statusVariant } from './api';
+import { edocVariant } from '@/modules/einvoicing/api';
+import { useEInvoicingStore } from '@/modules/einvoicing/store';
+import { CHANNEL_LABELS, ordersApi, PAYMENT_STATUS_LABELS, statusVariant, type OrderListItem } from './api';
 
 const auth = useAuthStore();
 const locations = useLocationsStore();
@@ -44,6 +47,31 @@ const setDate = (key: 'from' | 'to', v: string) => {
   else toDate.value = v;
   list.filters[key] = v ? (key === 'from' ? `${v}T00:00:00-05:00` : `${v}T23:59:59-05:00`) : '';
 };
+
+// Facturación electrónica: columna de factura y selección múltiple de pedidos del mismo cliente.
+const router = useRouter();
+const einv = useEInvoicingStore();
+const showInvoice = computed(() => einv.enabled);
+const canInvoice = computed(() => einv.canEmit);
+const invoiceable = (o: OrderListItem) => canInvoice.value && !o.invoiceId && o.status !== 'CANCELLED' && o.status !== 'DRAFT';
+/** id → cliente de los pedidos seleccionados (se conserva al cambiar de página). */
+const selected = reactive(new Map<string, string | null>());
+function toggleSelected(o: OrderListItem, on: boolean) {
+  if (on) selected.set(o.id, o.customerId);
+  else selected.delete(o.id);
+}
+const allOnPage = computed(() => {
+  const rows = list.items.value.filter(invoiceable);
+  return rows.length > 0 && rows.every((o) => selected.has(o.id));
+});
+function toggleAll(on: boolean) {
+  for (const o of list.items.value.filter(invoiceable)) toggleSelected(o, on);
+}
+function invoiceSelected() {
+  const customers = new Set([...selected.values()].map((c) => c ?? ''));
+  if (customers.size > 1) return toast.error('Elige pedidos de un mismo cliente', 'Una factura electrónica solo puede tener un cliente.');
+  void router.push({ name: 'einvoice-new', query: { orderIds: [...selected.keys()].join(',') } });
+}
 
 // Tiempo real: refresca la lista y avisa de pedidos nuevos.
 useRealtime('order.created', (p) => {
@@ -93,17 +121,31 @@ useRealtime('payment.created', () => void list.load());
         <Table caption="Pedidos" :class="['hidden md:block', list.loading.value && 'opacity-60']">
           <thead>
             <tr>
+              <th v-if="canInvoice" class="w-10">
+                <input type="checkbox" class="h-4 w-4 cursor-pointer accent-[rgb(var(--primary))]" :checked="allOnPage" aria-label="Seleccionar los pedidos facturables de esta página" @change="toggleAll(($event.target as HTMLInputElement).checked)" />
+              </th>
               <th>Pedido</th>
               <th>Cliente</th>
               <th class="hidden lg:table-cell">Canal</th>
               <th class="hidden xl:table-cell">Sede</th>
               <th>Estado</th>
               <th class="hidden lg:table-cell">Pago</th>
+              <th v-if="showInvoice">Factura</th>
               <th class="text-right">Total</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="o in list.items.value" :key="o.id" class="cursor-pointer" @click="$router.push({ name: 'order', params: { id: o.id } })">
+              <td v-if="canInvoice" @click.stop>
+                <input
+                  v-if="invoiceable(o)"
+                  type="checkbox"
+                  class="h-4 w-4 cursor-pointer accent-[rgb(var(--primary))]"
+                  :checked="selected.has(o.id)"
+                  :aria-label="`Seleccionar pedido #${o.number} para facturar`"
+                  @change="toggleSelected(o, ($event.target as HTMLInputElement).checked)"
+                />
+              </td>
               <td>
                 <RouterLink :to="{ name: 'order', params: { id: o.id } }" class="font-semibold text-fg hover:underline" @click.stop>#{{ o.number }}</RouterLink>
                 <p class="text-xs text-fg-muted">{{ formatDateTime(o.createdAt) }}</p>
@@ -116,6 +158,12 @@ useRealtime('payment.created', () => void list.load());
               <td class="hidden text-fg-muted xl:table-cell">{{ locations.name(o.locationId) }}</td>
               <td><Badge :variant="statusVariant(o.status)" dot>{{ ORDER_STATUS_LABELS[o.status] }}</Badge></td>
               <td class="hidden lg:table-cell"><Badge :variant="o.paymentStatus === 'PAID' ? 'success' : 'outline'">{{ PAYMENT_STATUS_LABELS[o.paymentStatus] ?? o.paymentStatus }}</Badge></td>
+              <td v-if="showInvoice" @click.stop>
+                <RouterLink v-if="o.invoiceId" :to="{ name: 'einvoice', params: { id: o.invoiceId } }" class="inline-flex" :title="o.invoiceStatus ? EDOC_STATUS_LABELS[o.invoiceStatus] : undefined">
+                  <Badge :variant="o.invoiceStatus ? edocVariant(o.invoiceStatus) : 'outline'">Ver factura</Badge>
+                </RouterLink>
+                <Button v-else-if="invoiceable(o)" variant="link" size="sm" :to="{ name: 'einvoice-new', query: { orderIds: o.id } }">Facturar</Button>
+              </td>
               <td class="text-right font-medium tabular-nums">{{ formatCOP(o.total) }}</td>
             </tr>
           </tbody>
@@ -130,10 +178,16 @@ useRealtime('payment.created', () => void list.load());
               <div class="text-right">
                 <p class="font-medium tabular-nums">{{ formatCOP(o.total) }}</p>
                 <Badge :variant="statusVariant(o.status)" class="mt-1">{{ ORDER_STATUS_LABELS[o.status] }}</Badge>
+                <Badge v-if="showInvoice && o.invoiceId" :variant="o.invoiceStatus ? edocVariant(o.invoiceStatus) : 'outline'" class="mt-1 block">Facturado</Badge>
               </div>
             </RouterLink>
           </li>
         </ul>
+        <div v-if="selected.size" class="sticky bottom-16 z-10 flex flex-wrap items-center gap-3 border-t border-border bg-surface px-4 py-3 md:bottom-0" role="region" aria-label="Pedidos seleccionados">
+          <p class="flex-1 text-sm"><span class="font-semibold">{{ selected.size }}</span> pedido(s) seleccionado(s)</p>
+          <Button variant="ghost" size="sm" @click="selected.clear()"><X class="h-4 w-4" /> Limpiar</Button>
+          <Button size="sm" @click="invoiceSelected"><FileCheck2 class="h-4 w-4" /> Facturar seleccionados</Button>
+        </div>
         <div class="border-t border-border px-4"><Pagination v-model="list.page.value" :pages="list.pages.value" :total="list.total.value" :page-size="list.pageSize" /></div>
       </template>
     </Card>

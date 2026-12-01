@@ -12,6 +12,7 @@ export interface WorkerExtension {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 import { AiWorkerExtension } from '../ai/ai.controller';
 import { CampaignsWorkerExtension } from '../campaigns/campaigns.controller';
+import { EInvoicingWorkerExtension } from '../einvoicing/einvoicing.controller';
 import { ReportsWorkerExtension } from '../reports/reports.controller';
 
-export const WORKER_EXTENSIONS: any[] = [AiWorkerExtension, CampaignsWorkerExtension, ReportsWorkerExtension];
+export const WORKER_EXTENSIONS: any[] = [AiWorkerExtension, CampaignsWorkerExtension, ReportsWorkerExtension, EInvoicingWorkerExtension];

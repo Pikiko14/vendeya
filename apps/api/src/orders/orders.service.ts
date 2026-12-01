@@ -12,6 +12,8 @@ import { StockEngine } from '../inventory/stock.engine';
 import { storeCachePrefix } from '../merchants/merchants.service';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { PlansService } from '../plans/plans.service';
+import { EInvoicingService } from '../einvoicing/einvoicing.service';
+import { ModuleRef } from '@nestjs/core';
 import { CreateOrderDto, DeliveryDto, OrderItemDto, OrderQueryDto } from './orders.dto';
 import { OrderPricingService, Quote } from './order-pricing.service';
 
@@ -58,7 +60,14 @@ export class OrdersService {
     private readonly events: EventBus,
     private readonly redis: RedisService,
     private readonly plans: PlansService,
+    private readonly moduleRef: ModuleRef,
   ) {}
+
+  /** Factura electrónica vigente por pedido (la resolución es perezosa: evita dependencia circular de módulos). */
+  private async invoiceMap(orderIds: string[]) {
+    const svc = this.moduleRef.get(EInvoicingService, { strict: false });
+    return svc ? svc.invoicesForOrders(orderIds) : new Map<string, { invoiceId: string; invoiceStatus: string; invoiceNumber: string | null }>();
+  }
 
   private invalidateCatalog() {
     return this.redis.delPrefix(storeCachePrefix(requireMerchantId()));
@@ -253,7 +262,13 @@ export class OrdersService {
       select: { id: true, name: true, phone: true },
     });
     const cmap = new Map(customers.map((c) => [c.id, c]));
-    return paged(rows.map((r) => ({ ...r, customer: r.customerId ? cmap.get(r.customerId) ?? null : null })), total, page, pageSize);
+    const inv = await this.invoiceMap(rows.map((r) => r.id));
+    return paged(
+      rows.map((r) => ({ ...r, customer: r.customerId ? cmap.get(r.customerId) ?? null : null, invoiceId: inv.get(r.id)?.invoiceId ?? null, invoiceStatus: inv.get(r.id)?.invoiceStatus ?? null, invoiceNumber: inv.get(r.id)?.invoiceNumber ?? null })),
+      total,
+      page,
+      pageSize,
+    );
   }
 
   async get(id: string, enforceLocation = true) {
@@ -263,8 +278,12 @@ export class OrdersService {
     const customer = o.customerId
       ? await this.prisma.db.customer.findFirst({ where: { id: o.customerId }, select: { id: true, name: true, phone: true, neighborhood: true, priceListId: true } })
       : null;
+    const inv = (await this.invoiceMap([o.id])).get(o.id);
     return {
       ...o,
+      invoiceId: inv?.invoiceId ?? null,
+      invoiceStatus: inv?.invoiceStatus ?? null,
+      invoiceNumber: inv?.invoiceNumber ?? null,
       customer,
       items: o.items.map((i) => ({ ...i, costAtSale: Number(i.costAtSale) })),
       balance: o.total - o.paidTotal,

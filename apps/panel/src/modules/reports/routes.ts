@@ -2,7 +2,7 @@ import type { Role } from '@vendeya/shared';
 import { BarChart3 } from 'lucide-vue-next';
 import type { PanelModule } from '../types';
 
-const roles: Role[] = ['OWNER', 'ADMIN', 'READONLY', 'SELLER'];
+const roles: Role[] = ['OWNER', 'ADMIN', 'ACCOUNTANT', 'READONLY', 'SELLER'];
 
 export const reportsModule: PanelModule = {
   name: 'reports',

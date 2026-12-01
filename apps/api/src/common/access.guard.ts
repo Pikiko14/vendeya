@@ -97,13 +97,16 @@ export class AccessGuard implements CanActivate {
     if (store) {
       store.merchantId = payload.mid;
       store.role = m.role;
-      store.locationIds = m.allLocations || m.role === 'OWNER' || m.role === 'ADMIN' ? null : m.locationIds;
+      // El contador (ACCOUNTANT) ve todas las sedes: la contabilidad es del comercio completo.
+      store.locationIds = m.allLocations || m.role === 'OWNER' || m.role === 'ADMIN' || m.role === 'ACCOUNTANT' ? null : m.locationIds;
       store.planCode = plan.code;
     }
 
     const roles = this.meta<Role[]>(ROLES_KEY, context);
     if (roles?.length && !roles.includes(m.role)) throw new ForbiddenException('No tienes permiso para esta acción');
-    if (!roles?.length && m.role === 'READONLY' && req.method !== 'GET') {
+    // Solo lectura por defecto: READONLY y ACCOUNTANT solo escriben donde @Roles los incluye explícitamente
+    // (el contador emite facturas y notas, pero no toca catálogo, inventario ni pedidos).
+    if (!roles?.length && (m.role === 'READONLY' || m.role === 'ACCOUNTANT') && req.method !== 'GET') {
       throw new ForbiddenException('Tu rol es de solo lectura');
     }
 

@@ -1,4 +1,4 @@
-import type { OrderChannel, OrderStatus, PaymentMethodCode } from '@vendeya/shared';
+import type { EDocStatus, OrderChannel, OrderStatus, PaymentMethodCode } from '@vendeya/shared';
 import { api, http } from '@/lib/api';
 import type { Paged } from '@/lib/types';
 
@@ -21,6 +21,9 @@ export interface OrderListItem {
   customerId: string | null;
   customer: { id: string; name: string; phone: string } | null;
   _count: { items: number };
+  /** Factura electrónica del pedido (si ya se facturó). */
+  invoiceId?: string | null;
+  invoiceStatus?: EDocStatus | null;
 }
 
 export interface OrderPayment {

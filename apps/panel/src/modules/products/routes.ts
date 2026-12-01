@@ -2,7 +2,7 @@ import type { Role } from '@vendeya/shared';
 import { FileSpreadsheet, FolderTree, Package, Plus, Tags } from 'lucide-vue-next';
 import type { PanelModule } from '../types';
 
-const viewers: Role[] = ['OWNER', 'ADMIN', 'WAREHOUSE', 'SELLER', 'READONLY', 'CHAT_AGENT'];
+const viewers: Role[] = ['OWNER', 'ADMIN', 'WAREHOUSE', 'SELLER', 'READONLY', 'CHAT_AGENT', 'ACCOUNTANT'];
 const editors: Role[] = ['OWNER', 'ADMIN', 'WAREHOUSE'];
 
 export const productsModule: PanelModule = {

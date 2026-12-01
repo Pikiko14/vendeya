@@ -33,6 +33,7 @@ x-app-env: &app-env
   PAYMENTS_MODE: simulated
   TURNSTILE_MODE: simulated
   WA_GATEWAY_MODE: ${WA_GATEWAY_MODE:-simulated}
+  EINVOICING_WEBHOOK_SECRET: ${EINVOICING_WEBHOOK_SECRET:-dev_einvoicing_webhook_secret_0123456789}
   SWAGGER_ENABLED: "true"
   TZ: America/Bogota
 

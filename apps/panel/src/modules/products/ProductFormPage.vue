@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatCOP, PRODUCT_STATUSES, SALE_CHANNELS, type ProductStatus, type SaleChannel } from '@vendeya/shared';
+import { formatCOP, PRODUCT_STATUSES, SALE_CHANNELS, TAX_CODES, taxCodeFromRate, type ProductStatus, type SaleChannel, type TaxCode } from '@vendeya/shared';
 import { ArrowDown, ArrowUp, BookOpenCheck, ImagePlus, Plus, ScanBarcode, Sparkles, Trash2, Wand2, X } from 'lucide-vue-next';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -80,6 +80,7 @@ interface FormState {
   onDemandDays: number | null;
   presaleUntil: string;
   taxRate: number;
+  taxCode: TaxCode;
   soldOutBehavior: SoldOutBehavior;
   lowStockThreshold: number | null;
   trackLots: boolean;
@@ -104,6 +105,7 @@ const blank = (): FormState => ({
   onDemandDays: null,
   presaleUntil: '',
   taxRate: 0,
+  taxCode: 'EXCLUIDO',
   soldOutBehavior: 'SHOW',
   lowStockThreshold: null,
   trackLots: false,
@@ -136,6 +138,7 @@ function fill(p: Product) {
     onDemandDays: p.onDemandDays,
     presaleUntil: isoDate(p.presaleUntil),
     taxRate: p.taxRate,
+    taxCode: p.taxCode ?? taxCodeFromRate(p.taxRate),
     soldOutBehavior: p.soldOutBehavior,
     lowStockThreshold: p.lowStockThreshold,
     trackLots: p.trackLots,
@@ -358,7 +361,8 @@ function payload(): ProductInput {
     status: form.status,
     onDemandDays: form.status === 'ON_DEMAND' ? num(form.onDemandDays) : null,
     presaleUntil: form.status === 'PRESALE' && form.presaleUntil ? `${form.presaleUntil}T23:59:00-05:00` : null,
-    taxRate: form.taxRate,
+    taxRate: taxRateFor(form.taxCode),
+    taxCode: form.taxCode,
     soldOutBehavior: form.soldOutBehavior,
     lowStockThreshold: num(form.lowStockThreshold),
     trackLots: form.trackLots,
@@ -462,6 +466,9 @@ async function remove() {
 
 const categoryOptions = computed(() => [{ value: null as string | null, label: 'Sin categoría' }, ...flattenCategories(categories.value).map((c) => ({ value: c.id as string | null, label: c.label }))]);
 const statusOptions = PRODUCT_STATUSES.map((s) => ({ value: s, label: PRODUCT_STATUS_LABELS[s] }));
+const taxOptions = (Object.keys(TAX_CODES) as TaxCode[]).map((k) => ({ value: k, label: TAX_CODES[k].label }));
+/** Tarifa histórica (taxRate) que sigue usando el cálculo de pedidos: IVA o INC incluidos en el precio. */
+const taxRateFor = (code: TaxCode) => TAX_CODES[code].rate;
 const soldOutOptions = [
   { value: 'SHOW' as const, label: 'Mostrar como agotado' },
   { value: 'HIDE' as const, label: 'Ocultar del catálogo' },
@@ -651,22 +658,9 @@ const margin = (v: VariantRow) => (v.cost && v.price ? Math.round(((v.price - v.
               <Input id="p-presale" v-model="form.presaleUntil" type="date" />
             </FormField>
             <div v-else />
-            <fieldset>
-              <legend class="mb-1.5 text-[13px] font-medium text-fg">IVA incluido en el precio</legend>
-              <div class="inline-flex rounded-lg bg-muted p-0.5" role="radiogroup" aria-label="IVA">
-                <button
-                  v-for="t in [0, 5, 19]"
-                  :key="t"
-                  type="button"
-                  role="radio"
-                  :aria-checked="form.taxRate === t"
-                  :class="cn('rounded-md px-4 py-1.5 text-sm font-medium', form.taxRate === t ? 'bg-surface text-fg shadow-sm' : 'text-fg-muted')"
-                  @click="form.taxRate = t"
-                >
-                  {{ t }}%
-                </button>
-              </div>
-            </fieldset>
+            <FormField label="Impuesto incluido en el precio" for="p-tax" hint="Define cómo se factura ante la DIAN. El precio de venta siempre incluye el impuesto.">
+              <Select id="p-tax" v-model="form.taxCode" :options="taxOptions" />
+            </FormField>
             <FormField label="Cuando se agote" for="p-soldout">
               <Select id="p-soldout" v-model="form.soldOutBehavior" :options="soldOutOptions" />
             </FormField>

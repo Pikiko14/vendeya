@@ -25,12 +25,26 @@ function internalHosts() {
   return hosts;
 }
 
+/** Proveedor tecnológico de facturación electrónica (configurado por la plataforma, nunca por el usuario). */
+function configuredHosts() {
+  const hosts = new Set<string>();
+  const url = env().EINVOICING_PROVIDER_URL;
+  if (url) {
+    try {
+      hosts.add(new URL(url).hostname);
+    } catch {
+      /* ignore */
+    }
+  }
+  return hosts;
+}
+
 export class EgressBlockedError extends Error {}
 
 export async function safeFetch(url: string, init: RequestInit & { timeoutMs?: number } = {}) {
   const u = new URL(url);
   const internal = internalHosts();
-  if (!ALLOWED_HOSTS.has(u.hostname) && !internal.has(u.hostname)) {
+  if (!ALLOWED_HOSTS.has(u.hostname) && !internal.has(u.hostname) && !configuredHosts().has(u.hostname)) {
     throw new EgressBlockedError(`Destino saliente no permitido: ${u.hostname}`);
   }
   if (!internal.has(u.hostname) && u.protocol !== 'https:') throw new EgressBlockedError('Solo HTTPS');

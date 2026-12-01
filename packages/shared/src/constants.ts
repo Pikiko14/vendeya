@@ -1,4 +1,4 @@
-export const ROLES = ['OWNER', 'ADMIN', 'SELLER', 'WAREHOUSE', 'CHAT_AGENT', 'READONLY'] as const;
+export const ROLES = ['OWNER', 'ADMIN', 'SELLER', 'WAREHOUSE', 'CHAT_AGENT', 'ACCOUNTANT', 'READONLY'] as const;
 export type Role = (typeof ROLES)[number];
 
 export const ROLE_LABELS: Record<Role, string> = {
@@ -7,6 +7,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   SELLER: 'Vendedor',
   WAREHOUSE: 'Bodeguero',
   CHAT_AGENT: 'Agente de chat',
+  ACCOUNTANT: 'Contador',
   READONLY: 'Solo lectura',
 };
 
@@ -37,6 +38,8 @@ export const PLAN_FEATURES = [
   'privateCatalog',
   'unlimitedPriceLists',
   'watermark',
+  /** Facturación electrónica DIAN (Pro y Distribuidor). */
+  'eInvoicing',
 ] as const;
 export type PlanFeature = (typeof PLAN_FEATURES)[number];
 

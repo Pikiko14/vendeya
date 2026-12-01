@@ -60,7 +60,7 @@ export const PLAN_DEFAULTS: PlanDefault[] = [
     maxWhatsappNumbers: 1,
     campaignRecipientsMonthly: 2000,
     aiCreditsMonthly: 0,
-    features: ['bot', 'whatsappCloud', 'multiAgent', 'campaigns', 'transfers', 'stockCounts', 'onlinePayments', 'customDomain'],
+    features: ['bot', 'whatsappCloud', 'multiAgent', 'campaigns', 'transfers', 'stockCounts', 'onlinePayments', 'customDomain', 'eInvoicing'],
     sortOrder: 3,
   },
   {
@@ -89,6 +89,7 @@ export const PLAN_DEFAULTS: PlanDefault[] = [
       'offlinePresale',
       'privateCatalog',
       'unlimitedPriceLists',
+      'eInvoicing',
     ],
     sortOrder: 4,
   },
@@ -104,3 +105,32 @@ export const DEFAULT_PLATFORM_SETTINGS = {
   aiModels: { bot: 'claude-haiku-5-5', extraction: 'claude-haiku-5-5', vision: 'claude-haiku-5-5', marketing: 'claude-sonnet-5-5' },
   aiCreditCost: { bot: 1, extraction: 2, vision: 3, marketing: 3 },
 };
+
+/**
+ * Parámetros tributarios iniciales (también en la migración de facturación). verified=false: no se
+ * confirmaron contra la fuente oficial; la plataforma los valida y edita en /platform/fiscal-years.
+ */
+export const FISCAL_YEAR_DEFAULTS = [
+  {
+    year: 2025,
+    uvt: 49_799,
+    retefuenteRateBp: 250,
+    retefuenteBaseUvt: 27,
+    reteivaRateBp: 1500,
+    reteivaBaseUvt: 27,
+    source: 'UVT: Resolución DIAN 000193 de 2024. Retenciones: DUR 1625 de 2016',
+    verified: false,
+    notes: 'UVT 2025 según la resolución DIAN. Tarifas y bases de retención (2,5 % compras con base 27 UVT; ReteIVA 15 %) son las generales históricas; el Decreto 0572 de 2025 modificó bases mínimas. Validar con el contador antes de producción.',
+  },
+  {
+    year: 2026,
+    uvt: 52_374,
+    retefuenteRateBp: 250,
+    retefuenteBaseUvt: 27,
+    reteivaRateBp: 1500,
+    reteivaBaseUvt: 27,
+    source: 'UVT 2026: resolución DIAN de fin de 2025 (por confirmar)',
+    verified: false,
+    notes: 'UVT 2026, tarifas y bases de retención por confirmar contra la fuente oficial.',
+  },
+];

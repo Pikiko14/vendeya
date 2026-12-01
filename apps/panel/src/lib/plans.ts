@@ -8,7 +8,8 @@ export const PLAN_CATALOG: { code: PlanCode; name: string; price: number; highli
     code: 'PRO',
     name: 'Pro',
     price: 89_900,
-    highlights: ['3 sedes, 3.000 productos', '5 usuarios', 'WhatsApp Cloud API oficial', 'Campañas, pagos en línea y dominio propio', 'Traslados y conteos'],
+    highlights: ['3 sedes, 3.000 productos', '5 usuarios', 'WhatsApp Cloud API oficial', 'Campañas, pagos en línea y dominio propio',
+      'Facturación electrónica DIAN', 'Traslados y conteos'],
   },
   {
     code: 'DISTRIBUTOR',
@@ -34,6 +35,7 @@ export const FEATURE_MIN_PLAN: Partial<Record<PlanFeature, PlanCode>> = {
   offlinePresale: 'DISTRIBUTOR',
   privateCatalog: 'DISTRIBUTOR',
   unlimitedPriceLists: 'DISTRIBUTOR',
+  eInvoicing: 'PRO',
 };
 
 export const FEATURE_LABELS: Partial<Record<PlanFeature, string>> = {
@@ -51,6 +53,7 @@ export const FEATURE_LABELS: Partial<Record<PlanFeature, string>> = {
   offlinePresale: 'Preventa sin conexión',
   privateCatalog: 'Catálogo privado por cliente',
   unlimitedPriceLists: 'Listas de precios ilimitadas',
+  eInvoicing: 'Facturación electrónica DIAN',
 };
 
 export const SALES_EMAIL = 'ventas@vendeya.co';
