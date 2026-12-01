@@ -17,6 +17,7 @@ export interface ApiErrorBody {
   requestId?: string;
   feature?: string;
   resource?: string;
+  details?: unknown;
 }
 
 export class ApiError extends Error {
@@ -26,6 +27,8 @@ export class ApiError extends Error {
   readonly requestId?: string;
   readonly feature?: string;
   readonly resource?: string;
+  /** Datos extra del error (p. ej. INSUFFICIENT_STOCK: variantId, available). */
+  readonly details?: unknown;
 
   constructor(body: ApiErrorBody) {
     const messages = Array.isArray(body.message) ? body.message : [body.message];
@@ -37,6 +40,7 @@ export class ApiError extends Error {
     this.requestId = body.requestId;
     this.feature = body.feature;
     this.resource = body.resource;
+    this.details = body.details;
   }
 }
 
@@ -58,6 +62,7 @@ export function toApiError(e: unknown): ApiError {
         requestId: data.requestId,
         feature: data.feature,
         resource: data.resource,
+        details: data.details,
       });
     }
     return new ApiError({ statusCode: e.response.status, code: 'ERROR', message: GENERIC });

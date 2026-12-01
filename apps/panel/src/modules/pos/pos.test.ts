@@ -39,7 +39,9 @@ import {
 import RegisterDialog from './components/RegisterDialog.vue';
 import SessionDetail from './components/SessionDetail.vue';
 import SupervisorPinForm from './components/SupervisorPinForm.vue';
+import PosSettingsPage from './pages/PosSettingsPage.vue';
 import { posModule } from './routes';
+import { http } from '@/lib/api';
 
 const PRO: PlanFeature[] = ['eInvoicing', 'pos'];
 const ENTREPRENEUR: PlanFeature[] = ['bot'];
@@ -308,5 +310,25 @@ describe('equipo y canal de pedidos', () => {
     expect(channelLabel('WHATSAPP')).toBe('WhatsApp');
     expect(channelLabel('MARKETPLACE')).toBe('Marketplace');
     expect(channelLabel(null)).toBe('Sin canal');
+  });
+});
+
+describe('configuración: vender sin stock', () => {
+  it('apagado por defecto; al encenderlo advierte y se envía al guardar', async () => {
+    const base = { discountSupervisorPct: 10, defaultDocument: 'POS', receiptFooter: 'Gracias' };
+    vi.mocked(http.get).mockResolvedValue(base as never);
+    vi.mocked(http.patch).mockImplementation(async (_u: string, b: unknown) => ({ ...base, ...(b as object) }) as never);
+    const w = mount(PosSettingsPage, { attachTo: document.body, global: { stubs: { RouterLink: true, PageHeader: true } } });
+    await flushPromises();
+    const sw = w.get('#pos-oversell');
+    expect(sw.attributes('aria-checked')).toBe('false');
+    expect(w.text()).not.toMatch(/inventario puede quedar descuadrado/);
+    await sw.trigger('click');
+    expect(sw.attributes('aria-checked')).toBe('true');
+    expect(w.text()).toMatch(/inventario puede quedar descuadrado/);
+    await w.findAll('form').find((f) => f.find('#pos-oversell').exists())!.trigger('submit');
+    await flushPromises();
+    expect(http.patch).toHaveBeenCalledWith('/pos/settings', expect.objectContaining({ allowOversell: true }));
+    w.unmount();
   });
 });

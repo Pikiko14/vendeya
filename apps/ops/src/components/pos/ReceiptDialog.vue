@@ -3,6 +3,7 @@ import { Loader2, Mail, MessageCircle, Printer, ShoppingCart } from 'lucide-vue-
 import { computed, onMounted, ref } from 'vue';
 import { errorMessage } from '@/lib/errors';
 import { isOnline } from '@/lib/network';
+import { printReceipt, readReceiptWidth, saveReceiptWidth, type ReceiptWidth } from '@/pos/print';
 import type { PosSaleRecord } from '@/pos/types';
 import { useAuthStore } from '@/stores/auth';
 import { usePosStore } from '@/stores/pos';
@@ -16,22 +17,10 @@ const emit = defineEmits<{ close: [] }>();
 const pos = usePosStore();
 const auth = useAuthStore();
 
-const WIDTH_KEY = 'vy-pos-receipt-width';
-function readWidth(): '80' | '58' {
-  try {
-    return localStorage.getItem(WIDTH_KEY) === '58' ? '58' : '80';
-  } catch {
-    return '80';
-  }
-}
-const width = ref<'80' | '58'>(readWidth());
-function setWidth(w: '80' | '58') {
+const width = ref<ReceiptWidth>(readReceiptWidth());
+function setWidth(w: ReceiptWidth) {
   width.value = w;
-  try {
-    localStorage.setItem(WIDTH_KEY, w);
-  } catch {
-    /* sin almacenamiento */
-  }
+  saveReceiptWidth(w);
 }
 
 const localCopy = ref<PosSaleRecord | null>(null);
@@ -47,21 +36,7 @@ onMounted(async () => {
 });
 
 function print() {
-  const html = document.documentElement;
-  const style = document.createElement('style');
-  style.id = 'pos-page-size';
-  style.textContent = `@page { size: ${width.value}mm auto; margin: 0; }`;
-  document.getElementById('pos-page-size')?.remove();
-  document.head.appendChild(style);
-  html.classList.add('pos-printing');
-  const done = () => {
-    html.classList.remove('pos-printing');
-    window.removeEventListener('afterprint', done);
-  };
-  window.addEventListener('afterprint', done);
-  window.print();
-  // Algunos navegadores no disparan afterprint (p. ej. impresión silenciosa en kiosco).
-  setTimeout(done, 60_000);
+  printReceipt(width.value);
 }
 
 const email = ref('');

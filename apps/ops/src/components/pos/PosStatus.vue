@@ -64,7 +64,7 @@ const state = computed(() => {
             <p v-if="o.lastError" class="mt-1 text-xs font-medium" :class="o.status === 'failed' ? 'text-danger' : 'text-warning'">{{ o.lastError }}</p>
           </div>
           <span v-if="o.status !== 'failed'" class="chip bg-accent/15 text-accent">{{ o.status === 'sending' ? 'Enviando' : 'Pendiente' }}</span>
-          <button v-else class="btn-secondary min-h-9 px-3 text-sm" :disabled="!isOnline" @click="pos.retry(o.seq)"><RotateCcw class="h-4 w-4" /> Reintentar</button>
+          <button v-else class="btn-secondary min-h-11 px-3 text-sm" :disabled="!isOnline" @click="pos.retry(o.seq)"><RotateCcw class="h-4 w-4" /> Reintentar</button>
         </div>
       </div>
       <p v-else class="rounded-xl bg-success/10 p-3 text-sm font-medium text-success">Todo está sincronizado.</p>

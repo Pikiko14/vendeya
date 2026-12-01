@@ -18,7 +18,9 @@ import { isTransient } from '@/sync/queue';
 import { isOnline, onBackOnline } from '@/lib/network';
 import { normalize } from '@/lib/text';
 import { uuid } from '@/lib/uuid';
-import { posApi } from '@/pos/api';
+import { posApi, type PosVoidResult } from '@/pos/api';
+import { applyStockDelta, baseQtyByVariant, checkStock, PosStockError, setAvailable, type InsufficientStockDetails } from '@/pos/stock';
+import { mergeShiftSales, receiptToRecord, type ServerShiftItem, type ShiftItem } from '@/pos/shift';
 import { cartTotals, closeSummary, computeExpected, provisionalNumber, registerShortCode, taxSummary } from '@/pos/logic';
 import { enqueuePosOp, listPosOps, processPosQueue, recordMovement, recordOpenSession, recordSale, resetPosSending, retryAllFailed, retryPosOp, type PosSyncSender } from '@/pos/queue';
 import type {
@@ -103,7 +105,15 @@ export const usePosStore = defineStore('pos', () => {
   const pendingOps = computed(() => ops.value.filter((o) => o.status === 'pending' || o.status === 'sending'));
   const failedOps = computed(() => ops.value.filter((o) => o.status === 'failed'));
   const unsyncedCount = computed(() => pendingOps.value.length + failedOps.value.length);
-  const settings = computed(() => catalog.value?.settings ?? { discountSupervisorPct: 10, defaultDocument: 'POS' as const, einvoicingReady: false, receiptFooter: null });
+  const settings = computed(() => ({
+    discountSupervisorPct: 10,
+    defaultDocument: 'POS' as const,
+    einvoicingReady: false,
+    receiptFooter: null as string | null,
+    ...(catalog.value?.settings ?? {}),
+    allowOversell: !!catalog.value?.settings?.allowOversell,
+  }));
+  const stockRules = computed(() => ({ allowOversell: settings.value.allowOversell }));
   const expected = computed(() => computeExpected(session.value?.openingFloat ?? 0, sales.value, movements.value));
   const sessionUnsynced = computed(() => (session.value ? ops.value.filter((o) => o.sessionClientId === session.value!.clientId && o.status !== 'synced').length : 0));
 
@@ -284,7 +294,8 @@ export const usePosStore = defineStore('pos', () => {
     catalogError.value = null;
     try {
       const r = await posApi.catalog(s.locationId);
-      const snap: PosCatalog = { ...r, locationId: s.locationId, savedAt: Date.now() };
+      // El servidor aún no conoce las ventas en cola del equipo: se siguen descontando localmente.
+      const snap: PosCatalog = applyStockDelta({ ...r, locationId: s.locationId, savedAt: Date.now() }, await pendingSalesDelta(r));
       await (await getDb()).put('posCatalog', JSON.parse(JSON.stringify(snap)) as PosCatalog);
       if (session.value?.locationId === s.locationId) catalog.value = snap;
     } catch (e) {
@@ -373,6 +384,14 @@ export const usePosStore = defineStore('pos', () => {
     if (input.document === 'INVOICE' && !input.customer?.document && !input.customer?.hasFiscalData) throw new Error('Para factura electrónica el cliente debe tener datos fiscales (NIT o cédula).');
     const totals = cartTotals(input.lines, input.globalDiscount);
     const settled = settlePayments(totals.total, input.payments);
+    // Existencias: se valida contra la instantánea local (también sin conexión).
+    const need = baseQtyByVariant(input.lines.map((l) => ({ variantId: l.variantId, saleUnitId: l.saleUnitId, quantity: l.quantity })), catalog.value);
+    for (const [variantId, qty] of need) {
+      const p = catalog.value?.products.find((x) => x.variantId === variantId);
+      if (!p) continue;
+      const c = checkStock(p, qty, stockRules.value);
+      if (!c.ok) throw new PosStockError(c.message!, { variantId, name: p.name, requested: qty, available: c.available ?? 0 });
+    }
     const auth = useAuthStore();
     const clientId = uuid();
     const createdAt = new Date().toISOString();
@@ -434,24 +453,67 @@ export const usePosStore = defineStore('pos', () => {
     });
     sales.value = [...sales.value, sale];
     session.value = { ...s, saleCounter: s.saleCounter + 1 };
-    decrementStock(input.lines);
+    await adjustStock(negate(need));
     await reloadOps();
-    if (isOnline.value) void sync();
-    return sale;
+    if (isOnline.value) {
+      // En línea se espera la respuesta: si el servidor rechaza por stock, la venta se deshace aquí
+      // (nunca existió en el servidor) y el carrito se conserva.
+      await sync();
+      let op = ops.value.find((o) => o.kind === 'sale' && o.refId === clientId);
+      if (op && op.status === 'pending' && isOnline.value) {
+        await sync();
+        op = ops.value.find((o) => o.kind === 'sale' && o.refId === clientId);
+      }
+      if (op?.status === 'failed' && op.errorCode === 'INSUFFICIENT_STOCK') {
+        await rollbackSale(clientId, op.seq, need, op.errorDetails as InsufficientStockDetails | undefined);
+        throw new PosStockError(op.lastError ?? 'No hay stock suficiente', (op.errorDetails as InsufficientStockDetails | undefined) ?? null);
+      }
+    }
+    return sales.value.find((x) => x.clientId === clientId) ?? sale;
+  }
+
+  function negate(m: Map<string, number>) {
+    return new Map([...m].map(([k, v]) => [k, -v]));
+  }
+
+  /** Delta de las ventas del equipo que el servidor aún no tiene (en cola o con error). */
+  async function pendingSalesDelta(c: Pick<PosCatalog, 'products'> | null, exceptClientId?: string): Promise<Map<string, number>> {
+    const db = await getDb();
+    const out = new Map<string, number>();
+    for (const o of await db.getAll('posOps')) {
+      if (o.kind !== 'sale' || o.status === 'synced' || o.refId === exceptClientId) continue;
+      const lines = (o.payload as { lines?: Array<{ variantId: string; saleUnitId?: string; quantity: number }> }).lines ?? [];
+      for (const [k, v] of baseQtyByVariant(lines, c)) out.set(k, (out.get(k) ?? 0) - v);
+    }
+    return out;
+  }
+
+  /** Venta en línea rechazada por stock: se borra del equipo y se fija el disponible del servidor. */
+  async function rollbackSale(clientId: string, seq: number, need: Map<string, number>, details?: InsufficientStockDetails) {
+    const db = await getDb();
+    const tx = db.transaction(['posOps', 'posSales'], 'readwrite');
+    await tx.objectStore('posOps').delete(seq);
+    await tx.objectStore('posSales').delete(clientId);
+    await tx.done;
+    sales.value = sales.value.filter((x) => x.clientId !== clientId);
+    await adjustStock(need);
+    if (details && catalog.value) {
+      const others = (await pendingSalesDelta(catalog.value)).get(details.variantId) ?? 0;
+      const next = setAvailable(catalog.value, details.variantId, details.available + others);
+      catalog.value = next;
+      await db.put('posCatalog', plain(next));
+    }
+    await reloadOps();
   }
 
   /** Descuenta el stock de la instantánea local (orientativo; el servidor manda en el próximo refresco). */
-  function decrementStock(lines: CartLine[]) {
+  /** Ajusta la instantánea local (− venta en cola, + anulación) para no vender dos veces la última unidad. */
+  async function adjustStock(delta: Map<string, number>) {
     const c = catalog.value;
-    if (!c) return;
-    const qty = new Map<string, number>();
-    for (const l of lines) {
-      const factor = l.saleUnitId ? (c.products.find((p) => p.variantId === l.variantId)?.saleUnits.find((u) => u.id === l.saleUnitId)?.factor ?? 1) : 1;
-      qty.set(l.variantId, (qty.get(l.variantId) ?? 0) + l.quantity * factor);
-    }
-    const next: PosCatalog = { ...c, products: c.products.map((p) => (qty.has(p.variantId) && p.stock !== null ? { ...p, stock: p.stock - qty.get(p.variantId)! } : p)) };
+    if (!c || !delta.size) return;
+    const next = applyStockDelta(c, delta);
     catalog.value = next;
-    void getDb().then((db) => db.put('posCatalog', JSON.parse(JSON.stringify(next)) as PosCatalog));
+    await (await getDb()).put('posCatalog', plain(next));
   }
 
   async function addMovement(input: { type: CashMovementType; amount: number; reason: string; file?: File | null }) {
@@ -608,7 +670,7 @@ export const usePosStore = defineStore('pos', () => {
       } catch (e) {
         const err = toApiError(e);
         if (isTransient(err.status, err.code)) throw e;
-        results.push({ seq: op.seq, ok: false, error: { code: err.code, message: err.messages, status: err.status } });
+        results.push({ seq: op.seq, ok: false, error: { code: err.code, message: err.messages, status: err.status, details: err.details } });
       }
     }
     await flush();
@@ -659,13 +721,90 @@ export const usePosStore = defineStore('pos', () => {
   }
 
   async function voidSale(sale: PosSaleRecord, reason: string, supervisorApproval: string) {
-    if (!isOnline.value) throw new Error('Anular una venta requiere conexión');
     const saleId = sale.result?.saleId;
     if (!saleId) throw new Error('La venta aún no se ha sincronizado');
-    await posApi.voidSale(saleId, { reason, supervisorApproval });
-    const next: PosSaleRecord = { ...sale, status: 'voided', voidedAt: new Date().toISOString() };
-    await (await getDb()).put('posSales', plain(next));
-    sales.value = sales.value.map((s) => (s.clientId === next.clientId ? next : s));
+    return voidShiftSale({ saleId, clientId: sale.clientId }, reason, supervisorApproval);
+  }
+
+  // ───────── Ventas del turno (panel dentro de la pantalla de venta) ─────────
+  const shiftServer = shallowRef<ServerShiftItem[] | null>(null);
+  const shiftLoading = ref(false);
+  const shiftError = ref<string | null>(null);
+  const shiftFor = ref<string | null>(null);
+  /** Resultado de la última anulación (el formulario se desmonta al quedar la venta anulada). */
+  const lastVoid = shallowRef<{ clientId: string; result: PosVoidResult } | null>(null);
+  /** Servidor + cola local, sin duplicados (más reciente primero). */
+  const shiftItems = computed<ShiftItem[]>(() => mergeShiftSales(shiftFor.value === session.value?.clientId ? shiftServer.value : null, sales.value));
+
+  async function loadShift() {
+    const s = session.value;
+    if (!s) return;
+    const key = `pos:shift:${s.clientId}`;
+    if (shiftFor.value !== s.clientId || !shiftServer.value) {
+      shiftFor.value = s.clientId;
+      // Último listado del servidor guardado: sin conexión se ven los estados DIAN conocidos.
+      shiftServer.value = (await getMeta<ServerShiftItem[]>(key)) ?? null;
+    }
+    if (!isOnline.value) return;
+    shiftLoading.value = true;
+    shiftError.value = null;
+    try {
+      // Primero se envía lo pendiente para que el listado del servidor esté al día.
+      if (pendingOps.value.length) await sync();
+      const r = await posApi.sessionSales(s.clientId);
+      if (session.value?.clientId === s.clientId) shiftServer.value = r.items;
+      await setMeta(key, JSON.parse(JSON.stringify(r.items)));
+    } catch (e) {
+      const err = toApiError(e);
+      // 404: el turno aún no llegó al servidor (apertura en cola) → solo lo local.
+      shiftError.value = err.status === 404 ? null : errorMessage(e);
+    } finally {
+      shiftLoading.value = false;
+    }
+  }
+
+  /**
+   * Anula una venta del turno abierto (en línea, con token del supervisor). La venta local queda
+   * "anulada" para que el efectivo esperado descuente la devolución (`cashRefunds`).
+   */
+  async function voidShiftSale(item: { saleId: string | null; clientId: string }, reason: string, supervisorApproval: string): Promise<PosVoidResult> {
+    if (!isOnline.value) throw new Error('Necesitas conexión para anular');
+    if (!item.saleId) throw new Error('La venta aún no se ha sincronizado: espera a que llegue al servidor para anularla');
+    if (reason.trim().length < 3) throw new Error('Escribe el motivo de la anulación (mínimo 3 caracteres)');
+    if (!supervisorApproval) throw new Error('Falta la aprobación del supervisor');
+    const result = await posApi.voidSale(item.saleId, { reason: reason.trim(), supervisorApproval });
+    lastVoid.value = { clientId: item.clientId, result };
+    toast.success('Venta anulada', result.creditNote?.fullNumber ? `Se emitió la nota crédito ${result.creditNote.fullNumber}.` : 'El dinero y el inventario quedaron devueltos.');
+    const db = await getDb();
+    const rec = await db.get('posSales', item.clientId);
+    if (rec && rec.status !== 'voided') {
+      const next: PosSaleRecord = { ...rec, status: 'voided', voidedAt: result.voidedAt ?? new Date().toISOString() };
+      await db.put('posSales', plain(next));
+      sales.value = sales.value.map((s) => (s.clientId === next.clientId ? next : s));
+      // La anulación reingresa el inventario: se devuelve también en la instantánea local.
+      if (!result.replayed) await adjustStock(baseQtyByVariant(rec.payload.lines, catalog.value));
+    }
+    await loadShift();
+    return result;
+  }
+
+  /** Tirilla de una venta del turno: la del servidor si ya sincronizó (y hay red); si no, la local. */
+  async function shiftReceipt(item: ShiftItem): Promise<PosSaleRecord | null> {
+    const local = sales.value.find((s) => s.clientId === item.clientId) ?? (await (await getDb()).get('posSales', item.clientId)) ?? null;
+    if (item.saleId && isOnline.value) {
+      try {
+        return receiptToRecord(await posApi.receipt(item.saleId), local);
+      } catch {
+        /* se usa la copia local */
+      }
+    }
+    return local;
+  }
+
+  async function sendShiftReceipt(item: Pick<ShiftItem, 'saleId'>, body: { email?: string; chat?: boolean }) {
+    if (!isOnline.value) throw new Error('Necesitas conexión para reenviar');
+    if (!item.saleId) throw new Error('La venta aún no se ha sincronizado');
+    await posApi.send(item.saleId, body);
   }
 
   async function sendReceipt(sale: PosSaleRecord, body: { email?: string; chat?: boolean }) {
@@ -720,6 +859,7 @@ export const usePosStore = defineStore('pos', () => {
     unsyncedCount,
     sessionUnsynced,
     settings,
+    stockRules,
     expected,
     init,
     loadRegisters,
@@ -737,6 +877,14 @@ export const usePosStore = defineStore('pos', () => {
     retry,
     voidSale,
     sendReceipt,
+    shiftItems,
+    lastVoid,
+    shiftLoading,
+    shiftError,
+    loadShift,
+    voidShiftSale,
+    shiftReceipt,
+    sendShiftReceipt,
     refreshDocument,
     allLocalSales,
     reloadOps,

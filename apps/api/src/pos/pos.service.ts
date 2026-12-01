@@ -14,7 +14,7 @@ import { processImage } from '../storage/images';
 import { StorageService } from '../storage/storage.service';
 import { customerCreateSchema, isSupervisorRole, posConflict, posSettingsSchema, registerCreateSchema, registerUpdateSchema } from './pos.schemas';
 
-export type PosSettings = { discountSupervisorPct: number; defaultDocument: 'POS' | 'NONE'; receiptFooter: string };
+export type PosSettings = { discountSupervisorPct: number; defaultDocument: 'POS' | 'NONE'; receiptFooter: string; allowOversell: boolean };
 
 /** Cajas, configuración y catálogo offline del punto de venta. */
 @Injectable()
@@ -51,6 +51,7 @@ export class PosService {
       discountSupervisorPct: pos.discountSupervisorPct ?? POS_DISCOUNT_SUPERVISOR_PCT,
       defaultDocument: pos.defaultDocument ?? 'POS',
       receiptFooter: pos.receiptFooter ?? 'Gracias por tu compra',
+      allowOversell: pos.allowOversell ?? false,
     };
   }
 
@@ -172,6 +173,7 @@ export class PosService {
           name: true,
           taxCode: true,
           categoryId: true,
+          status: true,
           variants: { where: { deletedAt: null, active: true }, select: { id: true, sku: true, barcode: true, title: true, price: true, salePrice: true, saleStartsAt: true, saleEndsAt: true }, orderBy: { createdAt: 'asc' } },
           saleUnits: { where: { deletedAt: null }, select: { id: true, name: true, factor: true, price: true } },
           images: { select: { thumbKey: true }, orderBy: { sortOrder: 'asc' }, take: 1 },
@@ -209,10 +211,12 @@ export class PosService {
           categoryId: p.categoryId,
           imageUrl,
           stock: smap.get(v.id) ?? 0,
+          /** Bajo pedido: no controla stock (se puede vender sin existencias). */
+          onDemand: p.status === 'ON_DEMAND',
         });
       }
     }
-    const posSettings = { discountSupervisorPct: settings.discountSupervisorPct, defaultDocument: settings.defaultDocument, einvoicingReady: readiness.ready, receiptFooter: settings.receiptFooter };
+    const posSettings = { discountSupervisorPct: settings.discountSupervisorPct, defaultDocument: settings.defaultDocument, einvoicingReady: readiness.ready, receiptFooter: settings.receiptFooter, allowOversell: settings.allowOversell };
     const version = createHash('sha256')
       .update(JSON.stringify({ items: items.map(({ imageUrl: _i, ...x }) => x), categories, posSettings }))
       .digest('hex')

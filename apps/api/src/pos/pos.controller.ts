@@ -130,6 +130,13 @@ export class PosController {
   }
 
   @Roles(...SELL_ROLES, 'ACCOUNTANT', 'READONLY')
+  /** Ventas del turno (panel del POS): búsqueda y filtro por medio de pago; netos sin anuladas. */
+  @Roles(...SELL_ROLES, 'ACCOUNTANT', 'READONLY')
+  @Get('sessions/:clientId/sales')
+  sessionSales(@Param('clientId', ParseUUIDPipe) clientId: string, @Query() q: Record<string, unknown>) {
+    return this.sales.sessionSales(clientId, q);
+  }
+
   @Get('sessions/:id')
   session(@Param('id', ParseUUIDPipe) id: string) {
     return this.sessions.detail(id);

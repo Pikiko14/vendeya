@@ -108,6 +108,8 @@ export interface PosSettings {
   discountSupervisorPct: number;
   defaultDocument: 'POS' | 'NONE';
   receiptFooter: string;
+  /** Permitir vender sin stock (sobreventa marcada). Por defecto apagado. */
+  allowOversell?: boolean;
   einvoicingReady?: boolean;
   einvoicingIssues?: string[];
 }
@@ -122,7 +124,7 @@ export const posApi = {
   zReport: (sessionId: string) => http.get<{ url: string }>(`/pos/sessions/${sessionId}/z-report`),
   setPin: (pin: string) => http.post<{ ok: boolean }>('/pos/supervisor/pin', { pin }),
   settings: () => http.get<PosSettings>('/pos/settings', { silent: true }),
-  updateSettings: (b: Partial<Pick<PosSettings, 'discountSupervisorPct' | 'defaultDocument' | 'receiptFooter'>>) => http.patch<PosSettings>('/pos/settings', b),
+  updateSettings: (b: Partial<Pick<PosSettings, 'discountSupervisorPct' | 'defaultDocument' | 'receiptFooter' | 'allowOversell'>>) => http.patch<PosSettings>('/pos/settings', b),
 };
 
 // ───────────────────────── Formularios ─────────────────────────

@@ -27,7 +27,8 @@ export function configureApi(h: AuthHooks) {
   hooks = h;
 }
 
-const NO_REFRESH = ['/auth/login', '/auth/refresh', '/auth/logout', '/auth/mfa/verify'];
+// /pos/supervisor/approve responde 401 cuando el PIN del supervisor es incorrecto: NO es la sesión del cajero.
+const NO_REFRESH = ['/auth/login', '/auth/refresh', '/auth/logout', '/auth/mfa/verify', '/pos/supervisor/approve'];
 export const CSRF_HEADER = { 'X-Vendeya-Csrf': '1' } as const;
 
 declare module 'axios' {

@@ -102,16 +102,37 @@ negocio 4xx (p. ej. `PRICE_MISMATCH → details.lines[{variantId, expected, rece
   `REGISTER_BUSY` y las ventas del turno quedan pendientes; requiere resolución manual del supervisor
   (cerrar el turno en conflicto y reenviar).
 
-### Política de faltante de inventario (decisión)
+### Control de stock y sobreventa (decisión)
 
-La base de datos impide stock negativo (`onHand >= reserved >= 0`, CHECK) y **no se relaja**:
+El POS **no vende más de lo disponible** en la sede de la caja (`onHand − reserved`, convertido con el
+factor de la unidad de venta: 2 "Caja x24" = 48 unidades). El descuento es un `UPDATE` condicional, así
+que dos cajas vendiendo la última unidad a la vez → solo una lo logra. La base de datos impide stock
+negativo (`onHand >= reserved >= 0`, CHECK) y **no se relaja**:
 
-- **En línea**: sin existencias suficientes en la sede de la caja → 409 `INSUFFICIENT_STOCK` (nada se guarda).
-- **Offline sincronizada**: la venta **se acepta** (el producto ya salió de la tienda). Se descuenta solo
-  lo disponible (`onHand − reserved`), se registra en el kardex un movimiento `SALE` de cantidad 0 con
-  nota `FALTANTE: … N unidad(es) sin existencia registrada`, se marca la venta `shortage`, se genera la
-  alerta HIGH `pos.stock_shortage` y la respuesta trae la advertencia. Corrección posterior: conteo o
-  ajuste de inventario (el faltante suele ser un error de inventario previo).
+- **En línea**: sin existencias suficientes → 409 `INSUFFICIENT_STOCK` con el producto, lo pedido y lo
+  disponible (`details: { variantId, name, requested, available }`); nada se guarda.
+- **Bajo pedido** (`ON_DEMAND`): no controla stock; se vende siempre.
+- **Permiso "Permitir vender sin stock"** (Configuración del POS, `allowOversell`): apagado por defecto;
+  solo propietario/administrador lo cambian y queda auditado (`pos.settings`). Encendido, la venta en
+  línea sin existencias se acepta como sobreventa (igual que la offline).
+- **Offline sincronizada**: la venta **se acepta** (el producto ya salió de la tienda). Se descuenta
+  solo lo disponible, se registra en el kardex un movimiento `SALE` de cantidad 0 con nota
+  `SOBREVENTA: venta POS … N unidad(es) sin existencia registrada`, se marca la venta `shortage`, se
+  genera la alerta HIGH `pos.stock_shortage` y la respuesta trae la advertencia "Sobreventa: …".
+  *Desviación consciente*: el stock queda en 0, no negativo; el faltante vive en el kardex y la alerta.
+  Corrección posterior: conteo o ajuste de inventario.
+- **Pantalla de venta**: muestra el disponible por producto, bloquea cantidades por encima y deshabilita
+  los agotados (salvo bajo pedido o permiso activo). Sin conexión valida contra el catálogo en caché y lo
+  descuenta localmente en cada venta (y lo devuelve al anular).
+- Tienda, bot y pedidos del panel ya usan el mismo motor (`reserve`/`issue` condicionales): no sobrevenden.
+
+### Ventas del turno
+
+`GET /api/pos/sessions/:clientId/sales?q=&method=`: ventas del turno (la más reciente primero) con
+número, cliente, total, medios, estado, documento DIAN y nota crédito; `totals` netos **sin anuladas**
+(cuadran con el arqueo). El cajero solo ve sus turnos (otro turno → 404); supervisores ven todos.
+Anular exige PIN de supervisor y motivo, y **solo** ventas de un turno abierto (`409 SESSION_CLOSED`);
+emite nota crédito, devuelve stock con kardex y registra la devolución de efectivo en ese turno.
 
 ### Contingencia DIAN
 

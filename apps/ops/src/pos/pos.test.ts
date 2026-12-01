@@ -70,6 +70,7 @@ const line = (over: Partial<CartLine> = {}): CartLine => ({
   variantTitle: null,
   unitName: null,
   sku: 'CAM-01',
+  factor: 1,
   unitPrice: 30_000,
   quantity: 1,
   discount: 0,

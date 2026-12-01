@@ -308,6 +308,37 @@ describe('Fase 13 — Punto de venta (POS)', () => {
     expect(await prisma.system.auditLog.count({ where: { merchantId: a.merchantId, action: 'pos.sale.void', entityId: sale1.saleId } })).toBe(1);
   });
 
+  it('ventas del turno: listado reciente primero, búsqueda, filtro por medio, permisos y netos sin anuladas', async () => {
+    const r = await http.get(`/api/pos/sessions/${S1}/sales`).set(auth(cashier)).expect(200);
+    expect(r.body.items.length).toBeGreaterThan(1);
+    const times = r.body.items.map((i: { createdAt: string }) => new Date(i.createdAt).getTime());
+    expect([...times].sort((x, y) => y - x)).toEqual(times);
+    const voided = r.body.items.find((i: { id: string }) => i.id === sale1.saleId);
+    expect(voided).toMatchObject({ status: 'VOIDED', voidReason: 'Cliente devolvió todo' });
+    expect(voided.creditNote).toBeTruthy();
+    // Netos: solo ventas no anuladas (cuadran con el arqueo).
+    const active = r.body.items.filter((i: { status: string }) => i.status === 'COMPLETED');
+    expect(r.body.totals.net).toBe(active.reduce((t: number, i: { total: number }) => t + i.total, 0));
+    expect(r.body.totals.voided).toBeGreaterThanOrEqual(1);
+    expect(r.body.totals.netByMethod.CASH).toBe(active.reduce((t: number, i: { byMethod: { CASH?: number } }) => t + (i.byMethod.CASH ?? 0), 0));
+    // Filtro por medio y búsqueda por número.
+    const card = await http.get(`/api/pos/sessions/${S1}/sales?method=CARD`).set(auth(cashier)).expect(200);
+    expect(card.body.items.every((i: { methods: string[] }) => i.methods.includes('CARD'))).toBe(true);
+    const one = r.body.items[0];
+    const byNo = await http.get(`/api/pos/sessions/${S1}/sales?q=${encodeURIComponent(one.provisionalNumber)}`).set(auth(cashier)).expect(200);
+    expect(byNo.body.items.map((i: { id: string }) => i.id)).toContain(one.id);
+    // Otra cajera no ve este turno ni sus ventas; el dueño sí.
+    await http.get(`/api/pos/sessions/${S1}/sales`).set(auth(cashier2)).expect(404);
+    const rc = await http.get(`/api/pos/sales/${one.id}/receipt`).set(auth(cashier2));
+    expect([403, 404]).toContain(rc.status); // otra sede (403) u otro turno (404): nunca ve la venta
+    await http.get(`/api/pos/sessions/${S1}/sales`).set(auth(a.token)).expect(200);
+    await http.get(`/api/pos/sessions/${S1}/sales`).set(auth(b.token)).expect(404);
+    // Motivo obligatorio para anular.
+    const target = active[0];
+    const tok = await approve(cashier, 'void', target.total).expect(200);
+    await http.post(`/api/pos/sales/${target.id}/void`).set(auth(cashier)).send({ reason: '', supervisorApproval: tok.body.token }).expect(400);
+  });
+
   it('cierre: arqueo por denominaciones, esperado vs contado y números del informe Z', async () => {
     const expectedCash = 100000 + cash.sales - cash.refunds + cash.ins - cash.outs;
     const counted: DenominationCount = { bills: { '100000': 1, '20000': 2, '5000': 1 }, coins: { '500': 3 } };
@@ -340,6 +371,16 @@ describe('Fase 13 — Punto de venta (POS)', () => {
     await http.post(`/api/pos/sessions/${S1}/movements`).set(auth(cashier)).send({ clientId: randomUUID(), sessionClientId: S1, type: 'IN', amount: 1, reason: 'Tarde', createdAt: new Date().toISOString() }).expect(409);
   });
 
+  it('anulación: solo ventas del turno abierto (las de turnos cerrados se corrigen desde Pedidos/Facturación)', async () => {
+    const r = await http.get(`/api/pos/sessions/${S1}/sales`).set(auth(a.token)).expect(200);
+    expect(r.body.session.status).toBe('CLOSED');
+    const target = r.body.items.find((i: { status: string }) => i.status === 'COMPLETED');
+    const tok = await approve(a.token, 'void', target.total).expect(200);
+    const res = await http.post(`/api/pos/sales/${target.id}/void`).set(auth(a.token)).send({ reason: 'Turno ya cerrado', supervisorApproval: tok.body.token }).expect(409);
+    expect(res.body.code).toBe('SESSION_CLOSED');
+    expect((await prisma.system.posSale.findUniqueOrThrow({ where: { id: target.id } })).status).toBe('COMPLETED');
+  });
+
   it('sincronización offline: orden por seq, faltante sin stock negativo, contingencia, reenvío sin efectos', async () => {
     const S2 = randomUUID();
     const saleAt = new Date(Date.now() - 10 * 60_000).toISOString();
@@ -355,14 +396,14 @@ describe('Fase 13 — Punto de venta (POS)', () => {
     expect(res.body.results.map((x: { seq: number }) => x.seq)).toEqual([1, 2, 3, 4]);
     expect(res.body.results.every((x: { ok: boolean }) => x.ok)).toBe(true);
     const short = res.body.results[1].result;
-    expect(short.warnings.join(' ')).toMatch(/Faltante de inventario: Llavero POS \(3 und\.\)/);
+    expect(short.warnings.join(' ')).toMatch(/Sobreventa: Llavero POS \(3 und\./);
     expect(res.body.results[3].result.warnings.join(' ')).toMatch(/diferencia se registra como descuento/);
     const lvl = await stockOf(p3);
     expect(lvl.onHand).toBe(0);
     expect(lvl.onHand).toBeGreaterThanOrEqual(0);
     const kardex = await prisma.system.inventoryMovement.findMany({ where: { merchantId: a.merchantId, variantId: p3, referenceId: short.orderId } });
     expect(kardex.map((k) => k.quantity).sort()).toEqual([-2, 0]);
-    expect(kardex.find((k) => k.quantity === 0)!.note).toMatch(/FALTANTE/);
+    expect(kardex.find((k) => k.quantity === 0)!.note).toMatch(/SOBREVENTA/);
     expect(await prisma.system.securityAlert.count({ where: { merchantId: a.merchantId, type: 'pos.stock_shortage' } })).toBe(1);
     // Documento en contingencia con la fecha/hora de la venta.
     const doc = await prisma.system.electronicDocument.findUniqueOrThrow({ where: { id: short.document.id } });

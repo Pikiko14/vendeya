@@ -7,7 +7,7 @@ import type { PosLocationInfo, PosSaleRecord } from '@/pos/types';
  * Tirilla térmica (80 mm o 58 mm). Diseño monoespaciado, sin colores: es lo que se imprime.
  * El QR del documento electrónico se dibuja en el cliente con `qrcode` (cargado bajo demanda).
  */
-const props = defineProps<{ sale: PosSaleRecord; merchantName: string; location: PosLocationInfo | null; footer: string | null; width: '80' | '58' }>();
+const props = defineProps<{ sale: PosSaleRecord; merchantName: string; location: PosLocationInfo | null; footer: string | null; width: '80' | '58'; copy?: boolean }>();
 
 /** Datos de la tirilla que devuelve el servidor (NIT, régimen, resolución…), cuando la venta ya sincronizó. */
 interface ServerReceipt {
@@ -50,6 +50,7 @@ watch(
 
 <template>
   <div class="receipt" :class="width === '58' ? 'receipt-58' : 'receipt-80'" data-testid="receipt">
+    <p v-if="copy" class="r-center r-bold r-big" data-testid="receipt-copy">*** COPIA ***</p>
     <p class="r-center r-bold r-big">{{ m?.name || merchantName }}</p>
     <p v-if="m?.legalName && m.legalName !== m.name" class="r-center">{{ m.legalName }}</p>
     <p v-if="m?.nit" class="r-center">NIT {{ m.nit }}</p>
@@ -107,6 +108,7 @@ watch(
     <p class="r-sep" />
     <p v-if="footer" class="r-center">{{ footer }}</p>
     <p v-else class="r-center">¡Gracias por su compra!</p>
+    <p v-if="copy" class="r-center r-bold">*** COPIA · no es un nuevo documento ***</p>
     <p class="r-center r-small">Generado con VendeYa</p>
   </div>
 </template>

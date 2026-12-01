@@ -1,5 +1,6 @@
 import { http } from '@/lib/api';
 import { toApiError } from '@/lib/errors';
+import type { ServerReceiptData, ServerShiftResponse } from './shift';
 import type { PosCatalogResponse, PosCloseResult, PosRegister, PosSaleResult, PosServerSession, PosSyncOpResult } from './types';
 import type { PosSyncSender } from './queue';
 
@@ -22,8 +23,10 @@ export const posApi = {
   /** Venta en línea (inmediata): el servidor valida precios y emite el documento al instante. */
   createSale: (payload: Record<string, unknown>) => http.post<PosSaleResult>('/pos/sales', payload, { timeout: 30_000 }),
   approve: (body: { userEmail: string; pin: string; action: 'discount' | 'void'; amount: number; saleClientId?: string }) => http.post<{ token: string }>('/pos/supervisor/approve', body),
-  voidSale: (saleId: string, body: { reason: string; supervisorApproval: string }) => http.post<unknown>(`/pos/sales/${saleId}/void`, body),
-  receipt: (saleId: string) => http.get<PosSaleResult['receipt'] & { document?: PosSaleResult['document'] }>(`/pos/sales/${saleId}/receipt`),
+  voidSale: (saleId: string, body: { reason: string; supervisorApproval: string }) => http.post<PosVoidResult>(`/pos/sales/${saleId}/void`, body),
+  receipt: (saleId: string) => http.get<ServerReceiptData>(`/pos/sales/${saleId}/receipt`),
+  /** Ventas de un turno (el cajero solo ve los suyos). */
+  sessionSales: (sessionClientId: string, params: { q?: string; method?: string } = {}) => http.get<ServerShiftResponse>(`/pos/sessions/${sessionClientId}/sales`, { params }),
   send: (saleId: string, body: { email?: string; chat?: boolean }) => http.post<unknown>(`/pos/sales/${saleId}/send`, body),
   /** Foto del soporte de un movimiento de caja (opcional, solo en línea). Devuelve la llave del archivo. */
   uploadReceipt: (file: File) => {
@@ -48,5 +51,17 @@ export const posApi = {
     }
   },
 };
+
+export interface PosVoidResult {
+  saleId: string;
+  status: string;
+  voidedAt: string | null;
+  reason: string | null;
+  creditNote: { id: string; fullNumber: string | null; status: string } | null;
+  refunds: Array<{ method: string; amount: number }>;
+  refundSessionId: string | null;
+  warnings: string[];
+  replayed: boolean;
+}
 
 export type { PosCloseResult };

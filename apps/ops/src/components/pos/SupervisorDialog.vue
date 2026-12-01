@@ -24,7 +24,15 @@ async function submit() {
     pin.value = '';
     emit('approved', token);
   } catch (e) {
-    error.value = errorMessage(e);
+    const code = (e as { code?: string })?.code;
+    error.value =
+      code === 'SUPERVISOR_DENIED' || code === 'INVALID_PIN'
+        ? 'El correo o el PIN no coinciden. Revisa e intenta de nuevo.'
+        : code === 'PIN_LOCKED' || (e as { status?: number })?.status === 423
+          ? 'El PIN quedó bloqueado por varios intentos fallidos. Espera unos minutos o pide a otro supervisor.'
+          : code === 'RATE_LIMITED'
+            ? 'Demasiados intentos seguidos. Espera unos minutos antes de volver a intentarlo.'
+            : errorMessage(e);
   } finally {
     loading.value = false;
   }

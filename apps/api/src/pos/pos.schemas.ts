@@ -14,6 +14,8 @@ export const posSettingsSchema = z
     discountSupervisorPct: z.number().int().min(0).max(100).optional(),
     defaultDocument: z.enum(['POS', 'NONE']).optional(),
     receiptFooter: z.string().trim().max(300).refine((v) => !/[<>]/.test(v), 'Texto inválido').optional(),
+    /** Permitir vender sin stock en línea (sobreventa marcada). Por defecto apagado; solo propietario/administrador. */
+    allowOversell: z.boolean().optional(),
   })
   .strict();
 

@@ -10,6 +10,7 @@ import FormField from '@/components/ui/FormField.vue';
 import Input from '@/components/ui/Input.vue';
 import Select from '@/components/ui/Select.vue';
 import Skeleton from '@/components/ui/Skeleton.vue';
+import Switch from '@/components/ui/Switch.vue';
 import Textarea from '@/components/ui/Textarea.vue';
 import { notifyError } from '@/lib/notify';
 import { toast } from '@/stores/toast';
@@ -17,7 +18,7 @@ import { posApi, type PosSettings } from '../api';
 import SupervisorPinForm from '../components/SupervisorPinForm.vue';
 
 const state = ref<'loading' | 'ready' | 'unavailable'>('loading');
-const form = reactive({ discountSupervisorPct: POS_DISCOUNT_SUPERVISOR_PCT as number | null, defaultDocument: 'POS' as PosSettings['defaultDocument'], receiptFooter: '' });
+const form = reactive({ discountSupervisorPct: POS_DISCOUNT_SUPERVISOR_PCT as number | null, defaultDocument: 'POS' as PosSettings['defaultDocument'], receiptFooter: '', allowOversell: false });
 const errors = ref<Record<string, string>>({});
 const saving = ref(false);
 const docOptions = [
@@ -29,6 +30,7 @@ function apply(s: PosSettings) {
   form.discountSupervisorPct = s.discountSupervisorPct;
   form.defaultDocument = s.defaultDocument;
   form.receiptFooter = s.receiptFooter ?? '';
+  form.allowOversell = !!s.allowOversell;
 }
 
 onMounted(async () => {
@@ -50,7 +52,7 @@ async function save() {
   if (Object.keys(e).length) return;
   saving.value = true;
   try {
-    apply(await posApi.updateSettings({ discountSupervisorPct: pct!, defaultDocument: form.defaultDocument, receiptFooter: form.receiptFooter.trim() }));
+    apply(await posApi.updateSettings({ discountSupervisorPct: pct!, defaultDocument: form.defaultDocument, receiptFooter: form.receiptFooter.trim(), allowOversell: form.allowOversell }));
     toast.success('Configuración guardada', 'La caja la toma la próxima vez que se sincronice.');
   } catch (err) {
     notifyError(err, 'No se pudo guardar la configuración');
@@ -81,6 +83,13 @@ async function save() {
         <FormField label="Mensaje al pie de la tirilla" for="pos-footer" :error="errors.receiptFooter" optional>
           <Textarea id="pos-footer" v-model="form.receiptFooter" :rows="2" maxlength="300" :invalid="!!errors.receiptFooter" />
         </FormField>
+        <div class="rounded-lg border border-border p-3">
+          <Switch id="pos-oversell" v-model="form.allowOversell" label="Permitir vender sin stock" />
+          <p class="mt-1 text-xs text-fg-muted">
+            Apagado (recomendado): la caja no deja vender más de lo disponible en la sede. Encendido: permite vender aunque no haya existencias y marca cada venta como «sobreventa» con una alerta para revisar el inventario. Los productos «bajo pedido» siempre se pueden vender.
+          </p>
+          <Alert v-if="form.allowOversell" variant="warning" class="mt-2">Con esto encendido el inventario puede quedar descuadrado. Revisa las alertas de sobreventa en el reporte del turno.</Alert>
+        </div>
         <Button type="submit" :loading="saving"><Save class="h-4 w-4" /> Guardar</Button>
       </form>
     </Card>

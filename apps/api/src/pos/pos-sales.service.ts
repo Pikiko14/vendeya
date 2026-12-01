@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type PosSale } from '@prisma/client';
 import {
   computeInvoice,
@@ -30,7 +30,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { saleUnitPrice, unitPrice } from '../products/pricing';
 import { PosSessionsService } from './pos-sessions.service';
 import { PosSupervisorService, type VerifiedApproval } from './pos-supervisor.service';
-import { bogota, posConflict, voidSchema } from './pos.schemas';
+import { bogota, isSupervisorRole, posConflict, voidSchema } from './pos.schemas';
 import { PosService } from './pos.service';
 
 /** Línea guardada en la venta (instantánea para la tirilla y reimpresiones). Pesos. */
@@ -339,25 +339,35 @@ export class PosSalesService {
               },
             } as never,
           });
-          // Inventario de la sede de la caja. Offline: nunca se viola stock ≥ 0; el faltante queda en el kardex.
+          // Inventario de la sede de la caja (UPDATE condicional atómico del motor). En línea y sin el permiso
+          // "vender sin stock" se rechaza la venta indicando el producto y el disponible. Sin conexión (ya se
+          // entregó) o con el permiso: se registra como SOBREVENTA (kardex + alerta), sin violar stock ≥ 0.
+          const oversellAllowed = offline || settings.allowOversell;
           for (const [variantId, { qty, name }] of need) {
             const ref = { referenceType: 'Order', referenceId: order.id };
             try {
               await this.engine.issue(tx, { variantId, locationId: session.locationId, quantity: qty, type: 'SALE', ...ref, note: `Venta POS ${dto.provisionalNumber}` });
             } catch (e) {
-              if (!(e instanceof InsufficientStockError) || !offline) throw e;
+              if (!(e instanceof InsufficientStockError)) throw e;
               const rows = await tx.$queryRaw<Array<{ onHand: number; reserved: number }>>`
                 SELECT "onHand", reserved FROM "StockLevel"
                 WHERE "merchantId" = ${merchantId}::uuid AND "variantId" = ${variantId}::uuid AND "locationId" = ${session.locationId}::uuid FOR UPDATE`;
               const available = rows[0] ? Math.max(0, rows[0].onHand - rows[0].reserved) : 0;
+              if (!oversellAllowed) {
+                throw new ConflictException({
+                  message: `Solo quedan ${available} unidad(es) de ${name} en esta sede (pediste ${qty}). Ajusta la cantidad o revisa el inventario.`,
+                  code: 'INSUFFICIENT_STOCK',
+                  details: { variantId, name, requested: qty, available },
+                });
+              }
               let balance = rows[0]?.onHand ?? 0;
               if (available > 0) balance = (await this.engine.issue(tx, { variantId, locationId: session.locationId, quantity: available, type: 'SALE', ...ref, note: `Venta POS ${dto.provisionalNumber} (parcial por faltante)` })).onHand;
               const missing = qty - available;
               await tx.inventoryMovement.create({
-                data: { variantId, locationId: session.locationId, type: 'SALE', quantity: 0, balanceAfter: balance, unitCost: null, ...ref, note: `FALTANTE: venta POS sin conexión ${dto.provisionalNumber} vendió ${missing} unidad(es) sin existencia registrada`, userId: me } as never,
+                data: { variantId, locationId: session.locationId, type: 'SALE', quantity: 0, balanceAfter: balance, unitCost: null, ...ref, note: `SOBREVENTA: venta POS ${offline ? 'sin conexión ' : ''}${dto.provisionalNumber} vendió ${missing} unidad(es) sin existencia registrada (revisar inventario)`, userId: me } as never,
               });
               shortages.push({ variantId, name, missing });
-              warnings.push(`Faltante de inventario: ${name} (${missing} und.). Se registró en el kardex y se generó una alerta.`);
+              warnings.push(`Sobreventa: ${name} (${missing} und. sin existencia registrada). Quedó marcada en el kardex y se generó una alerta para revisión.`);
             }
           }
           if (customerId) await tx.customer.update({ where: { id: customerId }, data: { ordersCount: { increment: 1 }, totalSpent: { increment: totals.total }, lastOrderAt: saleAt } });
@@ -532,7 +542,65 @@ export class PosSalesService {
     const sale = await this.prisma.db.posSale.findFirst({ where: { id } });
     if (!sale) throw new NotFoundException('Venta no encontrada');
     assertLocationAccess(sale.locationId);
+    // El cajero (y el vendedor) solo ve las ventas de sus propios turnos.
+    const c = ctx();
+    if (!isSupervisorRole(c.role) && sale.userId !== c.userId) throw new NotFoundException('Venta no encontrada');
     return sale;
+  }
+
+  /**
+   * Ventas de un turno (panel "Ventas del turno"), la más reciente primero, con búsqueda por número
+   * o cliente y filtro por medio de pago. Los totales netos excluyen las anuladas (cuadran con el arqueo).
+   */
+  async sessionSales(sessionClientId: string, query: Record<string, unknown>) {
+    await this.pos.assertPlan();
+    const c = ctx();
+    const session = await this.prisma.db.cashSession.findFirst({ where: { clientId: sessionClientId } });
+    if (!session) throw new NotFoundException('Turno no encontrado');
+    if (!isSupervisorRole(c.role) && session.userId !== c.userId) throw new NotFoundException('Turno no encontrado');
+    const q = typeof query.q === 'string' ? query.q.trim().slice(0, 80).toLowerCase() : '';
+    const method = typeof query.method === 'string' && (POS_PAYMENT_KEYS as readonly string[]).includes(query.method) ? (query.method as PosPaymentMethod) : null;
+    const rows = await this.prisma.db.posSale.findMany({ where: { sessionId: session.id }, orderBy: { clientCreatedAt: 'desc' }, take: 500 });
+    const [orders, customers, docs] = await Promise.all([
+      this.prisma.db.order.findMany({ where: { id: { in: rows.map((r) => r.orderId) } }, select: { id: true, number: true } }),
+      this.prisma.db.customer.findMany({ where: { id: { in: rows.map((r) => r.customerId).filter((x): x is string => !!x) } }, select: { id: true, name: true } }),
+      this.prisma.db.electronicDocument.findMany({ where: { id: { in: rows.flatMap((r) => [r.documentId, r.creditNoteId]).filter((x): x is string => !!x) } }, select: { id: true, fullNumber: true, status: true, type: true, contingency: true } }),
+    ]);
+    const orderNo = new Map(orders.map((o) => [o.id, o.number]));
+    const customer = new Map(customers.map((x) => [x.id, x.name]));
+    const doc = new Map(docs.map((d) => [d.id, d]));
+    const items = rows
+      .map((r) => {
+        const byMethod = r.byMethod as unknown as Partial<Record<PosPaymentMethod, number>>;
+        return {
+          id: r.id,
+          clientId: r.clientId,
+          provisionalNumber: r.provisionalNumber,
+          orderNumber: orderNo.get(r.orderId) ?? null,
+          createdAt: r.clientCreatedAt,
+          customerName: r.customerId ? (customer.get(r.customerId) ?? null) : null,
+          total: r.total,
+          change: r.change,
+          methods: POS_PAYMENT_KEYS.filter((k) => (byMethod[k] ?? 0) > 0),
+          byMethod,
+          status: r.status as 'COMPLETED' | 'VOIDED',
+          offline: r.offline,
+          voidedAt: r.voidedAt,
+          voidReason: r.voidReason,
+          document: r.documentId ? (doc.get(r.documentId) ?? null) : null,
+          creditNote: r.creditNoteId ? (doc.get(r.creditNoteId) ?? null) : null,
+          itemsCount: (r.lines as unknown as Array<{ quantity: number }>).reduce((t, l) => t + l.quantity, 0),
+        };
+      })
+      .filter((it) => !method || it.methods.includes(method))
+      .filter((it) => !q || [it.provisionalNumber, String(it.orderNumber ?? ''), it.customerName ?? 'consumidor final'].some((v) => v.toLowerCase().includes(q)));
+    const active = rows.filter((r) => r.status === 'COMPLETED');
+    const netByMethod = Object.fromEntries(POS_PAYMENT_KEYS.map((k) => [k, active.reduce((t, r) => t + ((r.byMethod as unknown as Record<string, number>)[k] ?? 0), 0)])) as Record<PosPaymentMethod, number>;
+    return {
+      session: { id: session.id, clientId: session.clientId, status: session.status, registerId: session.registerId, openedAt: session.serverOpenedAt },
+      items,
+      totals: { count: active.length, voided: rows.length - active.length, net: active.reduce((t, r) => t + r.total, 0), netByMethod },
+    };
   }
 
   async receipt(id: string) {
@@ -558,8 +626,12 @@ export class PosSalesService {
     const me = ctx().userId!;
     const v = this.supervisor.verify(dto.supervisorApproval, { action: 'void', amount: sale.total, saleClientId: sale.clientId });
     if (!v.ok) throw new ForbiddenException({ message: `Anular una venta requiere aprobación de un supervisor. ${v.reason}.`, code: 'SUPERVISOR_REQUIRED' });
-    const session = await this.prisma.db.cashSession.findFirst({ where: { userId: me, status: 'OPEN' }, orderBy: { serverOpenedAt: 'desc' } });
-    if (!session) posConflict('Abre un turno de caja para registrar la devolución de la anulación', 'NO_OPEN_SESSION');
+    // Solo ventas del turno abierto de esa caja; la devolución se registra en ESE turno para que el
+    // arqueo cuadre. Las de turnos cerrados se corrigen desde Pedidos o Facturación.
+    const session = await this.prisma.db.cashSession.findFirst({ where: { id: sale.sessionId } });
+    if (!session || session.status !== 'OPEN') {
+      posConflict('Solo se pueden anular ventas del turno abierto. Las de turnos cerrados se manejan desde Pedidos o Facturación.', 'SESSION_CLOSED');
+    }
     const warnings: string[] = [];
     let creditNoteId: string | null = null;
     if (sale.documentId) {

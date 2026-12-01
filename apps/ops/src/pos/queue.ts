@@ -188,7 +188,8 @@ export async function processPosQueue(send: PosSyncSender, onSynced?: (op: PosOp
           report.stoppedByNetwork = true;
           continue;
         }
-        await db.put('posOps', { ...op, status: 'failed', lastError: message, errorCode: code });
+        const errorDetails = typeof r.error === 'object' ? r.error?.details : undefined;
+        await db.put('posOps', { ...op, status: 'failed', lastError: message, errorCode: code, ...(errorDetails !== undefined ? { errorDetails } : {}) });
         report.failed++;
         if (onFailed) await onFailed(op, message);
       }

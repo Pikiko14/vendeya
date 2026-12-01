@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { formatCOP, TAX_CODES, type PosPaymentInput } from '@vendeya/shared';
-import { FileText, Minus, Percent, Plus, ScanBarcode, Search, ShieldCheck, ShoppingCart, Trash2, TriangleAlert, UserRound, WifiOff, X } from 'lucide-vue-next';
+import { FileText, History, Minus, Percent, Plus, ScanBarcode, Search, ShieldCheck, ShoppingCart, Trash2, TriangleAlert, UserRound, WifiOff, X } from 'lucide-vue-next';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import CustomerPicker from '@/components/pos/CustomerPicker.vue';
 import MoneyInput from '@/components/pos/MoneyInput.vue';
 import OpenRegister from '@/components/pos/OpenRegister.vue';
 import PaymentDialog from '@/components/pos/PaymentDialog.vue';
 import ReceiptDialog from '@/components/pos/ReceiptDialog.vue';
+import ShiftSalesPanel from '@/components/pos/ShiftSalesPanel.vue';
 import SupervisorDialog from '@/components/pos/SupervisorDialog.vue';
 import VariantPicker from '@/components/pos/VariantPicker.vue';
 import { getMeta, setMeta } from '@/db';
@@ -14,6 +15,7 @@ import { errorMessage } from '@/lib/errors';
 import { isOnline } from '@/lib/network';
 import { timeAgo } from '@/lib/text';
 import { cartTotals, checkDiscount, findExact, initials, saleUnitPrice, searchProducts } from '@/pos/logic';
+import { checkAdd, isSoldOut, maxLineQty, PosStockError, remainingFor, stockText } from '@/pos/stock';
 import type { CartLine, PosCustomer, PosProduct, PosSaleUnit } from '@/pos/types';
 import { usePosStore } from '@/stores/pos';
 import { toast } from '@/stores/toast';
@@ -36,7 +38,9 @@ const tiles = computed(() => {
   return [...groups.values()].slice(0, 120).map((variants) => {
     const prices = variants.map((v) => v.price);
     const stock = variants.every((v) => v.stock === null) ? null : variants.reduce((s, v) => s + (v.stock ?? 0), 0);
-    return { id: variants[0]!.productId, name: variants[0]!.name, imageUrl: variants[0]!.imageUrl, variants, minPrice: Math.min(...prices), maxPrice: Math.max(...prices), stock };
+    const soldOut = variants.every((v) => isSoldOut(v, pos.stockRules));
+    const onDemand = variants.every((v) => v.onDemand);
+    return { id: variants[0]!.productId, name: variants[0]!.name, imageUrl: variants[0]!.imageUrl, variants, minPrice: Math.min(...prices), maxPrice: Math.max(...prices), stock, soldOut, onDemand };
   });
 });
 const brokenImages = ref(new Set<string>());
@@ -84,8 +88,21 @@ const invoiceProblem = computed(() => {
   return null;
 });
 
-function addProduct(p: PosProduct, unit: PosSaleUnit | null) {
+/** Mensajes de existencias por línea (o por producto recién intentado). */
+const stockMsg = ref<Record<string, string>>({});
+const productById = computed(() => new Map(products.value.map((p) => [p.variantId, p])));
+
+function addProduct(p: PosProduct, unit: PosSaleUnit | null): boolean {
   const key = `${p.variantId}:${unit?.id ?? ''}`;
+  const check = checkAdd(p, unit, 1, lines.value, pos.stockRules);
+  if (!check.ok) {
+    stockMsg.value = { ...stockMsg.value, [key]: check.message! };
+    toast.warning('Sin existencias suficientes', check.message!);
+    return false;
+  }
+  const { [key]: _drop, ...rest } = stockMsg.value;
+  stockMsg.value = check.warning ? { ...rest, [key]: check.warning } : rest;
+  if (check.warning) toast.warning('Venta sin stock', check.warning);
   const existing = lines.value.find((l) => l.key === key);
   if (existing) existing.quantity = Math.min(100_000, existing.quantity + 1);
   else
@@ -94,6 +111,7 @@ function addProduct(p: PosProduct, unit: PosSaleUnit | null) {
       productId: p.productId,
       variantId: p.variantId,
       ...(unit ? { saleUnitId: unit.id } : {}),
+      factor: unit?.factor ?? 1,
       name: p.name,
       variantTitle: p.variantTitle,
       unitName: unit ? `${unit.name} ×${unit.factor}` : null,
@@ -103,22 +121,57 @@ function addProduct(p: PosProduct, unit: PosSaleUnit | null) {
       discount: 0,
       taxCode: p.taxCode,
     });
-  if (p.stock !== null && p.stock <= 0) toast.warning(`${p.name}: sin stock en la sede`, 'Se puede vender; el inventario quedará en negativo.');
+  return true;
+}
+
+/** Texto de existencias de una línea en su unidad de venta ("1 Caja (24) · quedan 30 und."). */
+function lineStock(l: CartLine): string {
+  const p = productById.value.get(l.variantId);
+  if (!p) return '';
+  const remaining = remainingFor(p, lines.value);
+  if (remaining !== null && remaining <= 0 && !pos.stockRules.allowOversell) return 'Llevas todas las unidades disponibles';
+  return stockText(p, remaining, l.factor > 1 ? { name: l.unitName?.replace(/ ×\d+$/, '') ?? 'und.', factor: l.factor, qty: l.quantity } : null);
+}
+function lineMax(l: CartLine): number {
+  const p = productById.value.get(l.variantId);
+  return (p && maxLineQty(p, l, lines.value, pos.stockRules)) ?? 100_000;
 }
 
 const picker = shallowRef<{ title: string; variants: PosProduct[] } | null>(null);
 function onTile(t: (typeof tiles.value)[number]) {
+  if (t.soldOut) {
+    toast.warning('Agotado', `${t.name} no tiene existencias en esta sede.`);
+    return;
+  }
   if (t.variants.length === 1 && !t.variants[0]!.saleUnits.length) addProduct(t.variants[0]!, null);
   else picker.value = { title: t.name, variants: t.variants };
 }
 
 function setQty(l: CartLine, q: number) {
   if (q <= 0) return removeLine(l);
-  l.quantity = Math.min(100_000, Math.round(q));
+  const wanted = Math.min(100_000, Math.round(q));
+  const p = productById.value.get(l.variantId);
+  const others = lines.value.filter((x) => x.variantId === l.variantId && x.key !== l.key).reduce((s, x) => s + x.quantity * x.factor, 0);
+  const check = p ? checkAdd(p, { factor: l.factor }, wanted, lines.value.filter((x) => x.key !== l.key), pos.stockRules) : null;
+  const { [l.key]: _drop, ...rest } = stockMsg.value;
+  if (check && !check.ok) {
+    // Se ajusta al máximo disponible (en la unidad de la línea) con un mensaje junto a la línea.
+    const max = Math.max(0, Math.floor(((check.available ?? 0) - others) / l.factor));
+    stockMsg.value = { ...rest, [l.key]: check.message! };
+    if (max <= 0) return removeLine(l, check.message!);
+    l.quantity = max;
+  } else {
+    stockMsg.value = check?.warning ? { ...rest, [l.key]: check.warning } : rest;
+    l.quantity = wanted;
+  }
   if (l.discount > l.unitPrice * l.quantity) l.discount = l.unitPrice * l.quantity;
 }
-function removeLine(l: CartLine) {
+function removeLine(l: CartLine, keepMsg?: string) {
   lines.value = lines.value.filter((x) => x.key !== l.key);
+  if (!keepMsg) {
+    const { [l.key]: _drop, ...rest } = stockMsg.value;
+    stockMsg.value = rest;
+  } else toast.warning('Sin existencias', keepMsg);
 }
 function setLineDiscountPct(l: CartLine, pct: number) {
   l.discount = Math.round((l.unitPrice * l.quantity * Math.min(100, Math.max(0, pct))) / 100);
@@ -135,6 +188,7 @@ function clearCart() {
   approval.value = null;
   editing.value = null;
   showGlobal.value = false;
+  stockMsg.value = {};
   if (einvoicingReady.value && documentType.value === 'INVOICE') documentType.value = 'POS';
 }
 
@@ -143,7 +197,7 @@ let restoring = true;
 onMounted(async () => {
   const saved = await getMeta<{ sessionClientId: string; lines: CartLine[]; globalDiscount: number; customer: PosCustomer | null }>(CART_KEY);
   if (saved && saved.sessionClientId === pos.session?.clientId) {
-    lines.value = saved.lines;
+    lines.value = saved.lines.map((l) => ({ ...l, factor: l.factor ?? 1 }));
     globalDiscount.value = saved.globalDiscount;
     customer.value = saved.customer;
   }
@@ -162,7 +216,7 @@ watch(
 function handleCode(raw: string): boolean {
   const p = findExact(products.value, raw);
   if (!p) return false;
-  addProduct(p, null);
+  if (!addProduct(p, null)) return true;
   if (navigator.vibrate) navigator.vibrate(40);
   return true;
 }
@@ -184,8 +238,19 @@ function onSearchEnter() {
 // Lectores USB/Bluetooth escriben muy rápido y terminan con Enter: se capturan fuera de los campos.
 let buffer = '';
 let lastKeyAt = 0;
+const shiftOpen = ref(false);
+function closeShift() {
+  shiftOpen.value = false;
+  void nextTick(() => searchEl.value?.focus());
+}
+
 function onKeydown(e: KeyboardEvent) {
-  if (document.querySelector('[data-pos-modal]')) return;
+  if (document.querySelector('[data-pos-modal]') || shiftOpen.value) return;
+  if (e.key === 'F4') {
+    e.preventDefault();
+    shiftOpen.value = true;
+    return;
+  }
   if (e.key === 'F2') {
     e.preventDefault();
     searchEl.value?.focus();
@@ -261,7 +326,14 @@ async function pay(payments: PosPaymentInput[]) {
     clearCart();
     receiptFor.value = sale.clientId;
   } catch (e) {
-    toast.error('No se pudo registrar la venta', e instanceof Error && !('status' in e) ? e.message : errorMessage(e));
+    if (e instanceof PosStockError) {
+      // El carrito se conserva; la existencia local ya quedó con lo que informó el servidor.
+      paymentOpen.value = false;
+      const d = e.details;
+      const line = d ? lines.value.find((l) => l.variantId === d.variantId) : null;
+      if (line) stockMsg.value = { ...stockMsg.value, [line.key]: e.message };
+      toast.error('No hay stock suficiente', d ? `${d.name}: disponible ${d.available} und. en la sede (pediste ${d.requested}). Ajusta la cantidad.` : e.message);
+    } else toast.error('No se pudo registrar la venta', e instanceof Error && !('status' in e) ? e.message : errorMessage(e));
   } finally {
     paying.value = false;
   }
@@ -279,7 +351,8 @@ function closeReceipt() {
     <!-- Catálogo -->
     <section class="flex min-h-0 flex-1 flex-col">
       <div class="space-y-2 border-b border-border bg-surface p-3">
-        <form class="relative" @submit.prevent="onSearchEnter">
+        <div class="flex gap-2">
+        <form class="relative min-w-0 flex-1" @submit.prevent="onSearchEnter">
           <Search class="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-fg-muted" />
           <input
             ref="searchEl"
@@ -293,9 +366,15 @@ function closeReceipt() {
           />
           <span class="pointer-events-none absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1 text-xs text-fg-muted"><ScanBarcode class="h-4 w-4" /> Enter</span>
         </form>
+        <button class="btn-secondary shrink-0 px-3" title="Ventas del turno (F4)" aria-label="Ventas del turno (F4)" data-testid="open-shift" @click="shiftOpen = true">
+          <History class="h-5 w-5" /> <span class="hidden md:inline">Ventas del turno</span>
+          <kbd class="hidden rounded border border-border px-1 text-xs text-fg-muted md:inline">F4</kbd>
+          <span v-if="pos.pendingOps.some((o) => o.kind === 'sale')" class="rounded-full bg-accent px-1.5 text-xs text-white">{{ pos.pendingOps.filter((o) => o.kind === 'sale').length }}</span>
+        </button>
+        </div>
         <div class="scrollbar-none -mx-3 flex gap-2 overflow-x-auto px-3">
-          <button class="chip min-h-9 shrink-0 px-3 text-sm" :class="!categoryId ? 'bg-primary text-primary-fg' : 'bg-muted text-fg'" @click="categoryId = null">Todo</button>
-          <button v-for="c in categories" :key="c.id" class="chip min-h-9 shrink-0 px-3 text-sm" :class="categoryId === c.id ? 'bg-primary text-primary-fg' : 'bg-muted text-fg'" @click="categoryId = c.id">{{ c.name }}</button>
+          <button class="chip min-h-11 shrink-0 px-3 text-sm" :class="!categoryId ? 'bg-primary text-primary-fg' : 'bg-muted text-fg'" @click="categoryId = null">Todo</button>
+          <button v-for="c in categories" :key="c.id" class="chip min-h-11 shrink-0 px-3 text-sm" :class="categoryId === c.id ? 'bg-primary text-primary-fg' : 'bg-muted text-fg'" @click="categoryId = c.id">{{ c.name }}</button>
         </div>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto p-3">
@@ -307,7 +386,16 @@ function closeReceipt() {
         <template v-else>
           <p class="mb-2 text-xs text-fg-muted">Catálogo {{ timeAgo(pos.catalog.savedAt) }} · {{ pos.catalog.products.length }} referencias</p>
           <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-            <button v-for="t in tiles" :key="t.id" class="card flex flex-col overflow-hidden text-left active:scale-[0.98]" :data-product="t.name" @click="onTile(t)">
+            <button
+              v-for="t in tiles"
+              :key="t.id"
+              class="card relative flex flex-col overflow-hidden text-left active:scale-[0.98]"
+              :class="t.soldOut && 'cursor-not-allowed opacity-50'"
+              :aria-disabled="t.soldOut"
+              :data-product="t.name"
+              @click="onTile(t)"
+            >
+              <span v-if="t.soldOut" class="absolute left-2 top-2 z-10 rounded-md bg-danger px-2 py-0.5 text-xs font-bold text-white">Agotado</span>
               <div class="flex aspect-[4/3] w-full items-center justify-center bg-muted">
                 <img v-if="t.imageUrl && !brokenImages.has(t.id)" :src="t.imageUrl" alt="" loading="lazy" class="h-full w-full object-cover" @error="brokenImages = new Set([...brokenImages, t.id])" />
                 <span v-else class="text-2xl font-bold text-fg-muted">{{ initials(t.name) }}</span>
@@ -315,8 +403,10 @@ function closeReceipt() {
               <div class="flex flex-1 flex-col p-2">
                 <p class="line-clamp-2 text-sm font-semibold leading-tight">{{ t.name }}</p>
                 <p class="mt-auto pt-1 text-sm font-bold text-primary tabular-nums">{{ t.minPrice === t.maxPrice ? formatCOP(t.minPrice) : `${formatCOP(t.minPrice)} – ${formatCOP(t.maxPrice)}` }}</p>
-                <p class="text-xs" :class="t.stock !== null && t.stock <= 0 ? 'text-danger' : 'text-fg-muted'">
-                  <template v-if="t.variants.length > 1">{{ t.variants.length }} variantes · </template><template v-if="t.stock !== null">Stock {{ t.stock }}</template>
+                <p class="text-xs" :class="t.stock !== null && t.stock <= 0 && !t.onDemand ? 'text-danger' : 'text-fg-muted'" data-stock>
+                  <template v-if="t.variants.length > 1">{{ t.variants.length }} variantes · </template>
+                  <template v-if="t.onDemand">Bajo pedido</template>
+                  <template v-else-if="t.stock !== null">{{ t.stock > 0 ? `Quedan ${t.stock} und.` : pos.stockRules.allowOversell ? 'Sin stock (se permite vender)' : 'Agotado' }}</template>
                 </p>
               </div>
             </button>
@@ -356,23 +446,25 @@ function closeReceipt() {
             <button class="min-w-0 flex-1 text-left" :aria-expanded="editing === l.key" @click="editing = editing === l.key ? null : l.key">
               <p class="truncate font-semibold">{{ l.name }}</p>
               <p class="truncate text-xs text-fg-muted">{{ [l.variantTitle, l.unitName, formatCOP(l.unitPrice)].filter(Boolean).join(' · ') }}</p>
+              <p v-if="lineStock(l)" class="text-xs text-fg-muted" data-line-stock>{{ lineStock(l) }}</p>
               <p v-if="l.discount" class="text-xs font-medium text-success">Descuento −{{ formatCOP(l.discount) }}</p>
             </button>
             <div class="inline-flex items-center rounded-lg border border-border" role="group" :aria-label="`Cantidad de ${l.name}`">
-              <button class="flex h-10 w-10 items-center justify-center" :aria-label="`Restar ${l.name}`" @click="setQty(l, l.quantity - 1)"><Minus class="h-4 w-4" /></button>
+              <button class="flex h-11 w-11 items-center justify-center" :aria-label="`Restar ${l.name}`" @click="setQty(l, l.quantity - 1)"><Minus class="h-4 w-4" /></button>
               <input
                 :value="l.quantity"
                 type="number"
                 inputmode="numeric"
-                class="h-10 w-12 border-x border-border bg-transparent text-center font-bold tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                class="h-11 w-12 border-x border-border bg-transparent text-center font-bold tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                 :aria-label="`Cantidad de ${l.name}`"
                 @focus="($event.target as HTMLInputElement).select()"
                 @change="setQty(l, Number(($event.target as HTMLInputElement).value))"
               />
-              <button class="flex h-10 w-10 items-center justify-center" :aria-label="`Sumar ${l.name}`" @click="setQty(l, l.quantity + 1)"><Plus class="h-4 w-4" /></button>
+              <button class="flex h-11 w-11 items-center justify-center disabled:opacity-40" :disabled="l.quantity >= lineMax(l)" :aria-label="`Sumar ${l.name}`" @click="setQty(l, l.quantity + 1)"><Plus class="h-4 w-4" /></button>
             </div>
             <p class="w-24 shrink-0 text-right font-bold tabular-nums">{{ formatCOP(l.unitPrice * l.quantity - l.discount) }}</p>
           </div>
+          <p v-if="stockMsg[l.key]" class="mt-1 text-xs font-medium" :class="pos.stockRules.allowOversell ? 'text-warning' : 'text-danger'" role="alert" data-stock-msg>{{ stockMsg[l.key] }}</p>
           <div v-if="editing === l.key" class="mt-2 flex flex-wrap items-end gap-2 rounded-xl bg-muted p-2">
             <div class="min-w-32 flex-1">
               <label class="label" :for="`disc-${l.key}`">Descuento de la línea</label>
@@ -399,10 +491,10 @@ function closeReceipt() {
 
         <div class="flex flex-wrap gap-1" role="radiogroup" aria-label="Documento">
           <template v-if="einvoicingReady">
-            <button role="radio" :aria-checked="documentType === 'POS'" class="chip min-h-9 flex-1 justify-center px-2" :class="documentType === 'POS' ? 'bg-primary text-primary-fg' : 'bg-muted'" @click="documentType = 'POS'">
+            <button role="radio" :aria-checked="documentType === 'POS'" class="chip min-h-11 flex-1 justify-center px-2" :class="documentType === 'POS' ? 'bg-primary text-primary-fg' : 'bg-muted'" @click="documentType = 'POS'">
               <FileText class="h-3.5 w-3.5" /> Documento POS (consumidor final)
             </button>
-            <button role="radio" :aria-checked="documentType === 'INVOICE'" class="chip min-h-9 flex-1 justify-center px-2" :class="documentType === 'INVOICE' ? 'bg-primary text-primary-fg' : 'bg-muted'" :disabled="!isOnline" aria-label="Factura electrónica" :title="isOnline ? '' : 'Requiere conexión'" @click="documentType = 'INVOICE'">
+            <button role="radio" :aria-checked="documentType === 'INVOICE'" class="chip min-h-11 flex-1 justify-center px-2" :class="documentType === 'INVOICE' ? 'bg-primary text-primary-fg' : 'bg-muted'" :disabled="!isOnline" aria-label="Factura electrónica" :title="isOnline ? '' : 'Requiere conexión'" @click="documentType = 'INVOICE'">
               <FileText class="h-3.5 w-3.5" /> Factura electrónica
             </button>
           </template>
@@ -433,10 +525,11 @@ function closeReceipt() {
       </div>
     </aside>
 
-    <VariantPicker v-if="picker" :title="picker.title" :variants="picker.variants" @close="picker = null" @pick="(p, u) => { addProduct(p, u); picker = null; }" />
+    <VariantPicker v-if="picker" :title="picker.title" :variants="picker.variants" :lines="lines" @close="picker = null" @pick="(p, u) => { if (addProduct(p, u)) picker = null; }" />
     <CustomerPicker v-if="customerOpen" @close="customerOpen = false" @select="(c) => { customer = c; customerOpen = false; }" />
     <SupervisorDialog v-if="supervisorOpen && discount" action="discount" :amount="discount.discountTotal" @close="supervisorOpen = false" @approved="onApproved" />
     <PaymentDialog v-if="paymentOpen && totals" :total="totals.total" :busy="paying" @close="paymentOpen = false" @pay="pay" />
     <ReceiptDialog v-if="receiptFor" :client-id="receiptFor" new-sale @close="closeReceipt" />
+    <ShiftSalesPanel v-if="shiftOpen" @close="closeShift" />
   </div>
 </template>

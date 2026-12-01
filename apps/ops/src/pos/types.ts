@@ -36,6 +36,8 @@ export interface PosProduct {
   categoryId: string | null;
   imageUrl: string | null;
   stock: number | null;
+  /** Bajo pedido: no controla existencias. */
+  onDemand?: boolean;
 }
 
 export interface PosCatalogSettings {
@@ -43,6 +45,8 @@ export interface PosCatalogSettings {
   defaultDocument: 'NONE' | 'POS' | 'INVOICE';
   einvoicingReady: boolean;
   receiptFooter: string | null;
+  /** "Permitir vender sin stock": advierte en vez de bloquear. */
+  allowOversell?: boolean;
 }
 
 export interface PosLocationInfo {
@@ -142,6 +146,7 @@ export interface PosOpEntry {
   syncedAt?: number;
   lastError?: string;
   errorCode?: string;
+  errorDetails?: unknown;
   result?: unknown;
 }
 
@@ -183,6 +188,8 @@ export interface CartLine {
   productId: string;
   variantId: string;
   saleUnitId?: string;
+  /** Unidades base por unidad de venta (1 = unidad). */
+  factor: number;
   name: string;
   variantTitle: string | null;
   unitName: string | null;
@@ -240,5 +247,5 @@ export interface PosSyncOpResult {
   seq: number;
   ok: boolean;
   result?: unknown;
-  error?: { code?: string; message?: string | string[]; status?: number; retryable?: boolean } | string;
+  error?: { code?: string; message?: string | string[]; status?: number; retryable?: boolean; details?: unknown } | string;
 }
