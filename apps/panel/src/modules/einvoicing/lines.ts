@@ -10,6 +10,8 @@ export interface LineForm {
   discount: number | null;
   taxCode: TaxCode;
   sku: string;
+  /** Variante del catálogo de la que salió la línea (para sumar cantidad al escanear de nuevo). */
+  variantId?: string;
 }
 
 let seq = 0;
@@ -27,6 +29,18 @@ export function toDraftLine(l: LineForm): InvoiceLineDraft {
   if (discount > 0) out.discountGross = discount;
   if (l.sku.trim()) out.sku = l.sku.trim();
   return out;
+}
+
+export type LineField = 'description' | 'quantity' | 'unitPrice' | 'discount';
+
+/** Errores por campo de una línea (para marcar el campo exacto en la tabla). */
+export function lineFieldErrors(l: LineForm): Partial<Record<LineField, string>> {
+  const e: Partial<Record<LineField, string>> = {};
+  if (!l.description.trim()) e.description = 'Escribe la descripción';
+  if (!Number.isInteger(Number(l.quantity)) || Number(l.quantity) < 1) e.quantity = 'Cantidad entera mayor que 0';
+  if (l.unitPrice === null || Number(l.unitPrice) < 0 || !Number.isFinite(Number(l.unitPrice))) e.unitPrice = 'Escribe el precio';
+  if (l.discount && (Number(l.discount) < 0 || pesosToCents(l.discount) > pesosToCents(l.unitPrice) * Number(l.quantity ?? 0))) e.discount = 'Supera el valor de la línea';
+  return e;
 }
 
 /** Errores legibles de las líneas (vacío = todo bien). */

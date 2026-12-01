@@ -13,7 +13,8 @@ export interface Section {
   badge?: number;
 }
 
-const props = defineProps<{ title: string; sections: Section[] }>();
+/** `wide`: pantallas de trabajo que necesitan todo el ancho (la sub-navegación pasa a pestañas). */
+const props = defineProps<{ title: string; sections: Section[]; wide?: boolean }>();
 const route = useRoute();
 const router = useRouter();
 /** Activa la sección cuya ruta es el prefijo más largo de la ruta actual. */
@@ -29,25 +30,26 @@ const isActive = (name: string) => activeName.value === name;
 </script>
 
 <template>
-  <div class="page-container">
+  <div :class="cn('page-container', wide && 'max-w-[88rem]')">
     <h1 class="sr-only">{{ title }}</h1>
     <slot name="top" />
-    <div class="lg:grid lg:grid-cols-[210px_minmax(0,1fr)] lg:gap-8">
-      <nav :aria-label="`Secciones de ${title}`" class="-mx-4 mb-6 border-b border-border px-4 lg:mx-0 lg:mb-0 lg:border-0 lg:px-0">
-        <p class="mb-2 hidden px-3 text-xs font-medium uppercase tracking-wide text-fg-muted lg:block">{{ title }}</p>
-        <ul class="scrollbar-none flex gap-1 overflow-x-auto lg:sticky lg:top-20 lg:flex-col">
+    <div :class="!wide && 'lg:grid lg:grid-cols-[210px_minmax(0,1fr)] lg:gap-8'">
+      <nav :aria-label="`Secciones de ${title}`" :class="cn('-mx-4 mb-6 border-b border-border px-4', !wide && 'lg:mx-0 lg:mb-0 lg:border-0 lg:px-0')">
+        <p v-if="!wide" class="mb-2 hidden px-3 text-xs font-medium uppercase tracking-wide text-fg-muted lg:block">{{ title }}</p>
+        <ul :class="cn('scrollbar-none flex gap-1 overflow-x-auto', !wide && 'lg:sticky lg:top-20 lg:flex-col')">
           <li v-for="s in sections" :key="s.name" class="shrink-0">
             <RouterLink
               :to="{ name: s.name }"
               :aria-current="isActive(s.name) ? 'page' : undefined"
               :class="
                 cn(
-                  'flex h-10 items-center gap-2.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors lg:h-9 lg:rounded-lg lg:border-b-0',
-                  isActive(s.name) ? 'border-primary text-fg lg:bg-muted' : 'border-transparent text-fg-muted hover:text-fg lg:hover:bg-muted/60',
+                  'flex h-10 items-center gap-2.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors',
+                  !wide && 'lg:h-9 lg:rounded-lg lg:border-b-0',
+                  isActive(s.name) ? cn('border-primary text-fg', !wide && 'lg:bg-muted') : cn('border-transparent text-fg-muted hover:text-fg', !wide && 'lg:hover:bg-muted/60'),
                 )
               "
             >
-              <component :is="s.icon" class="hidden h-4 w-4 lg:block" aria-hidden="true" />
+              <component :is="s.icon" :class="cn('hidden h-4 w-4', !wide && 'lg:block')" aria-hidden="true" />
               <span class="flex-1">{{ s.label }}</span>
               <span v-if="s.badge" class="rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-fg">{{ s.badge }}</span>
               <Lock v-if="s.locked" class="h-3.5 w-3.5 opacity-70" aria-label="Requiere mejorar el plan" />
