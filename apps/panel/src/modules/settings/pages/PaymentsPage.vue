@@ -61,6 +61,10 @@ const gw = useForm({
       publicKey: z.string().trim().min(4, 'Escribe la llave pública').max(200),
       privateKey: z.string().trim().min(4, 'Escribe la llave privada').max(400),
       eventsSecret: z.string().trim().min(4, 'Escribe el secreto de eventos').max(400),
+      integritySecret: z.string().trim().max(400).optional(),
+    }).refine((v) => v.provider !== 'WOMPI' || (v.integritySecret ?? '').length >= 4, {
+      path: ['integritySecret'],
+      message: 'Wompi exige el secreto de integridad',
     }),
   ),
   initialValues: { provider: 'WOMPI' as const },
@@ -70,6 +74,9 @@ const [provider] = gw.defineField('provider');
 const [publicKey, publicKeyAttrs] = gw.defineField('publicKey', o);
 const [privateKey, privateKeyAttrs] = gw.defineField('privateKey', o);
 const [eventsSecret, eventsSecretAttrs] = gw.defineField('eventsSecret', o);
+const [integritySecret, integritySecretAttrs] = gw.defineField('integritySecret', o);
+/** URL que el comercio pega en Wompi › Desarrolladores › URL de eventos. */
+const wompiEventsUrl = `${window.location.origin}/api/webhooks/payments/wompi`;
 const providerOptions = [
   { value: 'WOMPI' as const, label: 'Wompi (Bancolombia)' },
   { value: 'EPAYCO' as const, label: 'ePayco' },
@@ -121,7 +128,14 @@ const saveGateway = gw.handleSubmit(async (v) => {
             <FormField label="Secreto de eventos (webhook)" for="gw-events" :error="gw.errors.value.eventsSecret">
               <Input id="gw-events" v-model="eventsSecret" v-bind="eventsSecretAttrs" type="password" autocomplete="new-password" spellcheck="false" :invalid="!!gw.errors.value.eventsSecret" />
             </FormField>
+            <FormField v-if="provider === 'WOMPI'" label="Secreto de integridad" for="gw-integrity" :error="gw.errors.value.integritySecret">
+              <Input id="gw-integrity" v-model="integritySecret" v-bind="integritySecretAttrs" type="password" autocomplete="new-password" spellcheck="false" :invalid="!!gw.errors.value.integritySecret" />
+            </FormField>
           </div>
+          <Alert v-if="provider === 'WOMPI'" variant="info" title="En tu panel de Wompi">
+            Copia las llaves desde Desarrolladores › Llaves y secretos (las de pruebas empiezan por pub_test_). En "URL de eventos" pega:
+            <code class="mt-1 block select-all break-all rounded bg-muted px-2 py-1 font-mono text-xs">{{ wompiEventsUrl }}</code>
+          </Alert>
           <p class="flex items-start gap-2 text-xs text-fg-muted">
             <ShieldCheck class="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
             Las llaves privadas se cifran (AES-256-GCM) y nunca se vuelven a mostrar. Cada cambio queda en la auditoría.

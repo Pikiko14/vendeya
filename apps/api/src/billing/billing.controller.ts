@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { IsIn, IsString, Matches } from 'class-validator';
@@ -10,6 +10,10 @@ import { BillingService } from './billing.service';
 class CheckoutDto {
   @IsIn(PLAN_CODES as unknown as string[]) planCode: string;
   @IsIn(['MONTHLY', 'YEARLY']) cycle: 'MONTHLY' | 'YEARLY';
+}
+
+class VerifyDto {
+  @IsString() @Matches(/^[A-Za-z0-9-]{4,80}$/) id: string;
 }
 
 class RefDto {
@@ -48,12 +52,21 @@ export class BillingController {
     return this.billing.simulatePayment(dto.reference);
   }
 
+  /** Regreso desde Wompi: /plan/resultado?id=<transacción>. */
+  @Roles('OWNER')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Get('verify')
+  verify(@Query() dto: VerifyDto) {
+    return this.billing.verifyReturn(dto.id);
+  }
+
   @Public()
   @SkipThrottle()
   @HttpCode(200)
   @Post('webhook/:provider')
-  async webhook(@Param('provider') _provider: string, @Req() req: Request & { rawBody?: Buffer }) {
-    const r = await this.billing.webhook(req.rawBody, req.headers['x-signature'] as string | undefined);
+  async webhook(@Param('provider') provider: string, @Req() req: Request & { rawBody?: Buffer }) {
+    if (!['wompi', 'simulated'].includes(provider)) throw new NotFoundException();
+    const r = await this.billing.webhook(provider, req.rawBody, req.headers['x-signature'] as string | undefined);
     if (r.invalid) throw new ForbiddenException('Firma inválida');
     return { received: true };
   }

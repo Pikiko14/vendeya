@@ -7,6 +7,7 @@ import { env } from '../config/env';
 import { AiGatewayService } from '../ai/ai-gateway.service';
 import { planCacheKey, PlansService } from '../plans/plans.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { buildCheckoutUrl, fetchWompiTransaction, verifyWompiEvent, type WompiTransaction } from '../orders/wompi';
 
 /**
  * Suscripciones: cobro por pasarela colombiana detrás de PaymentGatewayPort (simulada en el MVP).
@@ -55,7 +56,18 @@ export class BillingService {
       data: { subscriptionId: sub.id, concept: `Plan ${plan.name} (${cycle === 'YEARLY' ? 'anual' : 'mensual'})|${plan.id}|${cycle}`, amount, gatewayRef: ref } as never,
     });
     await this.audit.log('billing.checkout', 'SubscriptionInvoice', inv.id, null, { plan: plan.code, cycle, amount });
-    return { invoiceId: inv.id, reference: ref, amount, checkoutUrl: `${env().PANEL_URL}/plan/pago-simulado?ref=${ref}`, mode: env().PAYMENTS_MODE };
+    const e = env();
+    const checkoutUrl =
+      e.PAYMENTS_MODE === 'live'
+        ? buildCheckoutUrl({
+            publicKey: e.WOMPI_PUBLIC_KEY ?? '',
+            integritySecret: e.WOMPI_INTEGRITY_SECRET ?? '',
+            reference: ref,
+            amountCOP: amount,
+            redirectUrl: `${e.PANEL_URL}/plan/resultado`,
+          })
+        : `${e.PANEL_URL}/plan/pago-simulado?ref=${ref}`;
+    return { invoiceId: inv.id, reference: ref, amount, checkoutUrl, mode: e.PAYMENTS_MODE };
   }
 
   /** Confirmación de pago (webhook firmado o simulación en desarrollo). Idempotente por referencia. */
@@ -96,14 +108,62 @@ export class BillingService {
     return this.markPaid(reference);
   }
 
-  /** Webhook de la pasarela de suscripciones (firma HMAC). */
-  async webhook(raw: Buffer | undefined, signature: string | undefined) {
+  /**
+   * Webhook de la pasarela de suscripciones. Wompi: checksum del evento con WOMPI_EVENTS_SECRET.
+   * Simulada (desarrollo/pruebas): HMAC del cuerpo en x-signature.
+   */
+  async webhook(provider: string, raw: Buffer | undefined, signature: string | undefined): Promise<{ ok: boolean; invalid?: boolean; pending?: boolean }> {
+    if (!raw || raw.length > 64 * 1024) return { ok: false };
+    if (provider === 'wompi') {
+      const r = verifyWompiEvent(raw, env().WOMPI_EVENTS_SECRET ?? '');
+      if (!r.valid) return { ok: false, invalid: true };
+      return this.applyTransaction(r.transaction);
+    }
+    if (env().PAYMENTS_MODE === 'live') return { ok: false, invalid: true };
     const secret = env().WOMPI_EVENTS_SECRET ?? env().INTERNAL_QUEUE_SECRET;
-    if (!raw || !signature) return { ok: false };
+    if (!signature) return { ok: false };
     const expected = createHmac('sha256', secret).update(raw).digest('hex');
     if (signature.length !== expected.length || !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return { ok: false, invalid: true };
     const body = JSON.parse(raw.toString('utf8')) as { reference?: string; status?: string };
     if (body.status === 'APPROVED' && body.reference) await this.markPaid(body.reference);
     return { ok: true };
+  }
+
+  /**
+   * Regreso desde Wompi (redirect-url con ?id=<transacción>): consulta la transacción en la API de Wompi
+   * y aplica el plan si está aprobada. Cubre el caso de que el webhook llegue tarde. Solo facturas del
+   * comercio que consulta.
+   */
+  async verifyReturn(transactionId: string) {
+    const e = env();
+    if (e.PAYMENTS_MODE !== 'live' || !e.WOMPI_PUBLIC_KEY) throw new BadRequestException('La pasarela real no está activa');
+    const t = await fetchWompiTransaction(e.WOMPI_PUBLIC_KEY, transactionId);
+    if (!t) throw new NotFoundException('Transacción no encontrada');
+    const inv = await this.prisma.db.subscriptionInvoice.findFirst({ where: { gatewayRef: t.reference } });
+    if (!inv) throw new NotFoundException('Factura no encontrada');
+    const r = await this.applyTransaction(t);
+    return { status: t.status, reference: t.reference, applied: r.ok === true };
+  }
+
+  /** Aplica una transacción de Wompi a su factura: monto exacto, estado aprobado, idempotente. */
+  private async applyTransaction(t: WompiTransaction): Promise<{ ok: boolean; pending?: boolean }> {
+    if (!/^VYSUB-[a-z0-9-]{4,40}$/.test(t.reference)) return { ok: false };
+    const inv = await this.prisma.system.subscriptionInvoice.findUnique({ where: { gatewayRef: t.reference } });
+    if (!inv) return { ok: false };
+    if (t.status === 'APPROVED') {
+      if (t.amountCOP !== inv.amount) {
+        await this.prisma.system.subscriptionInvoice.updateMany({ where: { id: inv.id, status: 'PENDING' }, data: { status: 'FAILED' } });
+        await runAsMerchant(inv.merchantId, () =>
+          this.audit.log('billing.amount_mismatch', 'SubscriptionInvoice', inv.id, { amount: inv.amount }, { paid: t.amountCOP, transaction: t.id }),
+        );
+        return { ok: false };
+      }
+      await this.markPaid(t.reference);
+      return { ok: true };
+    }
+    if (['DECLINED', 'VOIDED', 'ERROR'].includes(t.status)) {
+      await this.prisma.system.subscriptionInvoice.updateMany({ where: { id: inv.id, status: 'PENDING' }, data: { status: 'FAILED' } });
+    }
+    return { ok: true, pending: t.status === 'PENDING' };
   }
 }

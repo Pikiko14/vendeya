@@ -51,6 +51,9 @@ const schema = z
     ANTHROPIC_API_KEY: z.string().optional(),
     PAYMENTS_MODE: z.enum(['simulated', 'live']).default('simulated'),
     WOMPI_EVENTS_SECRET: z.string().optional(),
+    /** Cuenta de Wompi de la PLATAFORMA (cobro de planes). Llaves pub_test_/pub_prod_. */
+    WOMPI_PUBLIC_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^pub_(test|prod)_[A-Za-z0-9]+$/, 'WOMPI_PUBLIC_KEY inválida').optional()),
+    WOMPI_INTEGRITY_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(8).optional()),
     TURNSTILE_MODE: z.enum(['simulated', 'live']).default('simulated'),
     TURNSTILE_SECRET: z.string().optional(),
     WA_GATEWAY_MODE: z.enum(['simulated', 'live']).default('simulated'),
@@ -79,6 +82,9 @@ const schema = z
       ctx.addIssue({ code: 'custom', path: ['META_APP_SECRET'], message: 'Requerido con META_MODE=live' });
     if (env.AI_MODE === 'live' && !env.ANTHROPIC_API_KEY)
       ctx.addIssue({ code: 'custom', path: ['ANTHROPIC_API_KEY'], message: 'Requerido con AI_MODE=live' });
+    if (env.PAYMENTS_MODE === 'live')
+      for (const key of ['WOMPI_PUBLIC_KEY', 'WOMPI_INTEGRITY_SECRET', 'WOMPI_EVENTS_SECRET'] as const)
+        if (!env[key]) ctx.addIssue({ code: 'custom', path: [key], message: 'Requerido con PAYMENTS_MODE=live' });
     if (env.SWAGGER_ENABLED && (!env.SWAGGER_USER || !env.SWAGGER_PASSWORD))
       ctx.addIssue({ code: 'custom', path: ['SWAGGER_USER'], message: 'Swagger en producción requiere usuario y clave' });
   });

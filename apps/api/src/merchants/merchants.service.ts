@@ -109,6 +109,7 @@ export class MerchantsService {
 
   async setPaymentGateway(dto: PaymentGatewayDto) {
     await this.plans.assertFeature('onlinePayments');
+    if (dto.provider === 'WOMPI' && !dto.integritySecret) throw new BadRequestException('Wompi requiere el secreto de integridad');
     const id = requireMerchantId();
     await this.prisma.db.merchant.update({
       where: { id },

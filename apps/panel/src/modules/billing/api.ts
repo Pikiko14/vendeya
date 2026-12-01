@@ -47,6 +47,7 @@ export const billingApi = {
   plans: () => http.get<PublicPlan[]>('/billing/plans'),
   subscription: () => http.get<SubscriptionInfo>('/billing/subscription'),
   checkout: (planCode: PlanCode, cycle: 'MONTHLY' | 'YEARLY') => http.post<Checkout>('/billing/checkout', { planCode, cycle }),
+  verifyPayment: (id: string) => http.get<{ status: string; reference: string; applied: boolean }>('/billing/verify', { params: { id } }),
   simulatePayment: (reference: string) => http.post<{ ok: boolean; plan?: string; duplicate?: boolean }>('/billing/simulate-payment', { reference }),
 };
 

@@ -32,7 +32,7 @@ export const merchantApi = {
   update: (body: MerchantPatch) => http.patch<Merchant>('/merchant', body),
   setPaymentMethods: (methods: PaymentMethod[]) => http.put<PaymentMethod[]>('/merchant/payment-methods', { methods }),
   setSettings: (body: MerchantSettings) => http.put<MerchantSettings>('/merchant/settings', body),
-  setPaymentGateway: (body: { provider: 'WOMPI' | 'EPAYCO'; publicKey: string; privateKey: string; eventsSecret: string }) =>
+  setPaymentGateway: (body: { provider: 'WOMPI' | 'EPAYCO'; publicKey: string; privateKey: string; eventsSecret: string; integritySecret?: string }) =>
     http.put<{ provider: string; publicKey: string }>('/merchant/payment-gateway', body),
   holidays: (year: number) => http.get<Holiday[]>('/holidays', { params: { year } }),
 };

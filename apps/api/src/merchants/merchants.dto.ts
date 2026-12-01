@@ -64,6 +64,8 @@ export class PaymentGatewayDto {
   /** Solo escritura: se cifra con AES-256-GCM y nunca se devuelve. */
   @IsString() @MaxLength(400) privateKey: string;
   @IsString() @MaxLength(400) eventsSecret: string;
+  /** Solo escritura. Wompi exige la firma de integridad en el Web Checkout. */
+  @IsOptional() @IsString() @MaxLength(400) integritySecret?: string;
 }
 
 export class LocationDto {

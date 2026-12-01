@@ -4,15 +4,15 @@ import { AuditService } from '../audit/audit.service';
 import { ctx, requireMerchantId } from '../common/context';
 import { CryptoService } from '../common/crypto.service';
 import { EventBus } from '../common/events';
-import { safeFetch } from '../common/http';
 import { env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { detectType, processImage } from '../storage/images';
 import { StorageService } from '../storage/storage.service';
+import { buildCheckoutUrl, verifyWompiEvent } from './wompi';
 
 /** Puerto de pasarela de pago (Wompi/ePayco). Adaptador simulado para MVP y adaptador Wompi real. */
 export interface PaymentGatewayPort {
-  createCheckout(p: { reference: string; amountCOP: number; description: string; redirectUrl: string; publicKey?: string }): Promise<{ url: string; reference: string }>;
+  createCheckout(p: { reference: string; amountCOP: number; description: string; redirectUrl: string; publicKey?: string; integritySecret?: string }): Promise<{ url: string; reference: string }>;
   verifyEvent(rawBody: Buffer, headers: Record<string, string | undefined>, secret: string): { valid: boolean; reference?: string; status?: string; amountCOP?: number; transactionId?: string };
 }
 
@@ -30,32 +30,19 @@ export class SimulatedGateway implements PaymentGatewayPort {
   }
 }
 
-/** Wompi: firma de eventos = SHA256(propiedades concatenadas + timestamp + secreto de eventos). */
+/** Wompi: checkout con firma de integridad y eventos con checksum (ver ./wompi.ts). */
 export class WompiGateway implements PaymentGatewayPort {
-  constructor(private readonly sandbox: boolean) {}
-  async createCheckout(p: { reference: string; amountCOP: number; redirectUrl: string; publicKey?: string }) {
-    const base = 'https://checkout.wompi.co/p/';
-    const params = new URLSearchParams({ 'public-key': p.publicKey ?? '', currency: 'COP', 'amount-in-cents': String(p.amountCOP * 100), reference: p.reference, 'redirect-url': p.redirectUrl });
-    return { url: `${base}?${params.toString()}`, reference: p.reference };
+  async createCheckout(p: { reference: string; amountCOP: number; redirectUrl: string; publicKey?: string; integritySecret?: string }) {
+    if (!p.publicKey || !p.integritySecret) {
+      throw new BadRequestException('Configura la llave pública y el secreto de integridad de Wompi en Configuración › Pagos');
+    }
+    return { url: buildCheckoutUrl({ publicKey: p.publicKey, integritySecret: p.integritySecret, reference: p.reference, amountCOP: p.amountCOP, redirectUrl: p.redirectUrl }), reference: p.reference };
   }
   verifyEvent(rawBody: Buffer, _headers: Record<string, string | undefined>, secret: string) {
-    const crypto = require('node:crypto') as typeof import('node:crypto');
-    const evt = JSON.parse(rawBody.toString('utf8')) as {
-      data: { transaction: Record<string, unknown> };
-      signature: { properties: string[]; checksum: string };
-      timestamp: number;
-    };
-    const values = evt.signature.properties.map((path) => path.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], evt.data));
-    const checksum = crypto.createHash('sha256').update(`${values.join('')}${evt.timestamp}${secret}`).digest('hex');
-    if (checksum.toLowerCase() !== String(evt.signature.checksum).toLowerCase()) return { valid: false };
-    const t = evt.data.transaction as { reference: string; status: string; amount_in_cents: number; id: string };
-    return { valid: true, reference: t.reference, status: t.status === 'APPROVED' ? 'APPROVED' : t.status, amountCOP: Math.round(t.amount_in_cents / 100), transactionId: t.id };
-  }
-  /** Consulta de respaldo a la API de Wompi (dominio en lista blanca). */
-  async fetchTransaction(id: string) {
-    const host = this.sandbox ? 'https://sandbox.wompi.co' : 'https://production.wompi.co';
-    const res = await safeFetch(`${host}/v1/transactions/${encodeURIComponent(id)}`);
-    return res.json();
+    const r = verifyWompiEvent(rawBody, secret);
+    if (!r.valid) return { valid: false };
+    const t = r.transaction;
+    return { valid: true, reference: t.reference, status: t.status, amountCOP: t.amountCOP, transactionId: t.id };
   }
 }
 
@@ -70,7 +57,7 @@ export class PaymentsService {
     private readonly events: EventBus,
     private readonly crypto: CryptoService,
   ) {
-    this.gateway = env().PAYMENTS_MODE === 'live' ? new WompiGateway(false) : new SimulatedGateway();
+    this.gateway = env().PAYMENTS_MODE === 'live' ? new WompiGateway() : new SimulatedGateway();
   }
 
   private async order(orderId: string) {
@@ -139,11 +126,14 @@ export class PaymentsService {
   async checkout(orderId: string, redirectUrl: string) {
     const o = await this.order(orderId);
     const m = await this.prisma.db.merchant.findFirstOrThrow({ select: { paymentGatewayEnc: true } });
-    const cfg = m.paymentGatewayEnc ? (JSON.parse(this.crypto.decrypt(m.paymentGatewayEnc) ?? '{}') as { publicKey?: string }) : {};
+    const cfg = m.paymentGatewayEnc ? (JSON.parse(this.crypto.decrypt(m.paymentGatewayEnc) ?? '{}') as { publicKey?: string; integritySecret?: string }) : {};
     const reference = `VY-${o.id.slice(0, 8)}-${Date.now().toString(36)}`;
     const amount = o.total - o.paidTotal;
+    if (amount <= 0) throw new BadRequestException('El pedido ya está pagado');
+    // Primero el enlace (valida las llaves); solo entonces se registra el pago pendiente.
+    const link = await this.gateway.createCheckout({ reference, amountCOP: amount, description: `Pedido #${o.number}`, redirectUrl, publicKey: cfg.publicKey, integritySecret: cfg.integritySecret });
     await this.prisma.db.payment.create({ data: { orderId, method: 'ONLINE', amount, status: 'PENDING', gatewayRef: reference } as never });
-    return this.gateway.createCheckout({ reference, amountCOP: amount, description: `Pedido #${o.number}`, redirectUrl, publicKey: cfg.publicKey });
+    return link;
   }
 
   /** Webhook de pasarela: firma verificada + idempotencia por referencia. */

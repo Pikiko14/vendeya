@@ -60,7 +60,7 @@ const features = Object.keys(FEATURE_LABELS) as PlanFeature[];
 const fmt = (n: number | null | undefined) => (n === null || n === undefined ? 'Ilimitado' : n.toLocaleString('es-CO'));
 
 // Checkout
-const pay = ref<{ reference: string; amount: number; plan: PublicPlan; mode?: string } | null>(null);
+const pay = ref<{ reference: string; amount: number; plan: PublicPlan; mode?: string; checkoutUrl?: string } | null>(null);
 async function choose(p: PublicPlan) {
   busy.value = p.code;
   try {
@@ -70,7 +70,7 @@ async function choose(p: PublicPlan) {
       toast.success(`Cambiaste al plan ${p.name}`);
       await load();
     } else if (r.reference) {
-      pay.value = { reference: r.reference, amount: r.amount ?? price(p), plan: p, mode: r.mode };
+      pay.value = { reference: r.reference, amount: r.amount ?? price(p), plan: p, mode: r.mode, checkoutUrl: r.checkoutUrl };
     }
   } catch (e) {
     notifyError(e, 'No se pudo iniciar el pago');
@@ -80,6 +80,11 @@ async function choose(p: PublicPlan) {
 }
 function goPay() {
   if (!pay.value) return;
+  // Pasarela real: solo se sigue un enlace al Web Checkout oficial de Wompi.
+  if (pay.value.mode === 'live' && pay.value.checkoutUrl?.startsWith('https://checkout.wompi.co/')) {
+    window.location.assign(pay.value.checkoutUrl);
+    return;
+  }
   void router.push({ name: 'billing-simulated', query: { ref: pay.value.reference } });
 }
 </script>

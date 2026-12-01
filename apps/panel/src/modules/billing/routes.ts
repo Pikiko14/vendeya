@@ -10,5 +10,11 @@ export const billingModule: PanelModule = {
       component: () => import('./SimulatedPaymentPage.vue'),
       meta: { layout: 'bare', roles: ['OWNER'], allowDuringOnboarding: true, title: 'Pago' },
     },
+    {
+      path: '/plan/resultado',
+      name: 'billing-result',
+      component: () => import('./PaymentResultPage.vue'),
+      meta: { layout: 'bare', roles: ['OWNER'], allowDuringOnboarding: true, title: 'Resultado del pago' },
+    },
   ],
 };
