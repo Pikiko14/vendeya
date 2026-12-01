@@ -21,7 +21,11 @@ echo "▶ Construyendo imágenes ($TAG)…"
 $COMPOSE build --pull api worker wa-gateway storefront caddy
 
 echo "▶ Copia de seguridad previa…"
-bash infra/scripts/backup.sh || { echo "La copia falló: se aborta el despliegue"; exit 1; }
+if [ -n "$($COMPOSE ps -q postgres 2>/dev/null)" ]; then
+  bash infra/scripts/backup.sh || { echo "La copia falló: se aborta el despliegue"; exit 1; }
+else
+  echo "  (primer despliegue: PostgreSQL aún no existe, no hay nada que respaldar)"
+fi
 
 echo "▶ Infraestructura…"
 $COMPOSE up -d postgres redis minio gotenberg
