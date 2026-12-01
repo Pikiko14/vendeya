@@ -17,6 +17,7 @@ import {
 } from '@vendeya/shared';
 import { AlertService, AuditService } from '../audit/audit.service';
 import { ctx, requireMerchantId } from '../common/context';
+import { EventBus } from '../common/events';
 import { assertLocationAccess, locationFilter } from '../common/location-scope';
 import { PdfService } from '../orders/pdf.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -45,6 +46,7 @@ export class PosSessionsService {
     private readonly alerts: AlertService,
     private readonly pdf: PdfService,
     private readonly storage: StorageService,
+    private readonly events: EventBus,
   ) {}
 
   async view(s: CashSession) {
@@ -102,6 +104,7 @@ export class PosSessionsService {
         data: { clientId: dto.clientId, registerId: register.id, locationId: register.locationId, userId: me, deviceId: dto.deviceId, openingFloat: dto.openingFloat, openedAt: new Date(dto.openedAt) } as never,
       });
       await this.audit.log('pos.session.open', 'CashSession', s.id, null, { register: register.name, openingFloat: dto.openingFloat, deviceId: dto.deviceId });
+      this.events.emit('accounting.source', { merchantId: requireMerchantId(), sourceType: 'CASH_SESSION', sourceId: s.id });
       return { ...(await this.view(s)), replayed: false };
     } catch (e) {
       if (!isUnique(e)) throw e;
@@ -201,6 +204,7 @@ export class PosSessionsService {
       });
       await this.clearPending(s.id, dto.clientId);
       await this.audit.log('pos.cash_movement', 'CashMovement', m.id, null, { session: s.id, type: dto.type, amount: dto.amount, reason: dto.reason });
+      this.events.emit('accounting.source', { merchantId: requireMerchantId(), sourceType: 'CASH_MOVEMENT', sourceId: m.id });
       return { ...this.movementView(m), replayed: false };
     } catch (e) {
       if (!isUnique(e)) throw e;
@@ -317,6 +321,7 @@ export class PosSessionsService {
       pending,
       forced: pending > 0,
     });
+    this.events.emit('accounting.source', { merchantId: requireMerchantId(), sourceType: 'CASH_SESSION', sourceId: s.id });
     if (Math.abs(differenceByMethod.CASH) >= CASH_DIFF_ALERT) {
       await this.alerts.raise('pos.cash_difference', 'MEDIUM', { sessionId: s.id, cashDifference: differenceByMethod.CASH }, requireMerchantId());
     }

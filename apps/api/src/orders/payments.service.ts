@@ -105,6 +105,7 @@ export class PaymentsService {
       await tx.order.update({ where: { id: o.id }, data: { paymentStatus: o.paidTotal >= o.total ? 'PAID' : 'PARTIAL' } });
     });
     await this.audit.log('payment.confirm', 'Payment', paymentId, { status: p.status }, { status: 'CONFIRMED', amount: p.amount });
+    this.events.emit('accounting.source', { merchantId: requireMerchantId(), sourceType: 'PAYMENT', sourceId: paymentId });
     return this.prisma.db.payment.findFirst({ where: { id: paymentId } });
   }
 

@@ -681,6 +681,7 @@ export class PosSalesService {
       },
       { timeout: 30_000, maxWait: 20_000 },
     );
+    this.events.emit('accounting.source', { merchantId: requireMerchantId(), sourceType: 'ORDER', sourceId: sale.orderId });
     await this.audit.log('pos.sale.void', 'PosSale', sale.id, { status: 'COMPLETED' }, { status: 'VOIDED', reason: dto.reason, supervisorId: v.supervisorId, creditNoteId, refundSessionId: session!.id });
     await this.redis.delPrefix(storeCachePrefix(requireMerchantId())).catch(() => undefined);
     const fresh = (await this.prisma.db.posSale.findFirst({ where: { id: sale.id } }))!;

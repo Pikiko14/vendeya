@@ -12,6 +12,8 @@ export type DomainEvents = {
   'conversation.updated': { merchantId: string; conversationId: string };
   'channel.status': { merchantId: string; channelId: string; status: string; qr?: string | null };
   'einvoice.status': { merchantId: string; documentId: string; status: string };
+  /** Documento de origen que puede requerir contabilización automática (POS, inventario, pagos). */
+  'accounting.source': { merchantId: string; sourceType: string; sourceId: string };
 };
 
 const CHANNEL = 'vy:events';

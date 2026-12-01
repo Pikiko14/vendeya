@@ -11,6 +11,7 @@ export const QUEUES = {
   maintenance: 'maintenance',
   aiBatch: 'ai-batch',
   einvoicing: 'einvoicing',
+  accounting: 'accounting',
 } as const;
 
 export type SignedEnvelope<T> = { payload: T; ts: number; sig: string };
@@ -61,6 +62,8 @@ export class QueueService implements OnModuleDestroy {
   async add<T>(queue: string, name: string, payload: T, opts?: JobsOptions, signed = false) {
     const data = signed ? signEnvelope(payload) : payload;
     if (env().NODE_ENV === 'test') {
+      // Misma restricción que BullMQ (que en pruebas no corre): un jobId personalizado no puede llevar ":".
+      if (opts?.jobId?.includes(':')) throw new Error('Custom Id cannot contain :');
       this.testJobs.push({ queue, name, data });
       return;
     }

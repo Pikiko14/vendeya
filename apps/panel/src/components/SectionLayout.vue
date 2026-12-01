@@ -11,6 +11,8 @@ export interface Section {
   icon: Component;
   locked?: boolean;
   badge?: number;
+  /** Encabezado de grupo (p. ej. "Avanzado"): se muestra antes de la primera sección del grupo. */
+  group?: string;
 }
 
 /** `wide`: pantallas de trabajo que necesitan todo el ancho (la sub-navegación pasa a pestañas). */
@@ -27,6 +29,11 @@ const activeName = computed(() => {
   return best?.name ?? null;
 });
 const isActive = (name: string) => activeName.value === name;
+/** Muestra el encabezado cuando el grupo cambia respecto a la sección anterior. */
+const groupStart = (i: number) => {
+  const g = props.sections[i]?.group;
+  return !!g && g !== props.sections[i - 1]?.group;
+};
 </script>
 
 <template>
@@ -37,7 +44,12 @@ const isActive = (name: string) => activeName.value === name;
       <nav :aria-label="`Secciones de ${title}`" :class="cn('-mx-4 mb-6 border-b border-border px-4', !wide && 'lg:mx-0 lg:mb-0 lg:border-0 lg:px-0')">
         <p v-if="!wide" class="mb-2 hidden px-3 text-xs font-medium uppercase tracking-wide text-fg-muted lg:block">{{ title }}</p>
         <ul :class="cn('scrollbar-none flex gap-1 overflow-x-auto', !wide && 'lg:sticky lg:top-20 lg:flex-col')">
-          <li v-for="s in sections" :key="s.name" class="shrink-0">
+          <template v-for="(s, i) in sections" :key="s.name">
+          <li v-if="groupStart(i)" :class="cn('flex shrink-0 items-center px-2 text-[11px] font-medium uppercase tracking-wide text-fg-muted', !wide && 'lg:mt-4 lg:px-3 lg:pb-1')">
+            <span class="hidden lg:inline">{{ s.group }}</span>
+            <span class="h-5 border-l border-border lg:hidden" aria-hidden="true" /><span class="sr-only lg:hidden">{{ s.group }}</span>
+          </li>
+          <li class="shrink-0">
             <RouterLink
               :to="{ name: s.name }"
               :aria-current="isActive(s.name) ? 'page' : undefined"
@@ -55,6 +67,7 @@ const isActive = (name: string) => activeName.value === name;
               <Lock v-if="s.locked" class="h-3.5 w-3.5 opacity-70" aria-label="Requiere mejorar el plan" />
             </RouterLink>
           </li>
+          </template>
         </ul>
       </nav>
       <div class="min-w-0"><RouterView /></div>

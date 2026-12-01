@@ -1417,3 +1417,202 @@ model PosApproval {
 
   @@index([merchantId, createdAt])
 }
+
+// ───────────────────────────── Contabilidad (Fase 1) ─────────────────────────────
+// Montos ENTEROS en pesos. Comprobante contabilizado = inmutable (trigger); se corrige con un reverso.
+
+/// Configuración contable del comercio (asistente inicial, comisiones y preferencias por usuario).
+model AccountingSettings {
+  merchantId   String    @id @db.Uuid
+  configured   Boolean   @default(false)
+  framework    String    @default("MICRO") // NIIF_PYMES | MICRO
+  businessType String    @default("RETAIL")
+  /// Fecha (inicio del día en Colombia) desde la que se contabiliza automáticamente.
+  startDate    DateTime?
+  /// [{method, pct, fixed}] comisión por medio de pago.
+  fees         Json      @default("[]")
+  /// {userId: boolean} preferencia "Modo contador".
+  userPrefs    Json      @default("{}")
+  configuredAt DateTime?
+  updatedAt    DateTime  @updatedAt
+}
+
+/// Plan de cuentas (PUC) del comercio. Solo las auxiliares (postable) reciben movimientos.
+model AccountingAccount {
+  id                 String   @id @default(uuid()) @db.Uuid
+  merchantId         String   @db.Uuid
+  code               String
+  name               String
+  friendlyName       String?
+  level              Int
+  nature             String // DEBIT | CREDIT
+  parentCode         String?
+  postable           Boolean  @default(false)
+  active             Boolean  @default(true)
+  requiresThirdParty Boolean  @default(false)
+  requiresCostCenter Boolean  @default(false)
+  /// Creada por el comercio (las de la semilla no se borran).
+  custom             Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([merchantId, code])
+  @@index([merchantId, parentCode])
+}
+
+/// Tercero (cliente, proveedor, empleado u otro). Único por comercio + tipo + número de documento.
+model AccountingThirdParty {
+  id               String   @id @default(uuid()) @db.Uuid
+  merchantId       String   @db.Uuid
+  docType          String
+  docNumber        String
+  dv               Int?
+  personType       String   @default("NATURAL")
+  name             String
+  tradeName        String?
+  roles            String[]
+  regime           String?
+  responsibilities String[]
+  cityCode         String?
+  email            String?
+  phone            String?
+  address          String?
+  customerId       String?  @db.Uuid
+  supplierId       String?  @db.Uuid
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([merchantId, docType, docNumber])
+  @@index([merchantId, customerId])
+  @@index([merchantId, supplierId])
+}
+
+/// Centro de costo (uno por sede por defecto).
+model AccountingCostCenter {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  code       String
+  name       String
+  locationId String?  @db.Uuid
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([merchantId, code])
+  @@index([merchantId, locationId])
+}
+
+/// Comprobante contable. El número se asigna al contabilizar (consecutivo por tipo, sin huecos).
+model AccountingVoucher {
+  id            String            @id @default(uuid()) @db.Uuid
+  merchantId    String            @db.Uuid
+  type          String // SALE | RECEIPT | DISBURSEMENT | ADJUSTMENT | OPENING | NOTE
+  number        Int?
+  status        String            @default("DRAFT") // DRAFT | POSTED
+  date          DateTime
+  period        String // YYYY-MM
+  description   String
+  sourceType    String?
+  sourceId      String?
+  sourceKind    String?
+  totalDebit    Int               @default(0)
+  totalCredit   Int               @default(0)
+  reversalOfId  String?           @db.Uuid
+  reversedById  String?           @db.Uuid
+  reverseReason String?
+  /// [{key, name, contentType, uploadedAt}] adjuntos (pipeline seguro de uploads).
+  attachments   Json              @default("[]")
+  createdById   String?           @db.Uuid
+  postedById    String?           @db.Uuid
+  postedAt      DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  entries       AccountingEntry[]
+
+  @@unique([merchantId, type, number])
+  @@index([merchantId, period])
+  @@index([merchantId, status, date])
+  @@index([merchantId, sourceType, sourceId])
+}
+
+/// Línea del comprobante: débito o crédito (uno solo > 0).
+model AccountingEntry {
+  id           String            @id @default(uuid()) @db.Uuid
+  merchantId   String            @db.Uuid
+  voucherId    String            @db.Uuid
+  lineNo       Int
+  accountId    String            @db.Uuid
+  thirdPartyId String?           @db.Uuid
+  costCenterId String?           @db.Uuid
+  debit        Int               @default(0)
+  credit       Int               @default(0)
+  description  String?
+  date         DateTime
+  voucher      AccountingVoucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, voucherId])
+  @@index([merchantId, accountId, date])
+  @@index([merchantId, thirdPartyId, date])
+}
+
+/// Contador de consecutivos por comercio y tipo de comprobante (se incrementa en la transacción).
+model AccountingCounter {
+  merchantId String @db.Uuid
+  type       String
+  last       Int    @default(0)
+
+  @@id([merchantId, type])
+}
+
+/// Periodo mensual. Sin fila = abierto.
+model AccountingPeriod {
+  id           String    @id @default(uuid()) @db.Uuid
+  merchantId   String    @db.Uuid
+  period       String // YYYY-MM
+  status       String    @default("OPEN") // OPEN | CLOSED
+  closedAt     DateTime?
+  closedById   String?   @db.Uuid
+  reopenedAt   DateTime?
+  reopenedById String?   @db.Uuid
+  reopenReason String?
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([merchantId, period])
+}
+
+/// Regla de contabilización: evento + papel → cuenta, con excepción por categoría y/o medio de pago.
+/// `scope` = "<categoryId|*>|<method|*>" (único por comercio + evento + papel + alcance).
+model AccountingRule {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  event      String
+  role       String
+  categoryId String?  @db.Uuid
+  method     String?
+  scope      String
+  accountId  String   @db.Uuid
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([merchantId, event, role, scope])
+}
+
+/// Bitácora de contabilización automática: un documento de origen + tipo → un solo comprobante.
+model AccountingSourceLog {
+  id         String    @id @default(uuid()) @db.Uuid
+  merchantId String    @db.Uuid
+  sourceType String
+  sourceId   String
+  kind       String
+  status     String    @default("PENDING") // POSTED | PENDING | SKIPPED
+  voucherId  String?   @db.Uuid
+  reason     String?
+  attempts   Int       @default(0)
+  sourceDate DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([merchantId, sourceType, sourceId, kind])
+  @@index([merchantId, status, updatedAt])
+}

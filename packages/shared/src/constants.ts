@@ -45,6 +45,8 @@ export const PLAN_FEATURES = [
   'customCss',
   /** Punto de venta (POS) con cajas, arqueo y modo offline (Pro y Distribuidor). */
   'pos',
+  /** Contabilidad (PUC, comprobantes, contabilización automática) (Pro y Distribuidor). */
+  'accounting',
 ] as const;
 export type PlanFeature = (typeof PLAN_FEATURES)[number];
 

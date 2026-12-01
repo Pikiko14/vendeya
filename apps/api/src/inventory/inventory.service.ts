@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { Prisma } from '@prisma/client';
 import { AlertService, AuditService } from '../audit/audit.service';
 import { ctx, requireMerchantId } from '../common/context';
+import { EventBus } from '../common/events';
 import { assertLocationAccess, locationFilter } from '../common/location-scope';
 import { pageArgs, paged } from '../common/pagination';
 import { RedisService } from '../common/redis.service';
@@ -31,6 +32,7 @@ export class InventoryService {
     private readonly alertSvc: AlertService,
     private readonly plans: PlansService,
     private readonly redis: RedisService,
+    private readonly events: EventBus,
   ) {}
 
   private invalidate() {
@@ -197,6 +199,7 @@ export class InventoryService {
       return e;
     });
     await this.audit.log('inventory.entry', 'StockEntry', entry.id, null, { locationId: dto.locationId, items: dto.items.length, total });
+    this.events.emit('accounting.source', { merchantId: requireMerchantId(), sourceType: 'STOCK_ENTRY', sourceId: entry.id });
     await this.invalidate();
     return this.getEntry(entry.id);
   }
@@ -241,6 +244,7 @@ export class InventoryService {
   private async applyAdjustment(id: string) {
     const adj = await this.prisma.db.stockAdjustment.findFirstOrThrow({ where: { id } });
     await this.prisma.tx(async (tx) => this.applyInTx(tx, adj));
+    this.events.emit('accounting.source', { merchantId: requireMerchantId(), sourceType: 'STOCK_ADJUSTMENT', sourceId: id });
     await this.invalidate();
   }
 
