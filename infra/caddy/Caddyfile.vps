@@ -66,7 +66,12 @@ files.{$DOMAIN} {
 	reverse_proxy storefront:3001
 }
 
-# Dominios propios de comercios (Pro y Distribuidor)
+www.{$DOMAIN} {
+	redir https://{$DOMAIN}{uri} permanent
+}
+
+# Subdominios de tienda ({slug}.DOMAIN) y dominios propios de comercios (Pro y Distribuidor):
+# certificado bajo demanda solo si el API confirma que la tienda o el dominio existen.
 https:// {
 	import security_headers
 	import rate_limits
