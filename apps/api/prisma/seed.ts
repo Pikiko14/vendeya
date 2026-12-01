@@ -4,6 +4,7 @@ import * as argon2 from 'argon2';
 import { bootstrapPlans } from '../src/plans/plan-bootstrap';
 import { seedDemo } from './seed-data';
 import { seedEInvoicing } from './seed-einvoicing';
+import { seedPos } from './seed-pos';
 
 const GLOBAL_PRODUCTS = [
   { barcode: '7702511000014', name: 'Arroz Diana 500 g', brand: 'Diana', category: 'Granos', description: 'Arroz blanco premium' },
@@ -54,6 +55,7 @@ async function main() {
       }
       await seedDemo(sys);
       await seedEInvoicing(sys);
+      await seedPos(sys);
     }
   } finally {
     await sys.$disconnect();

@@ -84,7 +84,9 @@ export class EInvoicingDeliveryService {
       r && !r.internal
         ? `Autorización de numeración de facturación DIAN No. ${esc(r.resolutionNumber)} del ${esc(r.validFrom)}, rango ${r.prefix ? `${esc(r.prefix)}` : ''}${r.rangeFrom} al ${r.prefix ? `${esc(r.prefix)}` : ''}${r.rangeTo}${r.prefix ? `, prefijo ${esc(r.prefix)}` : ''}, vigente hasta ${esc(r.validTo)}.`
         : 'Consecutivo de notas del emisor.';
-    const statusBanner = d.environment !== 'PRODUCCION' ? '<div class="banner">Documento de HABILITACIÓN (pruebas): sin validez fiscal</div>' : '';
+    const statusBanner =
+      (d.environment !== 'PRODUCCION' ? '<div class="banner">Documento de HABILITACIÓN (pruebas): sin validez fiscal</div>' : '') +
+      (d.contingency ? '<div class="banner">Emitido en contingencia: venta registrada sin conexión y transmitida posteriormente</div>' : '');
     const keyName = d.type === 'INVOICE' ? 'CUFE' : 'CUDE';
     return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${esc(type)} ${esc(d.fullNumber)}</title>
 <style>@page{size:letter;margin:14mm}body{font-family:Helvetica,Arial,sans-serif;color:#111;font-size:10px}h1{font-size:15px;margin:0}table{width:100%;border-collapse:collapse}td,th{padding:4px;border-bottom:1px solid #e5e7eb;text-align:left;vertical-align:top}th{background:#f3f4f6;font-size:9px;text-transform:uppercase}.r{text-align:right}.grid{display:flex;gap:16px;margin:10px 0}.box{flex:1;border:1px solid #e5e7eb;border-radius:6px;padding:8px}.muted{color:#555}.banner{background:#fef3c7;border:1px solid #f59e0b;padding:4px 8px;margin-bottom:8px;font-weight:bold;text-align:center}.head{display:flex;justify-content:space-between;align-items:flex-start}.logo{max-height:56px;max-width:180px}.tot td{font-weight:bold;font-size:12px}.key{word-break:break-all;font-family:monospace;font-size:8px}.foot{display:flex;gap:16px;align-items:flex-start;margin-top:12px}small{color:#555}</style></head><body>

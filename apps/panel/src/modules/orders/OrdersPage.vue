@@ -21,7 +21,7 @@ import { useRealtime } from '@/stores/realtime';
 import { toast } from '@/stores/toast';
 import { edocVariant } from '@/modules/einvoicing/api';
 import { useEInvoicingStore } from '@/modules/einvoicing/store';
-import { CHANNEL_LABELS, ordersApi, PAYMENT_STATUS_LABELS, statusVariant, type OrderListItem } from './api';
+import { channelLabel, ordersApi, PAYMENT_STATUS_LABELS, statusVariant, type OrderListItem } from './api';
 
 const auth = useAuthStore();
 const locations = useLocationsStore();
@@ -40,7 +40,7 @@ const quick = [
   { v: 'SHIPPED', l: 'Enviados' },
 ];
 const statusOptions = [{ value: '', label: 'Todos los estados' }, ...ORDER_STATUSES.map((s) => ({ value: s as string, label: ORDER_STATUS_LABELS[s] }))];
-const channelOptions = [{ value: '', label: 'Todos los canales' }, ...ORDER_CHANNELS.map((c) => ({ value: c as string, label: CHANNEL_LABELS[c] }))];
+const channelOptions = [{ value: '', label: 'Todos los canales' }, ...ORDER_CHANNELS.map((c) => ({ value: c as string, label: channelLabel(c) }))];
 const locationOptions = computed(() => [{ value: '', label: 'Todas las sedes' }, ...locations.options]);
 const setDate = (key: 'from' | 'to', v: string) => {
   if (key === 'from') fromDate.value = v;
@@ -75,7 +75,7 @@ function invoiceSelected() {
 
 // Tiempo real: refresca la lista y avisa de pedidos nuevos.
 useRealtime('order.created', (p) => {
-  toast.custom({ variant: 'info', title: `Nuevo pedido por ${CHANNEL_LABELS[p.channel as keyof typeof CHANNEL_LABELS] ?? 'un canal'}`, duration: 6000 });
+  toast.custom({ variant: 'info', title: `Nuevo pedido por ${p.channel ? channelLabel(p.channel as string) : 'un canal'}`, duration: 6000 });
   void list.load();
 });
 useRealtime('order.status', () => void list.load());
@@ -84,7 +84,7 @@ useRealtime('payment.created', () => void list.load());
 
 <template>
   <div class="page-container">
-    <PageHeader title="Pedidos" description="Todos tus pedidos de catálogo, WhatsApp, chat, mostrador y preventa.">
+    <PageHeader title="Pedidos" description="Todos tus pedidos de catálogo, WhatsApp, chat, mostrador, punto de venta y preventa.">
       <template v-if="canSell" #actions><Button :to="{ name: 'order-new' }"><Plus class="h-4 w-4" /> Nuevo pedido</Button></template>
     </PageHeader>
     <div class="scrollbar-none -mx-4 mb-3 flex gap-1.5 overflow-x-auto px-4">
@@ -154,7 +154,7 @@ useRealtime('payment.created', () => void list.load());
                 <p class="font-medium">{{ o.customer?.name ?? 'Sin cliente' }}</p>
                 <p class="text-xs text-fg-muted">{{ o.deliveryType === 'DELIVERY' ? 'Domicilio' : 'Recoge en tienda' }} · {{ o._count.items }} ítem(s)</p>
               </td>
-              <td class="hidden text-fg-muted lg:table-cell">{{ CHANNEL_LABELS[o.channel] }}</td>
+              <td class="hidden text-fg-muted lg:table-cell">{{ channelLabel(o.channel) }}</td>
               <td class="hidden text-fg-muted xl:table-cell">{{ locations.name(o.locationId) }}</td>
               <td><Badge :variant="statusVariant(o.status)" dot>{{ ORDER_STATUS_LABELS[o.status] }}</Badge></td>
               <td class="hidden lg:table-cell"><Badge :variant="o.paymentStatus === 'PAID' ? 'success' : 'outline'">{{ PAYMENT_STATUS_LABELS[o.paymentStatus] ?? o.paymentStatus }}</Badge></td>
@@ -173,7 +173,7 @@ useRealtime('payment.created', () => void list.load());
             <RouterLink :to="{ name: 'order', params: { id: o.id } }" class="flex items-start gap-3 p-4">
               <div class="min-w-0 flex-1">
                 <p class="font-semibold text-fg">#{{ o.number }} <span class="font-normal text-fg-muted">· {{ o.customer?.name ?? 'Sin cliente' }}</span></p>
-                <p class="text-xs text-fg-muted">{{ formatDateTime(o.createdAt) }} · {{ CHANNEL_LABELS[o.channel] }}</p>
+                <p class="text-xs text-fg-muted">{{ formatDateTime(o.createdAt) }} · {{ channelLabel(o.channel) }}</p>
               </div>
               <div class="text-right">
                 <p class="font-medium tabular-nums">{{ formatCOP(o.total) }}</p>

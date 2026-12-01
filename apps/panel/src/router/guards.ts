@@ -49,6 +49,9 @@ export function resolveGuard(to: GuardTarget, auth: GuardAuth): true | RouteLoca
   if (auth.onboardingPending && !meta.allowDuringOnboarding) return { name: 'onboarding' };
   if (!auth.onboardingPending && to.name === 'onboarding') return { name: 'dashboard' };
 
+  // El cajero solo trabaja en la caja: su inicio es el punto de venta (el resumen muestra cifras que no le corresponden).
+  if (to.name === 'dashboard' && auth.hasRole('CASHIER')) return { name: 'pos' };
+
   if (meta.roles?.length && !auth.hasRole(...meta.roles)) return { name: 'forbidden' };
 
   return true;

@@ -50,6 +50,8 @@ export type UblDocument = {
   reasonCode: string | null;
   reasonDescription: string | null;
   related: { fullNumber: string; cufe: string; issueDate: Date } | null;
+  /** Emitido en contingencia (venta POS sin conexión transmitida después). Ver docs/facturacion.md. */
+  contingency?: boolean;
 };
 
 export type SoftwareInfo = { providerNit: string; softwareId: string; softwarePin: string; technicalKey: string | null };
@@ -245,6 +247,8 @@ export function buildUblXml(doc: UblDocument, sw: SoftwareInfo, key: string, qr:
     root === 'Invoice' && doc.dueDate ? `<cbc:DueDate>${bogotaDateTime(doc.dueDate).date}</cbc:DueDate>` : '',
     typeCode,
     doc.notes ? `<cbc:Note>${esc(doc.notes)}</cbc:Note>` : '',
+    // TODO(proveedor): la marca exacta de contingencia del anexo (tipo de operación / nota) debe validarse con el proveedor.
+    doc.contingency ? '<cbc:Note>Documento generado en contingencia: venta registrada sin conexión y transmitida posteriormente.</cbc:Note>' : '',
     '<cbc:DocumentCurrencyCode>COP</cbc:DocumentCurrencyCode>',
     `<cbc:LineCountNumeric>${doc.lines.length}</cbc:LineCountNumeric>`,
     period,

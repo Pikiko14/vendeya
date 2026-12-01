@@ -1231,6 +1231,8 @@ model ElectronicDocument {
   acceptedAt        DateTime?
   rejectedAt        DateTime?
   voidedAt          DateTime?
+  /// Emitido en contingencia (venta POS registrada sin conexión y transmitida después).
+  contingency       Boolean   @default(false)
   events            ElectronicDocumentEvent[]
 
   @@unique([merchantId, idempotencyKey])
@@ -1255,4 +1257,159 @@ model ElectronicDocumentEvent {
   document   ElectronicDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
 
   @@index([merchantId, documentId, createdAt])
+}
+
+// ───────────────────────────── Punto de venta (POS) ─────────────────────────────
+// Ver docs/pos.md. Dinero en PESOS enteros. Los ids de cliente (clientId) los genera el dispositivo
+// (UUID) y son la llave de idempotencia de la sincronización offline.
+
+/// Caja registradora de una sede.
+model CashRegister {
+  id         String   @id @default(uuid()) @db.Uuid
+  merchantId String   @db.Uuid
+  locationId String   @db.Uuid
+  name       String
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([merchantId, locationId, name])
+  @@index([merchantId, locationId])
+}
+
+/// Turno de caja (apertura → cierre con arqueo). Una sesión ABIERTA por caja y por usuario+dispositivo
+/// (índices únicos parciales). Cerrada es inmutable (trigger).
+model CashSession {
+  id                 String    @id @default(uuid()) @db.Uuid
+  merchantId         String    @db.Uuid
+  clientId           String    @db.Uuid
+  registerId         String    @db.Uuid
+  locationId         String    @db.Uuid
+  userId             String    @db.Uuid
+  deviceId           String
+  openingFloat       Int
+  /// Hora de apertura en el dispositivo.
+  openedAt           DateTime
+  serverOpenedAt     DateTime  @default(now())
+  status             String    @default("OPEN") // OPEN | CLOSED
+  closedAt           DateTime?
+  serverClosedAt     DateTime?
+  closedById         String?   @db.Uuid
+  /// Denominaciones contadas {bills:{"50000":3}, coins:{...}}.
+  countedDenominations Json?
+  /// Contado por otros medios {CARD: 120000, NEQUI: ...}.
+  countedOther       Json?
+  expectedByMethod   Json?
+  countedByMethod    Json?
+  differenceByMethod Json?
+  cashExpected       Int?
+  cashCounted        Int?
+  cashDifference     Int?
+  /// Ventas/movimientos que fallaron en la sincronización y siguen pendientes (clientId).
+  syncPending        String[]  @default([])
+  closedWithPending  Boolean   @default(false)
+  zReportKey         String?
+  notes              String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([merchantId, clientId])
+  @@index([merchantId, registerId, status])
+  @@index([merchantId, userId, status])
+  @@index([merchantId, openedAt])
+}
+
+/// Movimiento de efectivo de un turno (ingreso, egreso, retiro a caja fuerte, devolución por anulación). Solo inserción.
+model CashMovement {
+  id              String   @id @default(uuid()) @db.Uuid
+  merchantId      String   @db.Uuid
+  clientId        String   @db.Uuid
+  sessionId       String   @db.Uuid
+  type            String // IN | OUT | WITHDRAWAL | REFUND
+  /// Medio de pago afectado (CASH salvo devoluciones de ventas pagadas con otros medios).
+  method          String   @default("CASH")
+  amount          Int
+  reason          String
+  receiptKey      String?
+  saleId          String?  @db.Uuid
+  userId          String?  @db.Uuid
+  createdAt       DateTime
+  serverCreatedAt DateTime @default(now())
+
+  @@unique([merchantId, clientId])
+  @@index([merchantId, sessionId])
+}
+
+/// Venta de mostrador. Nunca se borra: la anulación deja status VOIDED + nota crédito + reingreso de stock.
+model PosSale {
+  id                String    @id @default(uuid()) @db.Uuid
+  merchantId        String    @db.Uuid
+  clientId          String    @db.Uuid
+  sessionId         String    @db.Uuid
+  registerId        String    @db.Uuid
+  locationId        String    @db.Uuid
+  userId            String    @db.Uuid
+  orderId           String    @db.Uuid
+  documentId        String?   @db.Uuid
+  documentType      String    @default("NONE") // NONE | POS | INVOICE
+  provisionalNumber String
+  offline           Boolean   @default(false)
+  /// Hora de la venta en el dispositivo (fecha de emisión del documento en contingencia).
+  clientCreatedAt   DateTime
+  createdAt         DateTime  @default(now())
+  customerId        String?   @db.Uuid
+  subtotal          Int
+  lineDiscounts     Int       @default(0)
+  globalDiscount    Int       @default(0)
+  total             Int
+  taxTotal          Int       @default(0)
+  payments          Json
+  byMethod          Json
+  cashIn            Int       @default(0)
+  change            Int       @default(0)
+  lines             Json
+  warnings          String[]  @default([])
+  shortage          Boolean   @default(false)
+  supervisorId      String?   @db.Uuid
+  status            String    @default("COMPLETED") // COMPLETED | VOIDED
+  voidedAt          DateTime?
+  voidedById        String?   @db.Uuid
+  voidReason        String?
+  voidSessionId     String?   @db.Uuid
+  creditNoteId      String?   @db.Uuid
+
+  @@unique([merchantId, clientId])
+  @@index([merchantId, sessionId])
+  @@index([merchantId, clientCreatedAt])
+  @@index([merchantId, orderId])
+}
+
+/// PIN de supervisor POS (por comercio, hash argon2).
+model PosSupervisorPin {
+  id             String    @id @default(uuid()) @db.Uuid
+  merchantId     String    @db.Uuid
+  userId         String    @db.Uuid
+  pinHash        String
+  failedAttempts Int       @default(0)
+  lockedUntil    DateTime?
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([merchantId, userId])
+}
+
+/// Aprobación de supervisor emitida (token HMAC de un solo uso, 10 min). El id es el jti del token.
+model PosApproval {
+  id            String    @id @default(uuid()) @db.Uuid
+  merchantId    String    @db.Uuid
+  supervisorId  String    @db.Uuid
+  requestedById String?   @db.Uuid
+  action        String // discount | void
+  amount        Int
+  saleClientId  String?   @db.Uuid
+  expiresAt     DateTime
+  usedAt        DateTime?
+  usedForId     String?   @db.Uuid
+  createdAt     DateTime  @default(now())
+
+  @@index([merchantId, createdAt])
 }

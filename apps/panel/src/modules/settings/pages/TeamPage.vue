@@ -31,6 +31,7 @@ import { useAuthStore } from '@/stores/auth';
 import { toast } from '@/stores/toast';
 import { useUiStore } from '@/stores/ui';
 import { locationsApi, teamApi } from '../api';
+import { locationHint, locationScopeError, ROLE_DESCRIPTIONS } from '../team';
 
 const auth = useAuthStore();
 const ui = useUiStore();
@@ -38,16 +39,6 @@ const loading = ref(true);
 const members = ref<TeamMember[]>([]);
 const invitations = ref<Invitation[]>([]);
 const locations = ref<Location[]>([]);
-
-const ROLE_DESCRIPTIONS: Record<Role, string> = {
-  OWNER: 'Control total, incluida la facturación y la pasarela de pagos.',
-  ADMIN: 'Administra el comercio, el equipo y la configuración.',
-  SELLER: 'Gestiona pedidos y clientes en sus sedes.',
-  WAREHOUSE: 'Opera el inventario de sus sedes.',
-  CHAT_AGENT: 'Atiende conversaciones en el Chat Center.',
-  ACCOUNTANT: 'Emite y consulta facturas electrónicas, notas y reportes contables.',
-  READONLY: 'Consulta información sin modificarla.',
-};
 
 const roleOptions = computed(() =>
   ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r], disabled: (r === 'OWNER' || r === 'ADMIN') && !auth.hasRole('OWNER') })),
@@ -94,8 +85,9 @@ function openInvite() {
 
 const sendInvite = inv.handleSubmit(async (v) => {
   const locationIds = v.allLocations ? locations.value.map((l) => l.id) : v.locationIds;
-  if (!locationIds.length && v.role !== 'OWNER' && v.role !== 'ADMIN') {
-    inv.setFieldError('locationIds', 'Elige al menos una sede');
+  const scopeError = locationScopeError(v.role, locationIds);
+  if (scopeError) {
+    inv.setFieldError('locationIds', scopeError);
     return;
   }
   try {
@@ -135,6 +127,11 @@ function toggleLoc(list: string[], id: string, on: boolean) {
 
 async function saveEdit() {
   if (!editing.value) return;
+  const scopeError = locationScopeError(edit.value.role, edit.value.allLocations ? locations.value.map((l) => l.id) : edit.value.locationIds);
+  if (scopeError) {
+    toast.error(scopeError);
+    return;
+  }
   savingEdit.value = true;
   try {
     await teamApi.update(editing.value.id, { ...edit.value, role: edit.value.role === editing.value.role ? undefined : edit.value.role });
@@ -270,6 +267,7 @@ const editOpen = computed({ get: () => !!editing.value, set: (v: boolean) => !v 
           <Switch id="inv-all" v-model="invAll" label="Acceso a todas las sedes" />
           <fieldset v-if="!invAll" class="space-y-2 rounded-xl border border-border p-3">
             <legend class="px-1 text-xs font-medium text-fg-muted">Sedes asignadas</legend>
+            <p v-if="locationHint(invRole)" class="text-xs text-fg-muted">{{ locationHint(invRole) }}</p>
             <Checkbox v-for="l in locations" :key="l.id" :model-value="invLocs?.includes(l.id)" @update:model-value="invLocs = toggleLoc(invLocs ?? [], l.id, $event)">{{ l.name }}</Checkbox>
           </fieldset>
           <p v-if="inv.errors.value.locationIds" class="text-xs text-danger" role="alert">{{ inv.errors.value.locationIds }}</p>
@@ -290,6 +288,7 @@ const editOpen = computed({ get: () => !!editing.value, set: (v: boolean) => !v 
           <Switch id="ed-all" v-model="edit.allLocations" label="Acceso a todas las sedes" description="Incluye las sedes que crees en el futuro." />
           <fieldset v-if="!edit.allLocations" class="space-y-2 rounded-xl border border-border p-3">
             <legend class="px-1 text-xs font-medium text-fg-muted">Sedes asignadas</legend>
+            <p v-if="locationHint(edit.role)" class="text-xs text-fg-muted">{{ locationHint(edit.role) }}</p>
             <Checkbox v-for="l in locations" :key="l.id" :model-value="edit.locationIds.includes(l.id)" @update:model-value="edit.locationIds = toggleLoc(edit.locationIds, l.id, $event)">
               {{ l.name }}
             </Checkbox>

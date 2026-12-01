@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ClipboardList, Map as MapIcon, PackageSearch, RefreshCcw, Settings, Warehouse } from 'lucide-vue-next';
+import { ClipboardList, Map as MapIcon, PackageSearch, RefreshCcw, Settings, ShoppingCart, Warehouse } from 'lucide-vue-next';
 import { computed, watch, type Component } from 'vue';
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
 import OfflineBanner from '@/components/OfflineBanner.vue';
@@ -14,7 +14,7 @@ const route = useRoute();
 const router = useRouter();
 const base = import.meta.env.BASE_URL;
 
-const showChrome = computed(() => auth.canUseApp && !route.meta.public);
+const showChrome = computed(() => auth.canUseApp && !route.meta.public && !route.meta.fullscreen);
 
 // Si la sesión se pierde (refresh rechazado al reconectar), se pide ingresar de nuevo.
 // La cola local se conserva para el mismo usuario y se envía tras el nuevo ingreso.
@@ -34,6 +34,7 @@ const nav = computed(() => {
   if (auth.isWarehouse) items.push({ to: '/bodega', label: 'Bodega', icon: Warehouse });
   if (auth.isWarehouse && !auth.isSeller) items.push({ to: '/bodega/escanear', label: 'Escanear', icon: PackageSearch });
   if (auth.isWarehouse && !auth.isSeller) items.push({ to: '/bodega/conteos', label: 'Conteos', icon: ClipboardList });
+  if (auth.isPosUser && auth.can('pos')) items.push({ to: '/pos', label: 'Caja', icon: ShoppingCart });
   items.push({ to: '/ajustes', label: 'Ajustes', icon: Settings });
   return items;
 });

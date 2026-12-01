@@ -17,7 +17,7 @@ entrega al cliente y reportes para el contador.
 | Formato técnico | Anexo Técnico de Factura Electrónica de Venta v1.9, UBL 2.1 | XML con la estructura del anexo (simulado) |
 | CUFE / CUDE | SHA-384, sección del anexo sobre el código único | Implementado exactamente (ver §4) |
 | Código QR | Cadena del anexo + URL `catalogo-vpfe(-hab).dian.gov.co/document/searchqr?documentkey=…` | Implementado |
-| Documento equivalente electrónico POS | La Resolución 000165 de 2023 también regula los documentos equivalentes electrónicos (tiquete POS) | **Pendiente** (tipo `POS` previsto en el modelo; validar con el proveedor) |
+| Documento equivalente electrónico POS | La Resolución 000165 de 2023 también regula los documentos equivalentes electrónicos (tiquete de máquina registradora con sistema POS) | **Implementado desde el punto de venta** (tipo `POS`, código 20, CUDE con el PIN del software, consumidor final por defecto); ver §3.1 y `docs/pos.md`. Detalles técnicos a **validar con el proveedor** |
 | Conservación de documentos | Código de Comercio art. 60 y Ley 962 de 2005 art. 28 (10 años para libros y papeles del comerciante); Estatuto Tributario art. 632 y art. 46 Ley 962 (plazo fiscal, menor) | Configurable por comercio, **10 años por defecto** (`retentionYears`, 5–20) |
 | Parámetros por año (UVT, retenciones) | Resolución DIAN anual de UVT; DUR 1625 de 2016 y Decreto 0572 de 2025 para retenciones | Tabla `FiscalYearParams`, editable en plataforma; **`verified=false`** mientras no se confirme |
 
@@ -150,6 +150,37 @@ activar Object Lock/versionado en el bucket.*
   leyenda requerida y el plazo de transmisión exigido por el anexo vigente.
 - Credenciales inválidas (`PROVIDER_NOT_CONFIGURED`): no se reintenta; alerta HIGH hasta corregirlas.
 
+### 3.1 Documento equivalente POS y contingencia del punto de venta
+
+- **Emisión**: cada venta del POS (`POST /api/pos/sales`) crea en la MISMA transacción el pedido, la
+  salida de inventario y el documento: `POS` (documento equivalente electrónico, **consumidor final**
+  `222222222222`) o `INVOICE` (factura con los datos fiscales del cliente, si los tiene; si no, a
+  consumidor final con advertencia). La numeración usa la resolución activa de tipo `POS` (se registra
+  con `POST /api/einvoicing/resolutions`, `documentType: "POS"`; la clave técnica no es obligatoria) con
+  el mismo bloqueo de fila que las facturas: sin huecos.
+- **CUDE**: el código del documento equivalente usa el **PIN del software** (no la clave técnica),
+  igual que las notas; el XML se marca `CUDE-SHA384` y el perfil "documento equivalente electrónico del
+  tiquete de máquina registradora con sistema P.O.S." con `InvoiceTypeCode` 20. **Validar con el
+  proveedor**: CustomizationID/ProfileID exactos del anexo de documento equivalente, campos propios del
+  POS (placa/ubicación de la caja, cajero, subtotal por medio de pago) y si el CUDE incluye los mismos
+  campos que el CUFE.
+- **Listo para emitir** (`posReadiness`): plan con facturación + perfil fiscal con dirección y DANE +
+  resolución `POS` activa, vigente y con rango + proveedor configurado. Si no está listo, la venta se
+  registra **sin documento** (tirilla "sin validez fiscal") con advertencia y alerta
+  `pos.einvoicing_not_ready`; nunca se bloquea la caja. Si el comercio sí emite y la caja pide `NONE`,
+  se emite `POS` igualmente.
+- **Anulación**: siempre con nota crédito total (concepto 2) sobre el documento aceptado; si el
+  documento sigue en cola o enviado, la anulación responde 409 `DOCUMENT_PENDING` hasta el acuse; si fue
+  rechazado no hay nota (no tuvo efecto fiscal).
+- **Contingencia del POS**: las ventas registradas sin conexión llegan por `/api/pos/sync` y su
+  documento se crea con `contingency = true` (columna inmutable), **fecha y hora de emisión = la hora de
+  la venta en el dispositivo** y una nota en el XML; la representación gráfica muestra la leyenda "Emitido
+  en contingencia". El número DIAN se asigna al sincronizar (la tirilla offline lleva un número
+  provisional `C1-000123`). **Validar con el proveedor**: (a) si el POS debe usar numeración de
+  contingencia propia/talonario durante la caída y referenciarla después; (b) la marca exacta en el XML
+  (tipo de operación/nota) y la leyenda; (c) el plazo máximo de transmisión posterior; (d) la tolerancia
+  de la DIAN a fechas de emisión anteriores a la transmisión.
+
 ## 4. Qué es real y qué es simulado
 
 | Componente | Estado |
@@ -162,7 +193,7 @@ activar Object Lock/versionado en el bucket.*
 | Firma XAdES-EPES, transmisión a la DIAN, acuse (ApplicationResponse), AttachedDocument | **Simulado** (proveedor simulado; acuse asíncrono por la misma ruta del webhook) |
 | Set de pruebas de habilitación | **Simulado** |
 | Adaptador de proveedor real | Esqueleto (`live.provider.ts`) con `safeFetch` y TODOs |
-| Documento equivalente POS | No implementado |
+| Documento equivalente POS (emisión desde la caja, CUDE, QR, nota crédito de anulación, contingencia offline) | **Real** en VendeYa; transmisión **simulada** como el resto |
 
 Valores mágicos del simulador: adquiriente con documento `999999999` o nombre con “RECHAZAR” →
 rechazo `FAJ43b`; NIT sin correo → `FAK24`; código DANE inexistente → `FAK46`/`FAJ73`; observaciones
@@ -187,7 +218,7 @@ disponible.
 - [ ] Webhooks: cabeceras y algoritmo de firma reales, IPs de origen, reintentos del proveedor.
 - [ ] Contingencia 03/04: marcación, leyendas y plazos.
 - [ ] Prefijos/consecutivos de notas crédito y débito exigidos por el proveedor.
-- [ ] Documento equivalente POS (si aplica al comercio).
+- [ ] Documento equivalente POS: CustomizationID/ProfileID, campos propios del POS y contingencia (§3.1).
 - [ ] Confirmar parámetros tributarios del año (UVT, bases y tarifas) y marcarlos `verified`.
 
 ## 6. API (resumen)
@@ -209,4 +240,6 @@ contador).
 Con `SEED_DEMO=true`: Moda Andina (Pro) y El Surtidor (Distribuidor) quedan con perfil fiscal,
 habilitación avanzada, resolución de habilitación activa (prefijo `SETP`) y facturas en distintos
 estados (aceptadas, una rechazada con `FAJ43b` y una anulada con nota crédito `NC1`). Sabor Paisa
-usa INC 8 % en sus productos, pero su plan (Emprendedor) no incluye facturación.
+usa INC 8 % en sus productos, pero su plan (Emprendedor) no incluye facturación. Moda Andina y El
+Surtidor tienen además resolución `POS` (prefijo `POS`) y Moda Andina un turno de caja cerrado con
+documentos equivalentes POS aceptados (ver `docs/pos.md`).

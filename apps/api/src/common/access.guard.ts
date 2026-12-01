@@ -98,12 +98,18 @@ export class AccessGuard implements CanActivate {
       store.merchantId = payload.mid;
       store.role = m.role;
       // El contador (ACCOUNTANT) ve todas las sedes: la contabilidad es del comercio completo.
-      store.locationIds = m.allLocations || m.role === 'OWNER' || m.role === 'ADMIN' || m.role === 'ACCOUNTANT' ? null : m.locationIds;
+      // El cajero (CASHIER) queda SIEMPRE limitado a las sedes asignadas (aunque tenga allLocations).
+      store.locationIds =
+        m.role === 'CASHIER' ? m.locationIds : m.allLocations || m.role === 'OWNER' || m.role === 'ADMIN' || m.role === 'ACCOUNTANT' ? null : m.locationIds;
       store.planCode = plan.code;
     }
 
     const roles = this.meta<Role[]>(ROLES_KEY, context);
     if (roles?.length && !roles.includes(m.role)) throw new ForbiddenException('No tienes permiso para esta acción');
+    // Cajero: denegado por defecto. Solo entra a los endpoints que lo nombran en @Roles (punto de venta).
+    if (m.role === 'CASHIER' && !roles?.includes('CASHIER')) {
+      throw new ForbiddenException({ message: 'Tu rol de cajero solo tiene acceso al punto de venta', code: 'CASHIER_POS_ONLY' });
+    }
     // Solo lectura por defecto: READONLY y ACCOUNTANT solo escriben donde @Roles los incluye explícitamente
     // (el contador emite facturas y notas, pero no toca catálogo, inventario ni pedidos).
     if (!roles?.length && (m.role === 'READONLY' || m.role === 'ACCOUNTANT') && req.method !== 'GET') {

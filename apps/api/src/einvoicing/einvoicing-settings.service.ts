@@ -59,8 +59,32 @@ export class EInvoicingSettingsService {
     return this.plans.assertFeature('eInvoicing');
   }
 
+  hasPlan() {
+    return this.plans.hasFeature('eInvoicing');
+  }
+
   async profile() {
     return this.prisma.db.fiscalProfile.findFirst();
+  }
+
+  /** Requisitos para emitir desde el POS: perfil fiscal, resolución activa vigente del tipo y proveedor. */
+  posReadinessIssues(profile: FiscalProfile | null, activeResolutions: NumberingResolution[], type: 'POS' | 'INVOICE') {
+    const issues: string[] = [];
+    const party = this.sellerParty(profile);
+    if (!party) issues.push('Completa los datos fiscales del comercio.');
+    else if (!party.cityCode || !party.address) issues.push('Completa la dirección y el municipio (DANE) del comercio.');
+    const r = activeResolutions.find((x) => x.documentType === type);
+    const label = type === 'POS' ? 'documento equivalente POS' : 'facturación electrónica';
+    const today = bogotaToday();
+    if (!r) issues.push(`Registra y activa una resolución de numeración de ${label}.`);
+    else {
+      if (dateOnly(r.validTo) < today) issues.push(`La resolución de ${label} está vencida.`);
+      if (dateOnly(r.validFrom) > today) issues.push(`La resolución de ${label} aún no está vigente.`);
+      if (r.nextNumber > r.rangeTo) issues.push(`La resolución de ${label} agotó su rango.`);
+      if (type === 'INVOICE' && !r.technicalKeyEnc) issues.push('Falta la clave técnica de la resolución de facturación.');
+    }
+    if (!this.providerConfigured(profile)) issues.push('Configura las credenciales del proveedor tecnológico.');
+    return issues;
   }
 
   async ensureProfile() {

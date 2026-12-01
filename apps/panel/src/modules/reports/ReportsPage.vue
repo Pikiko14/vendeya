@@ -14,7 +14,7 @@ import Table from '@/components/ui/Table.vue';
 import Tabs from '@/components/ui/Tabs.vue';
 import { downloadFile } from '@/lib/download';
 import { notifyError } from '@/lib/notify';
-import { CHANNEL_LABELS } from '@/modules/orders/api';
+import { channelLabel } from '@/modules/orders/api';
 import { useAuthStore } from '@/stores/auth';
 import { toast } from '@/stores/toast';
 import { daysAgoIso, bogotaIso, reportsApi, shortDay, type SalesDay, type SalesDimension, type SalesGroup } from './api';
@@ -50,7 +50,7 @@ const totals = computed(() => {
   return { revenue, cost, margin: revenue - cost, marginPct: revenue ? Math.round(((revenue - cost) / revenue) * 1000) / 10 : 0, orders, avg: orders ? Math.round(revenue / orders) : 0 };
 });
 const chart = computed(() => (days.value ?? []).map((d) => ({ label: shortDay(d.date), value: d.revenue, secondary: d.cost })));
-const groupLabel = (g: SalesGroup) => (by.value === 'CHANNEL' ? (CHANNEL_LABELS[g.key as keyof typeof CHANNEL_LABELS] ?? g.key) : (g.label ?? g.key));
+const groupLabel = (g: SalesGroup) => (by.value === 'CHANNEL' ? channelLabel(g.key) : (g.label ?? g.key));
 
 // Inventario
 const valuation = ref<Awaited<ReturnType<typeof reportsApi.valuation>> | null>(null);

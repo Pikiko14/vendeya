@@ -10,7 +10,7 @@ import type { CachedProfile, MeResponse, TokenResponse } from '@/lib/types';
 export type LoginResult = { ok: true } | { ok: false; mfaToken: string };
 
 /** Roles con acceso a la app operativa. */
-export const OPS_ROLES: Role[] = ['OWNER', 'ADMIN', 'SELLER', 'WAREHOUSE'];
+export const OPS_ROLES: Role[] = ['OWNER', 'ADMIN', 'SELLER', 'WAREHOUSE', 'CASHIER'];
 
 /**
  * Sesión. El token de acceso SOLO vive en memoria. Para abrir la app sin conexión se guarda en
@@ -36,6 +36,8 @@ export const useAuthStore = defineStore('auth', () => {
   const isSeller = computed(() => !!role.value && ['OWNER', 'ADMIN', 'SELLER'].includes(role.value));
   const isWarehouse = computed(() => !!role.value && ['OWNER', 'ADMIN', 'WAREHOUSE'].includes(role.value));
   const hasOpsAccess = computed(() => !!role.value && OPS_ROLES.includes(role.value));
+  /** Punto de venta: los roles que venden (el plan se valida aparte con `can('pos')`). */
+  const isPosUser = computed(() => !!role.value && ['OWNER', 'ADMIN', 'SELLER', 'CASHIER'].includes(role.value));
 
   function can(f: PlanFeature) {
     return features.value.includes(f);
@@ -188,6 +190,7 @@ export const useAuthStore = defineStore('auth', () => {
     isSeller,
     isWarehouse,
     hasOpsAccess,
+    isPosUser,
     can,
     refresh,
     loadMe,

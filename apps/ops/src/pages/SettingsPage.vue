@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { formatDateTime, ROLE_LABELS } from '@vendeya/shared';
 import { Bug, Database, LogOut, Monitor, Moon, RefreshCw, Sun } from 'lucide-vue-next';
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { isOnline, network, setSimulatedOffline } from '@/lib/network';
 import { timeAgo } from '@/lib/text';
 import { useAuthStore } from '@/stores/auth';
 import { useDataStore } from '@/stores/data';
+import { usePosStore } from '@/stores/pos';
 import { useSyncStore } from '@/stores/sync';
 import { toast } from '@/stores/toast';
 
@@ -14,6 +15,8 @@ const auth = useAuthStore();
 const data = useDataStore();
 const sync = useSyncStore();
 const router = useRouter();
+const pos = usePosStore();
+onMounted(() => void pos.reloadOps().catch(() => undefined));
 
 type Theme = 'light' | 'dark' | 'system';
 function readTheme(): Theme {
@@ -37,12 +40,13 @@ function setTheme(t: Theme) {
 
 const confirming = ref(false);
 async function logout() {
-  const unsent = sync.pending.length + sync.failed.length;
+  const unsent = sync.pending.length + sync.failed.length + pos.unsyncedCount;
   if (unsent && !confirming.value) {
     confirming.value = true;
     toast.warning(`Tienes ${unsent} operaciones sin sincronizar`, 'Si cierras sesión se borrarán de este equipo. Toca de nuevo para confirmar.');
     return;
   }
+  pos.stopTimers();
   await auth.logout();
   await router.replace('/login');
 }
@@ -99,6 +103,6 @@ async function logout() {
     </section>
 
     <button class="btn-danger w-full" @click="logout"><LogOut class="h-5 w-5" /> {{ confirming ? 'Confirmar: cerrar sesión y borrar datos' : 'Cerrar sesión' }}</button>
-    <p class="text-center text-xs text-fg-muted">Al cerrar sesión se borran de este equipo el catálogo, los clientes y la cola.</p>
+    <p class="text-center text-xs text-fg-muted">Al cerrar sesión se borran de este equipo el catálogo, los clientes, la cola y los datos del punto de venta.</p>
   </div>
 </template>

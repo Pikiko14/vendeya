@@ -120,3 +120,21 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ── Tirilla del POS: solo se imprime la copia teletransportada a <body> (ancho por @page dinámico). ── */
+.pos-print-root {
+  display: none;
+}
+@media print {
+  html.pos-printing,
+  html.pos-printing body {
+    background: #fff !important;
+    margin: 0 !important;
+  }
+  html.pos-printing body > *:not(.pos-print-root) {
+    display: none !important;
+  }
+  html.pos-printing .pos-print-root {
+    display: block !important;
+  }
+}

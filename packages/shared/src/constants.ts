@@ -1,4 +1,4 @@
-export const ROLES = ['OWNER', 'ADMIN', 'SELLER', 'WAREHOUSE', 'CHAT_AGENT', 'ACCOUNTANT', 'READONLY'] as const;
+export const ROLES = ['OWNER', 'ADMIN', 'SELLER', 'WAREHOUSE', 'CHAT_AGENT', 'ACCOUNTANT', 'CASHIER', 'READONLY'] as const;
 export type Role = (typeof ROLES)[number];
 
 export const ROLE_LABELS: Record<Role, string> = {
@@ -8,6 +8,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   WAREHOUSE: 'Bodeguero',
   CHAT_AGENT: 'Agente de chat',
   ACCOUNTANT: 'Contador',
+  CASHIER: 'Cajero',
   READONLY: 'Solo lectura',
 };
 
@@ -42,6 +43,8 @@ export const PLAN_FEATURES = [
   'eInvoicing',
   /** CSS personalizado de la tienda (Pro y Distribuidor). */
   'customCss',
+  /** Punto de venta (POS) con cajas, arqueo y modo offline (Pro y Distribuidor). */
+  'pos',
 ] as const;
 export type PlanFeature = (typeof PLAN_FEATURES)[number];
 

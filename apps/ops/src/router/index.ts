@@ -3,6 +3,7 @@ import { useAuthStore } from '@/stores/auth';
 
 const SELL = ['OWNER', 'ADMIN', 'SELLER'] as const;
 const WH = ['OWNER', 'ADMIN', 'WAREHOUSE'] as const;
+const POS = ['OWNER', 'ADMIN', 'SELLER', 'CASHIER'] as const;
 
 const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: () => import('@/pages/LoginPage.vue'), meta: { public: true, hideNav: true, title: 'Ingresar' } },
@@ -18,6 +19,16 @@ const routes: RouteRecordRaw[] = [
   { path: '/bodega/conteos/:id', name: 'count', component: () => import('@/pages/warehouse/CountPage.vue'), meta: { roles: [...WH], title: 'Conteo' } },
   { path: '/bodega/traslados', name: 'transfers', component: () => import('@/pages/warehouse/TransfersPage.vue'), meta: { roles: [...WH], title: 'Traslados' } },
   { path: '/bodega/alertas', name: 'alerts', component: () => import('@/pages/warehouse/AlertsPage.vue'), meta: { roles: [...WH], title: 'Stock bajo' } },
+  {
+    path: '/pos',
+    component: () => import('@/pages/pos/PosLayout.vue'),
+    meta: { roles: [...POS], title: 'Punto de venta', hideNav: true, fullscreen: true },
+    children: [
+      { path: '', name: 'pos', component: () => import('@/pages/pos/PosSalePage.vue'), meta: { roles: [...POS], title: 'Punto de venta', hideNav: true, fullscreen: true } },
+      { path: 'caja', name: 'pos-cash', component: () => import('@/pages/pos/PosCashPage.vue'), meta: { roles: [...POS], title: 'Caja', hideNav: true, fullscreen: true } },
+      { path: 'ventas', name: 'pos-sales', component: () => import('@/pages/pos/PosSalesPage.vue'), meta: { roles: [...POS], title: 'Ventas del turno', hideNav: true, fullscreen: true } },
+    ],
+  },
   { path: '/ajustes', name: 'settings', component: () => import('@/pages/SettingsPage.vue'), meta: { title: 'Ajustes' } },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ];

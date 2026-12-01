@@ -25,7 +25,7 @@ import { toast } from '@/stores/toast';
 import { aiApi, type ReceiptResult } from '@/modules/ai/api';
 import { edocVariant } from '@/modules/einvoicing/api';
 import { useEInvoicingStore } from '@/modules/einvoicing/store';
-import { CHANNEL_LABELS, ordersApi, PAYMENT_ROW_LABELS, PAYMENT_STATUS_LABELS, statusVariant, type Order, type OrderPayment } from './api';
+import { channelLabel, ordersApi, PAYMENT_ROW_LABELS, PAYMENT_STATUS_LABELS, statusVariant, type Order, type OrderPayment } from './api';
 
 const route = useRoute();
 const router = useRouter();
@@ -279,7 +279,7 @@ const reached = (s: OrderStatus) => order.value?.history.some((h) => h.toStatus 
             <p v-if="order.address" class="flex items-start gap-2 text-fg-muted"><MapPin class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{{ order.address }}{{ order.neighborhood ? `, ${order.neighborhood}` : '' }}</p>
             <p class="text-fg-muted">Sede: {{ locations.name(order.locationId) }}</p>
             <p v-if="order.scheduledFor" class="text-fg-muted">Programado: {{ formatDateTime(order.scheduledFor) }}</p>
-            <p class="text-fg-muted">Canal: {{ CHANNEL_LABELS[order.channel] }}</p>
+            <p class="text-fg-muted">Canal: {{ channelLabel(order.channel) }}</p>
             <p v-if="order.notes" class="rounded-lg bg-muted/50 p-2 text-fg">“{{ order.notes }}”</p>
           </div>
         </Card>

@@ -114,6 +114,7 @@ export class EInvoicingService {
       reasonCode: d.reasonCode,
       reasonDescription: d.reasonDescription,
       fullCredit: d.fullCredit,
+      contingency: d.contingency,
       resolution: d.resolution as unknown as ResolutionSnapshot | null,
       cufe: d.cufe,
       qrData: d.qrData,
@@ -164,6 +165,7 @@ export class EInvoicingService {
       reasonCode: d.reasonCode,
       reasonDescription: d.reasonDescription,
       related: related ? { fullNumber: related.fullNumber ?? '', cufe: related.cufe ?? '', issueDate: related.issueDate ?? related.createdAt } : null,
+      contingency: d.contingency,
     };
   }
 
@@ -457,6 +459,126 @@ export class EInvoicingService {
 
   async enqueueSend(documentId: string, delay = 0) {
     await this.queues.add(QUEUES.einvoicing, 'send', { merchantId: requireMerchantId(), documentId }, { attempts: MAX_SEND_ATTEMPTS, backoff: { type: 'exponential', delay: 15_000 }, delay, jobId: `send-${documentId}-${Date.now()}` });
+  }
+
+  // ───────────── Punto de venta: documento equivalente POS y factura de mostrador ─────────────
+
+  /**
+   * ¿El comercio puede emitir este tipo de documento desde el POS? `enabled` = tiene facturación
+   * electrónica en el plan y un perfil fiscal; `issues` = lo que falta para emitir (resolución, etc.).
+   */
+  async posReadiness(type: 'POS' | 'INVOICE') {
+    if (!(await this.settings.hasPlan())) return { enabled: false, ready: false, issues: ['Tu plan no incluye facturación electrónica.'] };
+    const profile = await this.settings.profile();
+    const resolutions = await this.prisma.db.numberingResolution.findMany({ where: { active: true } });
+    const issues = this.settings.posReadinessIssues(profile, resolutions, type);
+    return { enabled: !!this.settings.sellerParty(profile), ready: issues.length === 0, issues };
+  }
+
+  /**
+   * Prepara (fuera de la transacción de la venta) el cálculo y las partes del documento. El
+   * documento POS va a consumidor final; la factura usa los datos fiscales del cliente.
+   */
+  async preparePosDocument(p: { type: 'POS' | 'INVOICE'; customerId: string | null; lines: InvoiceLineInput[] }) {
+    const warnings: string[] = [];
+    const profile = await this.settings.profile();
+    const seller = this.settings.sellerParty(profile);
+    if (!seller) conflict('Completa los datos fiscales del comercio', 'EINVOICING_NOT_READY');
+    let customer: PartySnapshot = finalConsumer(null);
+    if (p.type === 'INVOICE') {
+      const party = p.customerId ? await this.settings.customerParty(p.customerId) : null;
+      if (party) customer = party;
+      else warnings.push('El cliente no tiene datos fiscales registrados: la factura se emite a consumidor final (222222222222).');
+      if (customer.idType === 'NIT' && !customer.email) warnings.push('La DIAN exige el correo del adquiriente con NIT: sin correo el documento será rechazado.');
+    }
+    let calc;
+    try {
+      calc = computeInvoice(p.lines);
+    } catch (e) {
+      throw new BadRequestException((e as Error).message);
+    }
+    return { profile, seller: seller!, customer, calc, warnings };
+  }
+
+  /**
+   * Crea el documento DENTRO de la transacción de la venta (numeración con bloqueo de fila, sin
+   * huecos). En contingencia (venta offline) la fecha de emisión es la de la venta.
+   */
+  async insertPosDocument(
+    tx: Tx,
+    prep: Awaited<ReturnType<EInvoicingService['preparePosDocument']>>,
+    p: { type: 'POS' | 'INVOICE'; orderId: string; customerId: string | null; issueDate: Date; contingency: boolean; idempotencyKey: string; paymentMeans: string; notes?: string | null },
+  ) {
+    const num = await this.nextNumber(tx, p.type);
+    const { calc, profile } = prep;
+    const created = await tx.electronicDocument.create({
+      data: {
+        type: p.type,
+        status: 'QUEUED',
+        environment: profile?.environment ?? 'HABILITACION',
+        prefix: num.prefix,
+        number: num.number,
+        fullNumber: num.fullNumber,
+        resolutionId: num.resolutionId,
+        resolution: num.snapshot as never,
+        issueDate: p.issueDate,
+        customerId: p.type === 'INVOICE' ? p.customerId : null,
+        customer: prep.customer as never,
+        seller: prep.seller as never,
+        lines: calc.lines as never,
+        taxSubtotals: calc.taxSubtotals as never,
+        withholdings: [] as never,
+        lineExtension: BigInt(calc.lineExtension),
+        taxExclusive: BigInt(calc.taxExclusive),
+        taxTotal: BigInt(calc.taxTotal),
+        ivaTotal: BigInt(calc.ivaTotal),
+        incTotal: BigInt(calc.incTotal),
+        payable: BigInt(calc.payable),
+        withholdingTotal: BigInt(0),
+        paymentMeans: p.paymentMeans,
+        notes: p.notes ?? null,
+        orderIds: [p.orderId],
+        contingency: p.contingency,
+        providerName: this.settings.providers.for(profile).name,
+        retainUntil: this.retainUntil(profile, p.issueDate),
+        idempotencyKey: p.idempotencyKey,
+        createdById: ctx().userId ?? null,
+      } as never,
+    });
+    const label = p.type === 'POS' ? 'Documento equivalente POS' : 'Factura';
+    await this.event(tx, created.id, null, 'QUEUED', 'USER', p.contingency ? 'CONTINGENCIA' : null, `${label} ${num.fullNumber} emitido desde el punto de venta${p.contingency ? ' en contingencia (venta sin conexión)' : ''}`);
+    await this.audit.log(`einvoicing.pos.emit`, 'ElectronicDocument', created.id, null, { type: p.type, fullNumber: num.fullNumber, payable: calc.payable, orderId: p.orderId, contingency: p.contingency }, tx);
+    return created;
+  }
+
+  /** Vista mínima para el POS (tirilla y respuesta de la venta). */
+  async posDocumentView(id: string | null) {
+    if (!id) return null;
+    const d = await this.prisma.db.electronicDocument.findFirst({ where: { id } });
+    if (!d) return null;
+    return {
+      id: d.id,
+      type: d.type,
+      typeLabel: DOCUMENT_TYPES[d.type as EDocumentType]?.label ?? d.type,
+      status: d.status,
+      statusLabel: EDOC_STATUS_LABELS[d.status as EDocStatus] ?? d.status,
+      fullNumber: d.fullNumber,
+      cufe: d.cufe,
+      qrData: d.qrData,
+      contingency: d.contingency,
+      environment: d.environment,
+      issueDate: d.issueDate,
+      resolution: d.resolution as unknown as ResolutionSnapshot | null,
+      customer: { name: (d.customer as unknown as PartySnapshot).name, idType: (d.customer as unknown as PartySnapshot).idType, idNumber: (d.customer as unknown as PartySnapshot).idNumber },
+      lastErrorMessage: d.lastErrorMessage,
+    };
+  }
+
+  /** Estado actual del documento (para la anulación de una venta POS). */
+  async documentStatus(id: string) {
+    const d = await this.prisma.db.electronicDocument.findFirst({ where: { id }, select: { id: true, status: true, type: true, fullNumber: true } });
+    if (!d) throw new NotFoundException('Documento no encontrado');
+    return d;
   }
 
   // ───────────── Consulta ─────────────

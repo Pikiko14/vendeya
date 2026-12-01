@@ -80,6 +80,8 @@ export class UsersService {
 
   async invite(dto: InviteDto) {
     this.assertCanGrant(dto.role);
+    // El cajero opera cajas de sedes concretas: debe tener al menos una sede asignada.
+    if (dto.role === 'CASHIER' && !dto.locationIds?.length) throw new BadRequestException('Asigna al menos una sede al cajero');
     await this.plans.assertLimit('users');
     const merchantId = requireMerchantId();
     const existing = await this.prisma.system.user.findUnique({ where: { email: dto.email }, select: { id: true } });
@@ -124,6 +126,7 @@ export class UsersService {
     if (m.role === 'OWNER' && ctx().role !== 'OWNER') throw new ForbiddenException('No puedes modificar al propietario');
     if (m.role === 'OWNER' && dto.role && dto.role !== 'OWNER') await this.assertAnotherOwner(m.userId);
     const locationIds = dto.locationIds ? await this.validLocations(dto.locationIds) : undefined;
+    if ((dto.role ?? m.role) === 'CASHIER' && !(locationIds ?? m.locationIds).length) throw new BadRequestException('Asigna al menos una sede al cajero');
     const updated = await this.prisma.db.membership.update({
       where: { id },
       data: { role: dto.role, allLocations: dto.allLocations, locationIds },

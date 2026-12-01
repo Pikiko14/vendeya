@@ -22,6 +22,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let code = 'INTERNAL_ERROR';
     /** Errores estructurados por línea (p. ej. CSS personalizado): solo 4xx y con forma fija. */
     let errors: Array<{ line: number; column: number; message: string }> | undefined;
+    /** Datos estructurados de errores de negocio 4xx (p. ej. líneas con precio cambiado en el POS). */
+    let details: Record<string, unknown> | undefined;
 
     if (exception instanceof ThrottlerException) {
       status = 429;
@@ -35,6 +37,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
         const b = body as { message?: string | string[]; code?: string; errors?: unknown };
         message = b.message ?? exception.message;
         code = b.code ?? HttpStatus[status] ?? 'ERROR';
+        const d = (body as { details?: unknown }).details;
+        if (status < 500 && d && typeof d === 'object' && !Array.isArray(d)) details = d as Record<string, unknown>;
         if (status < 500 && Array.isArray(b.errors)) {
           errors = b.errors.slice(0, 50).flatMap((e) => {
             const x = e as { line?: unknown; column?: unknown; message?: unknown };
@@ -71,6 +75,6 @@ export class AllExceptionsFilter implements ExceptionFilter {
       this.logger.error({ requestId, path: req?.route?.path ?? req?.path, err: err?.name, msg: err?.message?.slice(0, 300) });
     }
 
-    res.status(status).json({ statusCode: status, code, message, ...(errors?.length ? { errors } : {}), requestId });
+    res.status(status).json({ statusCode: status, code, message, ...(errors?.length ? { errors } : {}), ...(details ? { details } : {}), requestId });
   }
 }

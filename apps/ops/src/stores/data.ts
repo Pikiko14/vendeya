@@ -187,6 +187,8 @@ export const useDataStore = defineStore('data', () => {
     if (refreshing.value) return;
     const auth = useAuthStore();
     if (!auth.isAuthenticated) return;
+    // El cajero usa el catálogo propio del POS (por sede); no descarga el de preventa/bodega.
+    if (!auth.isSeller && !auth.isWarehouse) return;
     refreshing.value = true;
     lastError.value = null;
     try {

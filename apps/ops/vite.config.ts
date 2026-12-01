@@ -19,16 +19,18 @@ export default defineConfig({
         id: '/ops/',
         name: 'VendeYa Ops',
         short_name: 'VendeYa Ops',
-        description: 'Preventa en ruta y bodega de VendeYa, también sin conexión.',
+        description: 'Preventa en ruta, bodega y punto de venta de VendeYa, también sin conexión.',
         lang: 'es-CO',
         dir: 'ltr',
         start_url: '/ops/',
         scope: '/ops/',
         display: 'standalone',
-        orientation: 'portrait',
+        // 'any': el POS se usa en tabletas y equipos de caja en horizontal.
+        orientation: 'any',
         theme_color: '#4f46e5',
         background_color: '#0b0d14',
         categories: ['business', 'productivity'],
+        shortcuts: [{ name: 'Punto de venta', short_name: 'POS', url: '/ops/pos', icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }] }],
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
@@ -37,8 +39,11 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // App shell precacheado; la API NUNCA se cachea en el service worker (datos en IndexedDB).
+        // App shell precacheado (incluye los chunks diferidos del POS y de `qrcode`, para que
+        // /ops/pos abra sin conexión tras la primera visita). La API NUNCA se cachea en el service
+        // worker: los datos viven en IndexedDB.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         navigateFallback: '/ops/index.html',
         navigateFallbackAllowlist: [/^\/ops\//],
         navigateFallbackDenylist: [/^\/api\//],

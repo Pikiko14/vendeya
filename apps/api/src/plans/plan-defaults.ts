@@ -60,7 +60,7 @@ export const PLAN_DEFAULTS: PlanDefault[] = [
     maxWhatsappNumbers: 1,
     campaignRecipientsMonthly: 2000,
     aiCreditsMonthly: 0,
-    features: ['bot', 'whatsappCloud', 'multiAgent', 'campaigns', 'transfers', 'stockCounts', 'onlinePayments', 'customDomain', 'eInvoicing', 'customCss'],
+    features: ['bot', 'whatsappCloud', 'multiAgent', 'campaigns', 'transfers', 'stockCounts', 'onlinePayments', 'customDomain', 'eInvoicing', 'customCss', 'pos'],
     sortOrder: 3,
   },
   {
@@ -91,6 +91,7 @@ export const PLAN_DEFAULTS: PlanDefault[] = [
       'unlimitedPriceLists',
       'eInvoicing',
       'customCss',
+      'pos',
     ],
     sortOrder: 4,
   },

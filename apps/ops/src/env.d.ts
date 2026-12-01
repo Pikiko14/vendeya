@@ -12,5 +12,7 @@ declare module 'vue-router' {
     title?: string;
     /** Oculta la barra inferior (pantallas de flujo como tomar pedido). */
     hideNav?: boolean;
+    /** Pantalla completa sin encabezado ni barra (punto de venta). */
+    fullscreen?: boolean;
   }
 }

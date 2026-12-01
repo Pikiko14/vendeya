@@ -47,7 +47,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit {
         where: { userId: p.sub, merchantId: p.mid, active: true },
         select: { role: true, allLocations: true, locationIds: true },
       });
-      if (!m || m.role === 'WAREHOUSE') throw new Error('sin acceso');
+      if (!m || m.role === 'WAREHOUSE' || m.role === 'CASHIER') throw new Error('sin acceso');
       const all = m.allLocations || m.role === 'OWNER' || m.role === 'ADMIN' || m.role === 'ACCOUNTANT';
       const rooms = [`u:${p.sub}`, `m:${p.mid}:any`, ...(all ? [`m:${p.mid}:all`] : m.locationIds.map((l) => `m:${p.mid}:loc:${l}`))];
       await socket.join(rooms);

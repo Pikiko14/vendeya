@@ -142,6 +142,15 @@ export const CHANNEL_LABELS: Record<OrderChannel, string> = {
   CHAT: 'Chat',
 };
 
+/** Canales que aún no están en ORDER_CHANNELS (p. ej. las ventas del punto de venta). */
+const EXTRA_CHANNEL_LABELS: Record<string, string> = { POS: 'Mostrador (POS)' };
+
+/** Etiqueta del canal de un pedido; tolera canales nuevos que el panel aún no conoce. */
+export function channelLabel(channel: string | null | undefined): string {
+  if (!channel) return 'Sin canal';
+  return (CHANNEL_LABELS as Record<string, string>)[channel] ?? EXTRA_CHANNEL_LABELS[channel] ?? channel.charAt(0) + channel.slice(1).toLowerCase().replace(/_/g, ' ');
+}
+
 export const PAYMENT_STATUS_LABELS: Record<string, string> = {
   UNPAID: 'Sin pagar',
   PARTIAL: 'Pago parcial',
