@@ -37,6 +37,10 @@ app.{$DOMAIN} {
 	handle /api/* {
 		reverse_proxy api:3000
 	}
+	# Las tiendas viven en el dominio base: enlaces viejos a app.DOMINIO/t/... se redirigen.
+	handle /t/* {
+		redir https://{$DOMAIN}{uri} permanent
+	}
 	handle_path /ops/* {
 		root * /srv/ops
 		import static_spa

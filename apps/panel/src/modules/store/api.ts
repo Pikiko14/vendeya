@@ -81,7 +81,11 @@ export const storeApi = {
  * necesita VITE_STOREFRONT_URL (p. ej. http://localhost:3001).
  */
 export const STOREFRONT_URL =
-  (import.meta.env.VITE_STOREFRONT_URL as string | undefined) || window.location.origin;
+  (import.meta.env.VITE_STOREFRONT_URL as string | undefined) ||
+  // Producción: el panel vive en app.DOMINIO y el catálogo en DOMINIO.
+  (window.location.hostname.startsWith('app.')
+    ? `${window.location.protocol}//${window.location.host.slice('app.'.length)}`
+    : window.location.origin);
 
 /** Familias de distribución de productos (control avanzado). */
 export const TEMPLATE_INFO = {
