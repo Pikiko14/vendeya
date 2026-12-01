@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProductsService } from './products.service';
 import { ProductDto } from './products.dto';
 import { detectType } from '../storage/images';
+import { stripXlsxComments } from './xlsx-sanitize';
 
 const HEADERS = ['Nombre', 'Categoría', 'Marca', 'Descripción', 'SKU', 'Código de barras', 'Atributos', 'Precio', 'Precio oferta', 'Costo', 'IVA', 'Etiquetas', 'Estado'];
 
@@ -91,11 +92,17 @@ export class ImportExportService {
     if (!(file[0] === 0x50 && file[1] === 0x4b && file[2] === 0x03 && file[3] === 0x04) || detectType(file)) {
       throw new BadRequestException('El archivo debe ser Excel (.xlsx)');
     }
-    const wb = new ExcelJS.Workbook();
+    let wb = new ExcelJS.Workbook();
     try {
       await wb.xlsx.load(file as unknown as ArrayBuffer);
     } catch {
-      throw new BadRequestException('No pudimos leer el archivo Excel');
+      // Reintento sin notas de celda (ExcelJS falla con algunos comentarios). Ver xlsx-sanitize.ts.
+      try {
+        wb = new ExcelJS.Workbook();
+        await wb.xlsx.load((await stripXlsxComments(file)) as unknown as ArrayBuffer);
+      } catch {
+        throw new BadRequestException('No pudimos leer el archivo Excel');
+      }
     }
     const ws = wb.worksheets[0];
     if (!ws) throw new BadRequestException('El archivo no tiene hojas');
