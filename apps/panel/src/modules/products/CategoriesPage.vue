@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CornerDownRight, FolderTree, Pencil, Plus, Trash2 } from 'lucide-vue-next';
+import { CornerDownRight, FolderTree, ImagePlus, Pencil, Plus, Trash2 } from 'lucide-vue-next';
 import { computed, onMounted, ref } from 'vue';
 import PageHeader from '@/components/PageHeader.vue';
 import Button from '@/components/ui/Button.vue';
@@ -14,10 +14,12 @@ import { confirm } from '@/composables/useConfirm';
 import { notifyError } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth';
 import { toast } from '@/stores/toast';
-import { categoriesApi, flattenCategories, type Category } from './api';
+import { CATEGORY_EDITOR_ROLES, categoriesApi, flattenCategories, type Category, type CategoryImage } from './api';
+import CategoryImageDialog from './CategoryImageDialog.vue';
+import CategoryThumb from './CategoryThumb.vue';
 
 const auth = useAuthStore();
-const canEdit = computed(() => auth.hasRole('OWNER', 'ADMIN', 'WAREHOUSE'));
+const canEdit = computed(() => auth.hasRole(...CATEGORY_EDITOR_ROLES));
 const tree = ref<Category[]>([]);
 const loading = ref(true);
 const dialog = ref(false);
@@ -79,6 +81,34 @@ async function save() {
   }
 }
 
+// ── Imagen de la categoría ──
+const imageDialog = ref(false);
+const imageFor = ref<Category | null>(null);
+function openImage(c: Category) {
+  imageFor.value = c;
+  imageDialog.value = true;
+}
+/** Actualiza la categoría en el árbol sin recargar todo. */
+function patchImage(id: string, img: CategoryImage | null) {
+  const walk = (list: Category[]): boolean =>
+    list.some((c) => {
+      if (c.id !== id) return walk(c.children);
+      c.imageUrl = img?.imageUrl ?? null;
+      c.imageThumbUrl = img?.imageThumbUrl ?? null;
+      c.imageBlur = img?.imageBlur ?? null;
+      return true;
+    });
+  walk(tree.value);
+}
+function onImageSaved(img: CategoryImage) {
+  if (imageFor.value) patchImage(imageFor.value.id, img);
+  toast.success('Imagen de la categoría actualizada');
+}
+function onImageRemoved() {
+  if (imageFor.value) patchImage(imageFor.value.id, null);
+  toast.success('Imagen quitada');
+}
+
 async function remove(c: Category) {
   const n = c._count.products;
   const ok = await confirm({
@@ -100,7 +130,7 @@ async function remove(c: Category) {
 
 <template>
   <div class="page-container max-w-3xl">
-    <PageHeader title="Categorías" description="Organiza tu catálogo. Puedes anidar subcategorías (Ropa › Camisetas)." :back="{ name: 'products' }" back-label="Productos">
+    <PageHeader title="Categorías" description="Organiza tu catálogo. Puedes anidar subcategorías (Ropa › Camisetas) y ponerle una imagen a cada una." :back="{ name: 'products' }" back-label="Productos">
       <template v-if="canEdit" #actions><Button @click="open()"><Plus class="h-4 w-4" /> Nueva categoría</Button></template>
     </PageHeader>
     <Card :padded="false">
@@ -111,16 +141,20 @@ async function remove(c: Category) {
       <ul v-else class="divide-y divide-border">
         <li v-for="{ c, depth } in flat" :key="c.id" class="group flex items-center gap-2 px-5 py-2.5" :style="{ paddingLeft: `${1.25 + depth * 1.5}rem` }">
           <CornerDownRight v-if="depth" class="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+          <CategoryThumb :category="c" :can-edit="canEdit" @edit="openImage(c)" />
           <span class="flex-1 truncate text-sm font-medium text-fg">{{ c.name }}</span>
           <span class="text-xs tabular-nums text-fg-muted">{{ c._count.products }} producto(s)</span>
           <template v-if="canEdit">
             <Button variant="ghost" size="icon-sm" :aria-label="`Agregar subcategoría a ${c.name}`" @click="open(undefined, c.id)"><Plus class="h-4 w-4" /></Button>
+            <Button variant="ghost" size="icon-sm" :aria-label="`Imagen de ${c.name}`" title="Imagen" @click="openImage(c)"><ImagePlus class="h-4 w-4" /></Button>
             <Button variant="ghost" size="icon-sm" :aria-label="`Editar ${c.name}`" @click="open(c)"><Pencil class="h-4 w-4" /></Button>
             <Button v-if="auth.hasRole('OWNER', 'ADMIN')" variant="ghost" size="icon-sm" :aria-label="`Eliminar ${c.name}`" @click="remove(c)"><Trash2 class="h-4 w-4" /></Button>
           </template>
         </li>
       </ul>
     </Card>
+
+    <CategoryImageDialog v-if="canEdit" v-model:open="imageDialog" :category="imageFor" @saved="onImageSaved" @removed="onImageRemoved" />
 
     <Dialog v-model:open="dialog" :title="editing ? 'Editar categoría' : 'Nueva categoría'" size="sm">
       <form id="cat-form" class="space-y-4" @submit.prevent="save">

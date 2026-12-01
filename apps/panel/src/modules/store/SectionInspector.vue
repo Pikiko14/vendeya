@@ -8,8 +8,9 @@ import {
   type SectionStyle,
   type ThemeTokens,
 } from '@vendeya/shared';
-import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, RotateCcw, Sparkles, Trash2, Wand2 } from 'lucide-vue-next';
-import { computed, ref } from 'vue';
+import { ArrowDown, ArrowUp, Copy, ExternalLink, Eye, EyeOff, RotateCcw, Sparkles, Trash2, Wand2 } from 'lucide-vue-next';
+import { routerKey } from 'vue-router';
+import { computed, inject, ref } from 'vue';
 import Alert from '@/components/ui/Alert.vue';
 import Button from '@/components/ui/Button.vue';
 import FormField from '@/components/ui/FormField.vue';
@@ -18,7 +19,17 @@ import Switch from '@/components/ui/Switch.vue';
 import Tabs from '@/components/ui/Tabs.vue';
 import Textarea from '@/components/ui/Textarea.vue';
 import { cn } from '@/lib/utils';
-import { BACKGROUND_LABELS, SECTION_LABELS, VARIANT_DESCRIPTIONS, VARIANT_LABELS, type EditableSection, type SectionVariantName } from './api';
+import {
+  BACKGROUND_LABELS,
+  CATEGORY_SHAPE_LABELS,
+  categoryDisplayOf,
+  SECTION_LABELS,
+  setCategoryDisplay,
+  VARIANT_DESCRIPTIONS,
+  VARIANT_LABELS,
+  type EditableSection,
+  type SectionVariantName,
+} from './api';
 import BannerEditor from './BannerEditor.vue';
 import ButtonsEditor from './ButtonsEditor.vue';
 import ColorInput from './ColorInput.vue';
@@ -95,6 +106,18 @@ function applyImageOnly() {
   s.value.hero = { ...(s.value.hero ?? {}), hideText: true };
   suggestImageOnly.value = false;
 }
+// Categorías: imágenes y forma.
+const catDisplay = computed(() => categoryDisplayOf(s.value));
+const catShapes = Object.entries(CATEGORY_SHAPE_LABELS) as [keyof typeof CATEGORY_SHAPE_LABELS, string][];
+const router = inject(routerKey, null);
+/** Enlace a Productos › Categorías en otra pestaña (el editor sigue abierto con el autoguardado). */
+const categoriesHref = computed(() => {
+  try {
+    return router?.resolve({ name: 'categories' }).href ?? '/productos/categorias';
+  } catch {
+    return '/productos/categorias';
+  }
+});
 const endsAtLocal = computed(() => (s.value.endsAt ? new Date(new Date(s.value.endsAt).getTime() - 5 * 3_600_000).toISOString().slice(0, 16) : ''));
 function setEndsAt(v: string | number | null | undefined) {
   if (v) s.value.endsAt = new Date(`${v}:00-05:00`).toISOString();
@@ -227,6 +250,38 @@ const errorList = computed(() => Object.entries(props.errors));
           <p class="text-xs text-fg-muted">Con los botones nuevos eliges ícono, acción (WhatsApp, enlace, categoría…) y estilo.</p>
         </div>
         <ButtonsEditor v-else v-model="s.buttons" :categories="categories" :errors="sub('buttons')" />
+      </section>
+
+      <section v-if="has('categories')" class="space-y-3 rounded-lg border border-border p-3" data-field="categoryDisplay">
+        <h3 class="text-[13px] font-medium text-fg">Imágenes de las categorías</h3>
+        <Switch
+          :id="fid('cat-img')"
+          :model-value="catDisplay.showImages"
+          label="Mostrar imágenes de las categorías"
+          description="Las categorías sin imagen muestran sus iniciales."
+          @update:model-value="(v: boolean) => setCategoryDisplay(s, 'showImages', v)"
+        />
+        <fieldset v-if="catDisplay.showImages">
+          <legend class="mb-1.5 text-xs font-medium text-fg">Forma</legend>
+          <div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Forma de las imágenes de categoría">
+            <button
+              v-for="[shape, label] in catShapes"
+              :key="shape"
+              type="button"
+              role="radio"
+              :aria-checked="catDisplay.shape === shape"
+              :class="cn('inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors', catDisplay.shape === shape ? 'border-primary bg-primary/10 text-primary' : 'border-border text-fg-muted hover:bg-muted')"
+              @click="setCategoryDisplay(s, 'shape', shape)"
+            >
+              <span aria-hidden="true" :class="cn('inline-block h-3 w-3 border border-current', shape === 'circle' ? 'rounded-full' : shape === 'square' ? 'rounded-[2px]' : 'h-3.5 w-2.5 rounded-[3px]')" />{{ label }}
+            </button>
+          </div>
+        </fieldset>
+        <p class="text-xs text-fg-muted">
+          Sube o cambia las imágenes en
+          <a :href="categoriesHref" target="_blank" rel="noopener" class="inline-flex items-center gap-0.5 font-medium text-primary hover:underline">Productos › Categorías<ExternalLink class="h-3 w-3" aria-hidden="true" /></a>.
+        </p>
+        <p v-if="errors.categoryDisplay || errors['categoryDisplay.shape']" class="text-xs text-danger" role="alert">{{ errors.categoryDisplay || errors['categoryDisplay.shape'] }}</p>
       </section>
 
       <section v-if="hasItems" class="space-y-2">

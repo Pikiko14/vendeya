@@ -79,6 +79,8 @@ const nameClass = computed(() => {
 const menuBtnClass = computed(() => (navRow.value ? 'md:hidden' : 'lg:hidden'));
 const linkClass = (slug: string) => navLinkClass(cfg.value.navStyle, cfg.value.navUppercase, isCurrent(slug));
 const barInRow = computed(() => cfg.value.search === 'bar' && layout.value !== 'centered');
+/** Menú con avatares solo si alguna categoría del menú tiene imagen (las demás, iniciales en la misma caja). */
+const navImages = computed(() => anyCategoryImage(navCategories.value));
 </script>
 
 <template>
@@ -155,7 +157,14 @@ const barInRow = computed(() => cfg.value.search === 'bar' && layout.value !== '
           aria-label="Categorías"
           :data-vy-field="pf('nav')"
         >
-          <NuxtLink v-for="c in navCategories" :key="c.id" :to="to(`/c/${c.slug}`)" class="whitespace-nowrap" :class="linkClass(c.slug)" :aria-current="isCurrent(c.slug) ? 'page' : undefined">{{ c.name }}</NuxtLink>
+          <NuxtLink v-for="c in navCategories" :key="c.id" :to="to(`/c/${c.slug}`)" class="whitespace-nowrap" :class="linkClass(c.slug)" :aria-current="isCurrent(c.slug) ? 'page' : undefined">
+            <CategoryThumb
+              v-if="navImages"
+              :category="c"
+              sizes="24px"
+              class="mr-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-soft text-[9px] font-bold text-primary-text"
+            ><span aria-hidden="true">{{ initials(c.name) }}</span></CategoryThumb>{{ c.name }}
+          </NuxtLink>
         </nav>
 
         <!-- Barra de búsqueda en la fila (escritorio) -->
@@ -236,7 +245,14 @@ const barInRow = computed(() => cfg.value.search === 'bar' && layout.value !== '
       <nav v-if="hasNav && navRow" class="hidden border-t border-line/60 md:block" aria-label="Categorías" :data-vy-field="pf('nav')">
         <ul class="wrap no-scrollbar flex h-11 items-center gap-1 overflow-x-auto" :class="layout === 'centered' && 'justify-center gap-4'">
           <li v-for="c in navCategories" :key="c.id">
-            <NuxtLink :to="to(`/c/${c.slug}`)" class="whitespace-nowrap" :class="linkClass(c.slug)" :aria-current="isCurrent(c.slug) ? 'page' : undefined">{{ c.name }}</NuxtLink>
+            <NuxtLink :to="to(`/c/${c.slug}`)" class="whitespace-nowrap" :class="linkClass(c.slug)" :aria-current="isCurrent(c.slug) ? 'page' : undefined">
+              <CategoryThumb
+                v-if="navImages"
+                :category="c"
+                sizes="24px"
+                class="mr-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-soft text-[9px] font-bold text-primary-text"
+              ><span aria-hidden="true">{{ initials(c.name) }}</span></CategoryThumb>{{ c.name }}
+            </NuxtLink>
           </li>
         </ul>
       </nav>
@@ -248,11 +264,18 @@ const barInRow = computed(() => cfg.value.search === 'bar' && layout.value !== '
           <li v-for="c in navCategories" :key="c.id">
             <NuxtLink
               :to="to(`/c/${c.slug}`)"
-              class="flex min-h-[48px] items-center rounded-theme px-3 font-heading text-lg font-semibold transition hover:bg-surface"
-              :class="isCurrent(c.slug) && 'bg-primary-soft text-primary-text'"
+              class="flex min-h-[48px] items-center rounded-theme font-heading text-lg font-semibold transition hover:bg-surface"
+              :class="[isCurrent(c.slug) && 'bg-primary-soft text-primary-text', navImages ? 'px-2 py-1' : 'px-3']"
               :aria-current="isCurrent(c.slug) ? 'page' : undefined"
               @click="menuOpen = false"
-            >{{ c.name }}</NuxtLink>
+            >
+              <CategoryThumb
+                v-if="navImages"
+                :category="c"
+                sizes="40px"
+                class="mr-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary-text"
+              ><span aria-hidden="true">{{ initials(c.name) }}</span></CategoryThumb>{{ c.name }}
+            </NuxtLink>
           </li>
         </ul>
       </nav>

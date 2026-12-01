@@ -1,5 +1,5 @@
 import type { ProductStatus, SaleChannel, TaxCode } from '@vendeya/shared';
-import { http } from '@/lib/api';
+import { api, http } from '@/lib/api';
 import { uploadFile } from '@/lib/download';
 import type { Paged } from '@/lib/types';
 
@@ -104,9 +104,22 @@ export interface Category {
   slug: string;
   parentId: string | null;
   sortOrder: number;
+  /** Imagen opcional (URL firmada), miniatura cuadrada de 480 px y desenfoque mínimo (data URL). */
+  imageUrl?: string | null;
+  imageThumbUrl?: string | null;
+  imageBlur?: string | null;
   _count: { products: number };
   children: Category[];
 }
+
+export interface CategoryImage {
+  imageUrl: string | null;
+  imageThumbUrl: string | null;
+  imageBlur: string | null;
+}
+
+/** Roles que pueden crear, editar y cambiar la imagen de las categorías (igual que el API). */
+export const CATEGORY_EDITOR_ROLES = ['OWNER', 'ADMIN', 'WAREHOUSE'] as const;
 
 export interface PriceList {
   id: string;
@@ -157,6 +170,20 @@ export const categoriesApi = {
   create: (body: { name: string; parentId?: string | null; sortOrder?: number }) => http.post<Category>('/categories', body),
   update: (id: string, body: { name: string; parentId?: string | null; sortOrder?: number }) => http.patch<Category>(`/categories/${id}`, body),
   remove: (id: string) => http.delete(`/categories/${id}`),
+  /** Sube la imagen (ya recortada) como multipart `file`, informando el progreso (0–100). */
+  uploadImage: async (id: string, file: Blob, onProgress?: (pct: number) => void) => {
+    const fd = new FormData();
+    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/jpeg' ? 'jpg' : 'webp';
+    fd.append('file', file, `categoria.${ext}`);
+    const r = await api.post<CategoryImage>(`/categories/${id}/image`, fd, {
+      timeout: 120_000,
+      onUploadProgress: (e) => {
+        if (onProgress && e.total) onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+      },
+    });
+    return r.data;
+  },
+  removeImage: (id: string) => http.delete(`/categories/${id}/image`),
 };
 
 export const priceListsApi = {

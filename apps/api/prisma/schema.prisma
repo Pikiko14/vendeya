@@ -301,6 +301,10 @@ model Category {
   name       String
   slug       String
   sortOrder  Int        @default(0)
+  /// Imagen opcional (WebP 800 px), miniatura cuadrada (480 px) y blur para carga progresiva.
+  imageKey      String?
+  imageThumbKey String?
+  imageBlur     String?
   createdAt  DateTime   @default(now())
   deletedAt  DateTime?
   parent     Category?  @relation("CategoryTree", fields: [parentId], references: [id])

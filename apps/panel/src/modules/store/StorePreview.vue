@@ -4,7 +4,7 @@ import { derivePalette, formatCOP, sectionVariant, type Palette, type ThemeToken
 import { ChevronDown, Clock, CreditCard, ImageIcon, MapPin, Menu, MessageCircle, Minus, Plus, Quote, Search, ShoppingBag, Star, Truck } from 'lucide-vue-next';
 import { computed } from 'vue';
 import { initials } from '@/lib/utils';
-import { fontStack, type EditableSection } from './api';
+import { categoryDisplayOf, fontStack, type EditableSection } from './api';
 import { BENEFIT_ICON_COMPONENTS, buttonCss, cardCss, headingCss, paletteFor, RATIO_CLASS } from './look';
 import { resolveHeader, surfaceCss } from './navbar';
 import PatternBg from './PatternBg.vue';
@@ -46,6 +46,8 @@ const categories = computed(() => {
   const c = [...new Set(sample.value.map((x) => x.category).filter(Boolean))] as string[];
   return (c.length >= 3 ? c : ['Novedades', 'Básicos', 'Ofertas', 'Accesorios']).slice(0, 4);
 });
+/** Categorías con imagen (vista aproximada: sin las fotos reales, un marcador en la forma elegida). */
+const catShape = (s: EditableSection) => (categoryDisplayOf(s).showImages ? categoryDisplayOf(s).shape : null);
 const visible = computed(() => props.sections.filter((s) => s.enabled));
 
 const pal = (s: EditableSection): Palette => paletteFor(p.value, s.background);
@@ -306,7 +308,18 @@ const heroMin = computed(() => (phone.value ? '200px' : '260px'));
             <div :class="s.title && !['banner', 'whatsapp', 'offers', 'benefits'].includes(s.type) ? 'mt-2.5' : ''">
               <!-- Categorías -->
               <div v-if="s.type === 'categories'">
-                <div v-if="v(s) === 'chips'" class="flex gap-2 scrollbar-none overflow-x-auto">
+                <div v-if="catShape(s) === 'card'" class="grid gap-2" :class="phone ? 'grid-cols-2' : 'grid-cols-4'" data-preview="category-cards">
+                  <span v-for="c in categories" :key="c" class="flex flex-col overflow-hidden text-xs font-semibold" :style="{ ...card(pal(s)), background: pal(s).surface }">
+                    <span class="flex aspect-square items-center justify-center" :style="{ background: pal(s).primarySoft, color: pal(s).primaryText }"><ImageIcon class="h-5 w-5 opacity-60" /></span>
+                    <span class="p-2">{{ c }}</span>
+                  </span>
+                </div>
+                <div v-else-if="catShape(s)" class="flex gap-3 scrollbar-none overflow-x-auto" :data-preview="`category-${catShape(s)}`">
+                  <span v-for="c in categories" :key="c" class="flex w-16 shrink-0 flex-col items-center gap-1 text-center text-[11px]">
+                    <span class="flex h-14 w-14 items-center justify-center" :style="{ background: pal(s).primarySoft, color: pal(s).primaryText, borderRadius: catShape(s) === 'circle' ? '999px' : radius }"><ImageIcon class="h-4 w-4 opacity-60" /></span>{{ c }}
+                  </span>
+                </div>
+                <div v-else-if="v(s) === 'chips'" class="flex gap-2 scrollbar-none overflow-x-auto">
                   <span v-for="(c, i) in ['Todo', ...categories]" :key="c" class="whitespace-nowrap px-3 py-1.5 text-xs font-medium" :style="i === 0 ? { ...btn(pal(s)), borderRadius: '999px' } : { borderRadius: '999px', border: `1px solid ${pal(s).border}` }">{{ c }}</span>
                 </div>
                 <div v-else-if="v(s) === 'marquee'" class="flex gap-2 overflow-hidden whitespace-nowrap">

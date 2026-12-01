@@ -162,3 +162,11 @@ describe('banner de imagen y opciones del hero', () => {
     expect(ok({ style: { bgMediaKey: 'url(x)' } })).toBe(false);
   });
 });
+
+describe('categorías con imagen', () => {
+  it('opciones de visualización validadas', () => {
+    expect(storeSectionSchema.safeParse({ id: 'categories', type: 'categories', categoryDisplay: { showImages: true, shape: 'card' } }).success).toBe(true);
+    expect(storeSectionSchema.safeParse({ id: 'categories', type: 'categories', categoryDisplay: { shape: 'hexagon' } }).success).toBe(false);
+    expect(storeSectionSchema.safeParse({ id: 'categories', type: 'categories', categoryDisplay: { showImages: true, url: 'x' } }).success).toBe(false);
+  });
+});

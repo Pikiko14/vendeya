@@ -41,6 +41,10 @@ export interface StoreCategory {
   name: string;
   slug: string;
   parentId: string | null;
+  /** Imagen opcional (firmada): WebP hasta 800 px, miniatura cuadrada de 480 px y blur diminuto. null = sin imagen. */
+  imageUrl?: string | null;
+  imageThumbUrl?: string | null;
+  imageBlur?: string | null;
 }
 
 export interface DeliveryZone {

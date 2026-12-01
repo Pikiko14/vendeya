@@ -1,4 +1,5 @@
 import {
+  CATEGORY_SHAPES,
   DEFAULT_SECTIONS,
   GLOBAL_TEXTS,
   SECTION_TEXTS,
@@ -12,6 +13,7 @@ import {
   type BannerOptions,
   type BannerSlide,
   type BenefitIcon,
+  type CategoryDisplay,
   type ComponentStyle,
   type HeroOptions,
   type SectionButton,
@@ -449,6 +451,19 @@ export function cleanSlide(b: EditableSlide): BannerSlide {
   return out;
 }
 
+export const CATEGORY_SHAPE_LABELS: Record<CategoryDisplay['shape'], string> = { circle: 'Círculo', square: 'Cuadrado', card: 'Tarjeta' };
+
+/** Sin configurar = igual que la tienda: muestra la imagen de las categorías que la tengan (schema: showImages true). */
+export function categoryDisplayOf(s: Pick<EditableSection, 'categoryDisplay'>): CategoryDisplay {
+  const d = s.categoryDisplay;
+  return { showImages: d?.showImages ?? true, shape: d && (CATEGORY_SHAPES as readonly string[]).includes(d.shape) ? d.shape : 'circle' };
+}
+
+/** Cambia una opción de la sección de categorías (crea el objeto completo para que valide). */
+export function setCategoryDisplay<K extends keyof CategoryDisplay>(s: EditableSection, k: K, v: CategoryDisplay[K]) {
+  s.categoryDisplay = { ...categoryDisplayOf(s), [k]: v };
+}
+
 /** Opciones del hero sin claves vacías ni campos de vista previa. */
 export function cleanHero(h: EditableHero | undefined): HeroOptions | undefined {
   if (!h) return undefined;
@@ -505,6 +520,7 @@ export function cleanSections(sections: EditableSection[], opts: { keepEmptyItem
       const hero = cleanHero(s.hero);
       if (hero) out.hero = hero;
     }
+    if (s.type === 'categories' && s.categoryDisplay) out.categoryDisplay = categoryDisplayOf(s);
     const allowed = Object.keys(SECTION_TEXTS[s.type]);
     const texts = Object.fromEntries(Object.entries(s.texts ?? {}).filter(([k, v]) => allowed.includes(k) && typeof v === 'string' && v.trim() !== '').map(([k, v]) => [k, v.trim()]));
     if (Object.keys(texts).length) out.texts = texts;

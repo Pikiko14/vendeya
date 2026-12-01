@@ -151,6 +151,21 @@ export class ProductsController {
     return this.admin.updateCategory(id, dto);
   }
 
+  @Roles(...EDIT)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('categories/:id/image')
+  @UseInterceptors(FileInterceptor('file', uploadOptions(5 * 1024 * 1024)))
+  setCategoryImage(@Param('id', ParseUUIDPipe) id: string, @UploadedFile() file?: Express.Multer.File) {
+    return this.admin.setCategoryImage(id, file?.buffer);
+  }
+
+  @Roles(...EDIT)
+  @Delete('categories/:id/image')
+  @HttpCode(204)
+  removeCategoryImage(@Param('id', ParseUUIDPipe) id: string) {
+    return this.admin.removeCategoryImage(id);
+  }
+
   @Roles('OWNER', 'ADMIN')
   @Delete('categories/:id')
   @HttpCode(204)

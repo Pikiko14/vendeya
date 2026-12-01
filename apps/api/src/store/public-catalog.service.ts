@@ -83,7 +83,7 @@ export class PublicCatalogService {
           this.prisma.db.category.findMany({
             where: { deletedAt: null, products: { some: { deletedAt: null, status: { in: PUBLIC_STATUSES } } } },
             orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-            select: { id: true, name: true, slug: true, parentId: true },
+            select: { id: true, name: true, slug: true, parentId: true, imageKey: true, imageThumbKey: true, imageBlur: true },
           }),
           this.prisma.db.deliveryZone.findMany({
             where: { deletedAt: null, active: true },
@@ -119,7 +119,15 @@ export class PublicCatalogService {
           copy: parsedPage.copy ?? {},
           // CSS ya saneado y con alcance; solo si el plan lo incluye y está activado.
           customCss: plan.features.includes('customCss') && (page?.customCss as { enabled?: boolean } | null)?.enabled ? String((page?.customCss as { css?: string }).css ?? '') : '',
-          categories,
+          // Imagen de categoría firmada (800 px y cuadrada 480 px); la clave interna nunca sale.
+          categories: await Promise.all(
+            categories.map(async ({ imageKey, imageThumbKey, imageBlur, ...c }) => ({
+              ...c,
+              imageUrl: await this.storage.signedUrl(imageKey),
+              imageThumbUrl: await this.storage.signedUrl(imageThumbKey),
+              imageBlur: imageBlur ?? null,
+            })),
+          ),
           zones,
           locations: locations.map(({ schedules, closures, openOnHolidays: _o, active: _a, ...l }) => ({
             ...l,

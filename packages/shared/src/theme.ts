@@ -439,6 +439,16 @@ export const heroOptionsSchema = z
   .strict();
 export type HeroOptions = z.infer<typeof heroOptionsSchema>;
 
+/** Cómo se muestran las categorías: con su imagen (si la tienen) o solo el nombre, y la forma. */
+export const CATEGORY_SHAPES = ['circle', 'square', 'card'] as const;
+export const categoryDisplaySchema = z
+  .object({
+    showImages: z.boolean().default(true),
+    shape: z.enum(CATEGORY_SHAPES).default('circle'),
+  })
+  .strict();
+export type CategoryDisplay = z.infer<typeof categoryDisplaySchema>;
+
 export const storeSectionSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9-]{1,40}$/),
@@ -468,6 +478,8 @@ export const storeSectionSchema = z
     banner: bannerOptionsSchema.optional(),
     /** Opciones del hero (portada). */
     hero: heroOptionsSchema.optional(),
+    /** Sección de categorías: imágenes o solo nombres, y forma. */
+    categoryDisplay: categoryDisplaySchema.optional(),
   })
   .strict()
   .superRefine((s, ctx) => {

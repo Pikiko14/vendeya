@@ -14,6 +14,8 @@ const title = category.value.name;
 const description = `${category.value.name} en ${store.value!.name}. Mira precios y pide en línea.`;
 useSeoMeta({ title, description, ogTitle: `${title} · ${store.value!.name}`, ogDescription: description, ogUrl: () => canonical.value, twitterCard: 'summary' });
 useHead({ link: [{ rel: 'canonical', href: () => canonical.value }] });
+/** Imagen de la categoría (si tiene): encabezado tipo banner; sin imagen, el título de siempre. */
+const hasImage = computed(() => !!categoryImage(category.value));
 </script>
 
 <template>
@@ -26,7 +28,24 @@ useHead({ link: [{ rel: 'canonical', href: () => canonical.value }] });
           <li v-if="parent"><NuxtLink :to="to(`/c/${parent.slug}`)" class="hover:text-ink">{{ parent.name }}</NuxtLink></li>
         </ol>
       </nav>
-      <h1 class="mt-2 text-3xl font-bold sm:text-4xl">{{ category.name }}</h1>
+      <div
+        v-if="hasImage"
+        class="mt-3 grid overflow-hidden rounded-theme-lg border border-line bg-surface sm:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]"
+        data-cat-header
+      >
+        <div class="order-2 flex flex-col justify-center p-5 sm:order-1 sm:p-8">
+          <h1 class="text-3xl font-bold sm:text-4xl lg:text-5xl">{{ category.name }}</h1>
+          <p class="mt-2 text-sm text-muted">{{ store.name }}</p>
+        </div>
+        <CategoryThumb
+          :category="category"
+          shape="card"
+          eager
+          sizes="(min-width: 1024px) 480px, (min-width: 640px) 352px, 100vw"
+          class="order-1 aspect-[16/9] w-full sm:order-2 sm:aspect-auto sm:min-h-[200px] lg:min-h-[260px]"
+        />
+      </div>
+      <h1 v-else class="mt-2 text-3xl font-bold sm:text-4xl">{{ category.name }}</h1>
     </div>
     <ProductBrowser :key="categorySlug" :store="store" :category="categorySlug" :title="`Productos en ${category.name}`" />
   </div>

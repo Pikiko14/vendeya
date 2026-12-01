@@ -1,11 +1,14 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { slugify } from '@vendeya/shared';
+import { randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
 import { RedisService } from '../common/redis.service';
 import { requireMerchantId } from '../common/context';
 import { storeCachePrefix } from '../merchants/merchants.service';
 import { PlansService } from '../plans/plans.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { processImage } from '../storage/images';
+import { StorageService } from '../storage/storage.service';
 import { CategoryDto, PriceListDto, PricesDto } from './products.dto';
 
 /** Categorías (árbol) y listas de precios. */
@@ -16,6 +19,7 @@ export class CatalogAdminService {
     private readonly audit: AuditService,
     private readonly plans: PlansService,
     private readonly redis: RedisService,
+    private readonly storage: StorageService,
   ) {}
 
   private invalidate() {
@@ -26,10 +30,18 @@ export class CatalogAdminService {
     const rows = await this.prisma.db.category.findMany({
       where: { deletedAt: null },
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      select: { id: true, name: true, slug: true, parentId: true, sortOrder: true, _count: { select: { products: { where: { deletedAt: null } } } } },
+      select: { id: true, name: true, slug: true, parentId: true, sortOrder: true, imageKey: true, imageThumbKey: true, imageBlur: true, _count: { select: { products: { where: { deletedAt: null } } } } },
     });
-    type Node = (typeof rows)[number] & { children: Node[] };
-    const map = new Map<string, Node>(rows.map((r) => [r.id, { ...r, children: [] }]));
+    const signed = await Promise.all(
+      rows.map(async ({ imageKey, imageThumbKey, imageBlur, ...r }) => ({
+        ...r,
+        imageUrl: await this.storage.signedUrl(imageKey),
+        imageThumbUrl: await this.storage.signedUrl(imageThumbKey),
+        imageBlur: imageBlur ?? null,
+      })),
+    );
+    type Node = (typeof signed)[number] & { children: Node[] };
+    const map = new Map<string, Node>(signed.map((r) => [r.id, { ...r, children: [] }]));
     const roots: Node[] = [];
     for (const n of map.values()) (n.parentId && map.get(n.parentId) ? map.get(n.parentId)!.children : roots).push(n);
     return roots;
@@ -77,6 +89,34 @@ export class CatalogAdminService {
     });
     await this.invalidate();
     return c;
+  }
+
+  /**
+   * Imagen de la categoría por el pipeline seguro: tipo por magic bytes, re-codificación con sharp
+   * (sin metadatos/EXIF), WebP 800 px + miniatura cuadrada 480 px, bucket privado con URL firmada.
+   */
+  async setCategoryImage(id: string, file: Buffer | undefined) {
+    if (!file?.length) throw new BadRequestException('Adjunta una imagen');
+    const c = await this.prisma.db.category.findFirst({ where: { id, deletedAt: null }, select: { id: true, imageKey: true, imageThumbKey: true } });
+    if (!c) throw new NotFoundException('Categoría no encontrada');
+    const img = await processImage(file, 800);
+    const base = `m/${requireMerchantId()}/categories/${randomUUID()}`;
+    await this.storage.put(`${base}.webp`, img.main, 'image/webp');
+    await this.storage.put(`${base}-sq.webp`, img.thumb, 'image/webp');
+    await this.prisma.db.category.update({ where: { id }, data: { imageKey: `${base}.webp`, imageThumbKey: `${base}-sq.webp`, imageBlur: img.blurDataUrl } });
+    for (const k of [c.imageKey, c.imageThumbKey]) if (k) await this.storage.delete(k).catch(() => undefined);
+    await this.audit.log('category.image', 'Category', id, { hadImage: !!c.imageKey }, { image: true });
+    await this.invalidate();
+    return { imageUrl: await this.storage.signedUrl(`${base}.webp`), imageThumbUrl: await this.storage.signedUrl(`${base}-sq.webp`), imageBlur: img.blurDataUrl };
+  }
+
+  async removeCategoryImage(id: string) {
+    const c = await this.prisma.db.category.findFirst({ where: { id, deletedAt: null }, select: { id: true, imageKey: true, imageThumbKey: true } });
+    if (!c) throw new NotFoundException('Categoría no encontrada');
+    await this.prisma.db.category.update({ where: { id }, data: { imageKey: null, imageThumbKey: null, imageBlur: null } });
+    for (const k of [c.imageKey, c.imageThumbKey]) if (k) await this.storage.delete(k).catch(() => undefined);
+    if (c.imageKey) await this.audit.log('category.image_removed', 'Category', id, { hadImage: true }, { image: false });
+    await this.invalidate();
   }
 
   async deleteCategory(id: string) {
