@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PUBLIC_DOMAIN } from '@/lib/domain';
 import { CheckCircle2, Clock, Copy, Globe, RefreshCw } from 'lucide-vue-next';
 import { computed, onMounted, ref } from 'vue';
 import PageHeader from '@/components/PageHeader.vue';
@@ -47,7 +48,7 @@ async function save() {
 }
 
 async function remove() {
-  if (!(await confirm({ title: '¿Quitar el dominio propio?', description: 'Tu tienda seguirá disponible en vendeya.co.', confirmLabel: 'Quitar', danger: true }))) return;
+  if (!(await confirm({ title: '¿Quitar el dominio propio?', description: `Tu tienda seguirá disponible en ${PUBLIC_DOMAIN}.`, confirmLabel: 'Quitar', danger: true }))) return;
   domain.value = '';
   await save();
 }

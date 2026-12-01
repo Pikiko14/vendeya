@@ -1,3 +1,4 @@
+import { PUBLIC_DOMAIN } from './domain';
 import type { PlanCode, PlanFeature } from '@vendeya/shared';
 
 /** Resumen comercial de planes (los límites reales vienen del backend en /auth/me). */
@@ -56,4 +57,4 @@ export const FEATURE_LABELS: Partial<Record<PlanFeature, string>> = {
   eInvoicing: 'Facturación electrónica DIAN',
 };
 
-export const SALES_EMAIL = 'ventas@vendeya.co';
+export const SALES_EMAIL = `ventas@${PUBLIC_DOMAIN}`;

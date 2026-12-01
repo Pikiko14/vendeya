@@ -180,7 +180,7 @@ export class StoreService {
     const merchantId = requireMerchantId();
     if (domain) {
       domain = domain.trim().toLowerCase();
-      if (!DOMAIN_RE.test(domain) || domain.endsWith('vendeya.co')) throw new BadRequestException('Dominio inválido');
+      if (!DOMAIN_RE.test(domain) || domain.endsWith(env().PUBLIC_DOMAIN)) throw new BadRequestException('Dominio inválido');
       const taken = await this.prisma.system.merchant.findFirst({ where: { customDomain: domain, id: { not: merchantId } } });
       if (taken) throw new BadRequestException('Ese dominio ya está en uso');
     }
@@ -199,10 +199,10 @@ export class StoreService {
       instructions: m.customDomain
         ? {
             txt: { name: `_vendeya.${m.customDomain}`, value: this.verificationToken(merchantId, m.customDomain) },
-            cname: { name: m.customDomain, value: 'tiendas.vendeya.co' },
+            cname: { name: m.customDomain, value: `tiendas.${env().PUBLIC_DOMAIN}` },
           }
         : null,
-      defaultUrls: [`https://vendeya.co/t/${m.slug}`, `https://${m.slug}.vendeya.co`],
+      defaultUrls: [`https://${env().PUBLIC_DOMAIN}/t/${m.slug}`, `https://${m.slug}.${env().PUBLIC_DOMAIN}`],
     };
   }
 

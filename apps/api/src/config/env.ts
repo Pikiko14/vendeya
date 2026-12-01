@@ -17,6 +17,11 @@ const schema = z
     APP_URL: z.string().url().default('http://localhost:5173'),
     PANEL_URL: z.string().url().default('http://localhost:5173'),
     STOREFRONT_URL: z.string().url().default('http://localhost:3001'),
+    /** Dominio base de la plataforma: tiendas en {slug}.PUBLIC_DOMAIN y CNAME tiendas.PUBLIC_DOMAIN. */
+    PUBLIC_DOMAIN: z
+      .string()
+      .regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'PUBLIC_DOMAIN debe ser un dominio (ej. vendeloya.tech)')
+      .default('vendeya.co'),
     CORS_ORIGINS: z.string().default('http://localhost:5173'),
     DATABASE_URL: z.string().min(1),
     DATABASE_URL_SYSTEM: z.string().min(1),

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PUBLIC_DOMAIN } from '@/lib/domain';
 import { BUSINESS_TYPES, slugify } from '@vendeya/shared';
 import { toTypedSchema } from '@vee-validate/zod';
 import { useForm } from 'vee-validate';
@@ -127,7 +128,7 @@ const onSubmit = handleSubmit(async (v) => {
             <Input id="b-email" v-model="email" v-bind="emailAttrs" type="email" maxlength="160" :invalid="!!errors.email" />
           </FormField>
           <FormField label="Dirección de tu catálogo" for="b-slug" :error="errors.slug" hint="Si la cambias, los enlaces anteriores dejarán de funcionar." class="sm:col-span-2">
-            <Input id="b-slug" v-model="slug" v-bind="slugAttrs" prefix="vendeya.co/t/" maxlength="40" :invalid="!!errors.slug" @blur="slug = slugify(String(slug ?? ''))" />
+            <Input id="b-slug" v-model="slug" v-bind="slugAttrs" :prefix="`${PUBLIC_DOMAIN}/t/`" maxlength="40" :invalid="!!errors.slug" @blur="slug = slugify(String(slug ?? ''))" />
           </FormField>
         </div>
         <template #footer>

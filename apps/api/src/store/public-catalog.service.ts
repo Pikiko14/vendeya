@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { derivePalette, storePageSchema, themeTokensSchema, PAYMENT_METHOD_LABELS, type PaymentMethodCode } from '@vendeya/shared';
 import { runAsMerchant, requireMerchantId } from '../common/context';
+import { env } from '../config/env';
 import { RedisService } from '../common/redis.service';
 import { AvailabilityService } from '../availability/availability.service';
 import { isOpenAt } from '../merchants/schedule.util';
@@ -45,7 +46,8 @@ export class PublicCatalogService {
 
   async resolveHost(host: string) {
     const h = host.toLowerCase().split(':')[0];
-    const sub = /^([a-z0-9-]+)\.vendeya\.co$/.exec(h);
+    const base = env().PUBLIC_DOMAIN;
+    const sub = h.endsWith(`.${base}`) ? /^([a-z0-9-]+)$/.exec(h.slice(0, -(base.length + 1))) : null;
     if (sub && !['www', 'app', 'panel', 'api', 'ops', 'admin'].includes(sub[1])) return this.resolve(sub[1]);
     const m = await this.prisma.system.merchant.findFirst({
       where: { customDomain: h, customDomainVerified: true, deletedAt: null, status: 'ACTIVE' },

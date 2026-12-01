@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PUBLIC_DOMAIN } from '@/lib/domain';
 import { derivePalette, formatCOP, sectionVariant, type Palette, type ThemeTokens } from '@vendeya/shared';
 import { ChevronDown, Clock, CreditCard, ImageIcon, MapPin, Menu, MessageCircle, Minus, Plus, Quote, Search, ShoppingBag, Star, Truck } from 'lucide-vue-next';
 import { computed } from 'vue';
@@ -127,7 +128,7 @@ const heroMin = computed(() => (phone.value ? '200px' : '260px'));
   >
     <div v-if="device === 'desktop'" class="flex items-center gap-1.5 bg-slate-800 px-3 py-2" aria-hidden="true">
       <span class="h-2.5 w-2.5 rounded-full bg-red-400" /><span class="h-2.5 w-2.5 rounded-full bg-amber-400" /><span class="h-2.5 w-2.5 rounded-full bg-green-400" />
-      <span class="ml-3 flex-1 truncate rounded bg-slate-700 px-2 py-0.5 text-[10px] text-slate-300">vendeya.co/t/tu-tienda</span>
+      <span class="ml-3 flex-1 truncate rounded bg-slate-700 px-2 py-0.5 text-[10px] text-slate-300">{{ PUBLIC_DOMAIN }}/t/tu-tienda</span>
     </div>
     <div
       class="relative h-[640px] overflow-y-auto"

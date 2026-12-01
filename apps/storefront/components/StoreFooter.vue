@@ -4,6 +4,7 @@ import type { StoreInfo } from '~/types/api';
 const props = defineProps<{ store: StoreInfo }>();
 const policyOpen = ref(false);
 const year = new Date().getFullYear();
+const siteUrl = useRuntimeConfig().public.siteUrl as string;
 const wa = computed(() => waLink(props.store.whatsappPhone, `Hola ${props.store.name}, tengo una pregunta.`));
 const preview = useVyPreview();
 const gt = useGlobalText();
@@ -32,7 +33,7 @@ const note = computed(() => gt('footerNote'));
       </div>
       <a
         v-if="store.features.watermark"
-        href="https://vendeya.co/?ref=catalogo"
+        :href="`${siteUrl}/?ref=catalogo`"
         target="_blank"
         rel="noopener"
         class="inline-flex items-center gap-1.5 self-start rounded-full border border-line px-3 py-1.5 font-semibold text-ink transition hover:border-primary"

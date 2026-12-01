@@ -17,6 +17,7 @@ x-app-env: &app-env
   APP_URL: https://app.${DOMAIN}
   PANEL_URL: https://app.${DOMAIN}
   STOREFRONT_URL: https://${DOMAIN}
+  PUBLIC_DOMAIN: ${DOMAIN}
   CORS_ORIGINS: https://app.${DOMAIN},https://${DOMAIN}
   DATABASE_URL: postgresql://vendeya_app:${APP_DB_PASSWORD}@postgres:5432/vendeya?connection_limit=25
   DATABASE_URL_SYSTEM: postgresql://vendeya_system:${SYSTEM_DB_PASSWORD}@postgres:5432/vendeya?connection_limit=10

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PUBLIC_DOMAIN } from '@/lib/domain';
 import { formatCOP, formatDate, PLAN_LABELS, ROLE_LABELS } from '@vendeya/shared';
 import { AlertTriangle, ArrowRight, Check, Clock, CreditCard, DollarSign, MapPin, MessagesSquare, Receipt, ShieldCheck, Sparkles, Truck, Users } from 'lucide-vue-next';
 import { computed, onMounted, ref, type Component } from 'vue';
@@ -205,7 +206,7 @@ const doneCount = computed(() => tasks.value.filter((t) => t.done).length);
             <div class="flex justify-between gap-3"><dt class="text-fg-muted">Sedes</dt><dd class="font-medium tabular-nums text-fg">{{ locations.length }}<span v-if="auth.plan?.maxLocations" class="text-fg-muted"> / {{ auth.plan.maxLocations }}</span></dd></div>
             <div class="flex justify-between gap-3"><dt class="text-fg-muted">Zonas de entrega</dt><dd class="font-medium tabular-nums text-fg">{{ zones.length }}</dd></div>
             <div v-if="isAdmin" class="flex justify-between gap-3"><dt class="text-fg-muted">Equipo</dt><dd class="font-medium tabular-nums text-fg">{{ teamSize }}<span v-if="auth.plan?.maxUsers" class="text-fg-muted"> / {{ auth.plan.maxUsers }}</span></dd></div>
-            <div class="flex justify-between gap-3"><dt class="text-fg-muted">Catálogo</dt><dd class="truncate font-medium text-fg">vendeya.co/t/{{ auth.currentMerchant?.slug }}</dd></div>
+            <div class="flex justify-between gap-3"><dt class="text-fg-muted">Catálogo</dt><dd class="truncate font-medium text-fg">{{ PUBLIC_DOMAIN }}/t/{{ auth.currentMerchant?.slug }}</dd></div>
           </dl>
           <Skeleton v-else :lines="4" />
         </Card>
