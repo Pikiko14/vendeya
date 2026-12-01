@@ -1,0 +1,75 @@
+# VPS SIN Cloudflare (por ejemplo, con DOMAIN=189-24-37-133.sslip.io mientras no hay dominio propio).
+# Certificados con Let's Encrypt por desafío HTTP para cada host; sin certificado comodín, así que
+# las tiendas se sirven por ruta (https://DOMAIN/t/{slug}), no por subdominio.
+#   app.DOMAIN   → panel, app operativa (/ops) y API
+#   DOMAIN       → catálogo público (/t/{slug}) y API pública
+#   files.DOMAIN → archivos (URLs firmadas de MinIO)
+# Con un dominio real detrás de Cloudflare, usa Caddyfile.prod (CADDY_FILE en .env).
+{
+	order rate_limit before basicauth
+	admin off
+	servers {
+		timeouts {
+			read_body 15s
+			read_header 10s
+			write 60s
+			idle 2m
+		}
+	}
+	# TLS bajo demanda para dominios propios: solo si el API confirma que el dominio está verificado.
+	on_demand_tls {
+		ask http://api:3000/api/public/domains/ask
+	}
+}
+import /etc/caddy/security-headers.caddy
+
+app.{$DOMAIN} {
+	import security_headers
+	import rate_limits
+	request_body {
+		max_size 10MB
+	}
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+	handle_path /ops/* {
+		root * /srv/ops
+		import static_spa
+	}
+	handle {
+		import panel_csp
+		root * /srv/panel
+		import static_spa
+	}
+}
+
+files.{$DOMAIN} {
+	import security_headers
+	@get method GET HEAD
+	handle @get {
+		reverse_proxy minio:9000
+	}
+	respond 405
+}
+
+{$DOMAIN} {
+	import security_headers
+	import rate_limits
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+	reverse_proxy storefront:3001
+}
+
+# Dominios propios de comercios (Pro y Distribuidor)
+https:// {
+	import security_headers
+	import rate_limits
+	tls {
+		on_demand
+	}
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+	reverse_proxy storefront:3001
+}

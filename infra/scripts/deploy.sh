@@ -9,8 +9,13 @@ COMPOSE="docker compose -f docker-compose.prod.yml --env-file .env"
 [ -f .env ] || { echo "Falta .env"; exit 1; }
 [ "$(stat -c %a .env)" = "600" ] || { echo "El archivo .env debe tener permisos 600 (chmod 600 .env)"; exit 1; }
 
-git fetch --tags origin && git checkout -q "$REF" && git pull -q --ff-only origin "$REF" || true
-export TAG="$(git rev-parse --short HEAD)"
+if [ -d .git ]; then
+  git fetch --tags origin && git checkout -q "$REF" && git pull -q --ff-only origin "$REF" || true
+  export TAG="$(git rev-parse --short HEAD)"
+else
+  # Código subido sin git (git archive): la versión viene en el archivo REVISION.
+  export TAG="$(cat REVISION 2>/dev/null || date +%Y%m%d%H%M)"
+fi
 
 echo "▶ Construyendo imágenes ($TAG)…"
 $COMPOSE build --pull api worker wa-gateway storefront caddy

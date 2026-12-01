@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Endurecimiento inicial de un VPS Ubuntu 24.04 para VendeYa. Ejecutar como root UNA vez:
+# Endurecimiento inicial de un VPS Ubuntu 24.04 o Debian 12/13 para VendeYa. Ejecutar como root UNA vez:
 #   SSH_PORT=2222 DEPLOY_USER=vendeya PUBKEY="ssh-ed25519 AAAA..." bash harden-vps.sh
+# PUBKEY admite varias llaves, una por línea. Agrega SWAP_GB=4 para crear memoria swap (VPS pequeños).
 set -euo pipefail
 
 SSH_PORT="${SSH_PORT:-2222}"
@@ -8,6 +9,13 @@ DEPLOY_USER="${DEPLOY_USER:-vendeya}"
 : "${PUBKEY:?Define PUBKEY con tu llave pública SSH}"
 
 timedatectl set-timezone America/Bogota
+
+# Swap opcional (construir las imágenes en un VPS de 4 GB necesita margen de memoria)
+if [ -n "${SWAP_GB:-}" ] && ! swapon --show | grep -q /swapfile; then
+  fallocate -l "${SWAP_GB}G" /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  echo 'vm.swappiness=10' > /etc/sysctl.d/99-swap.conf
+fi
 apt-get update && apt-get -y upgrade
 apt-get install -y ca-certificates curl gnupg ufw fail2ban unattended-upgrades restic age jq
 
@@ -45,6 +53,8 @@ cat > /etc/fail2ban/jail.d/sshd.local <<EOF
 [sshd]
 enabled = true
 port = ${SSH_PORT}
+# Debian 12+ no escribe /var/log/auth.log: se leen los registros de journald.
+backend = systemd
 maxretry = 5
 bantime = 1h
 findtime = 10m
@@ -56,8 +66,11 @@ dpkg-reconfigure -f noninteractive unattended-upgrades
 
 # Docker Engine + compose plugin (repositorio oficial)
 install -m 0755 -d /etc/apt/keyrings
-curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
+# Ubuntu o Debian: el repositorio de Docker depende de la distribución.
+DISTRO="$(. /etc/os-release && echo "$ID")"
+case "$DISTRO" in ubuntu|debian) ;; *) echo "Distribución no soportada: $DISTRO"; exit 1 ;; esac
+curl -fsSL "https://download.docker.com/linux/${DISTRO}/gpg" -o /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/${DISTRO} $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
 apt-get update && apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 usermod -aG docker "$DEPLOY_USER"
 cat > /etc/docker/daemon.json <<EOF
