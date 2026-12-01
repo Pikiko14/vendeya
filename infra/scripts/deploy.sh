@@ -44,5 +44,11 @@ for svc in api worker wa-gateway storefront; do
   echo "  ✔ $svc ($status)"
 done
 $COMPOSE up -d --no-deps caddy
+# Limpieza: conserva la versión actual y la anterior (para volver atrás) y deja ~3 GB de caché de build.
+for svc in api worker wa-gateway storefront web; do
+  docker images "vendeya/$svc" --format '{{.CreatedAt}}|{{.Tag}}' | sort -r | cut -d'|' -f2 | tail -n +3 |
+    while read -r old; do [ "$old" != "$TAG" ] && docker rmi "vendeya/$svc:$old" >/dev/null 2>&1 || true; done
+done
 docker image prune -f >/dev/null
+docker builder prune -f --keep-storage 3GB >/dev/null 2>&1 || true
 echo "✔ Desplegado $TAG"
