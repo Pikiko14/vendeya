@@ -8,6 +8,11 @@
 {
 	order rate_limit before basicauth
 	admin off
+	# Solo desafío HTTP-01 (puerto 80): el firewall geográfico (geo-firewall.sh) restringe el 443 a
+	# Colombia, y Let's Encrypt valida desde varios países.
+	cert_issuer acme {
+		disable_tlsalpn_challenge
+	}
 	servers {
 		timeouts {
 			read_body 15s
