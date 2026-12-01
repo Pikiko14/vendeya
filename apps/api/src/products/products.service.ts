@@ -97,6 +97,16 @@ export class ProductsService {
     return paged(items, total, page, pageSize);
   }
 
+  /** Todas las unidades de venta activas del comercio (RLS por comercio), para sincronización masiva. */
+  async allSaleUnits() {
+    return this.prisma.db.saleUnit.findMany({
+      where: { deletedAt: null, product: { deletedAt: null } },
+      select: { id: true, productId: true, name: true, factor: true, price: true, barcode: true, isDefault: true },
+      orderBy: [{ productId: 'asc' }, { factor: 'asc' }],
+      take: 50_000,
+    });
+  }
+
   async get(id: string) {
     const p = await this.prisma.db.product.findFirst({
       where: { id, deletedAt: null },

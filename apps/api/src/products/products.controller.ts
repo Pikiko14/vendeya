@@ -86,6 +86,15 @@ export class ProductsController {
     return this.products.libraryLookup(barcode);
   }
 
+  /**
+   * Unidades de venta de todos los productos en una sola respuesta (app operativa y POS sin conexión).
+   * Evita pedir el detalle producto por producto (cientos de peticiones al sincronizar).
+   */
+  @Get('products/sale-units')
+  saleUnits() {
+    return this.products.allSaleUnits();
+  }
+
   @Get('products/:id')
   get(@Param('id', ParseUUIDPipe) id: string) {
     return this.products.get(id);

@@ -47,6 +47,13 @@ describe('Fase 2 — productos, variantes, unidades, listas, imágenes, Excel', 
     expect(res.body.saleUnits.map((u: { factor: number }) => u.factor).sort((x: number, y: number) => x - y)).toEqual([1, 12]);
   });
 
+  it('unidades de venta de todos los productos en una sola petición, solo del propio comercio', async () => {
+    const mine = (await http.get('/api/products/sale-units').set(auth(a.token)).expect(200)).body as Array<{ productId: string; factor: number }>;
+    expect(mine.filter((u) => u.productId === productId).map((u) => u.factor).sort((x, y) => x - y)).toEqual([1, 12]);
+    const other = (await http.get('/api/products/sale-units').set(auth(b.token)).expect(200)).body as Array<{ productId: string }>;
+    expect(other.some((u) => u.productId === productId)).toBe(false);
+  });
+
   it('editar precio de una variante queda auditado; quitar un valor elimina lógicamente', async () => {
     const p = (await http.get(`/api/products/${productId}`).set(auth(a.token))).body;
     const target = p.variants.find((v: { title: string }) => v.title === 'S / Negro');

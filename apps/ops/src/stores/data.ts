@@ -22,16 +22,6 @@ async function fetchAll<T>(url: string, params: Record<string, string | number> 
   return out;
 }
 
-/** Ejecuta tareas con concurrencia limitada. */
-async function pool<T>(items: T[], size: number, fn: (x: T) => Promise<void>) {
-  let i = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(size, items.length) }, async () => {
-      while (i < items.length) await fn(items[i++]!);
-    }),
-  );
-}
-
 function productSearch(p: Pick<Product, 'name' | 'brand' | 'category' | 'variants'>) {
   return normalize([p.name, p.brand, p.category?.name, ...p.variants.flatMap((v) => [v.sku, v.barcode, v.title])].filter(Boolean).join(' '));
 }
@@ -111,20 +101,20 @@ export const useDataStore = defineStore('data', () => {
         };
       });
     if (withDetails) {
-      // Unidades de venta (Paca x25…) solo vienen en el detalle: se descargan las que cambiaron.
-      await pool(
-        next.filter((p) => !p.detailAt),
-        4,
-        async (p) => {
-          try {
-            const d = await http.get<ApiProduct>(`/products/${p.id}`);
-            p.saleUnits = (d.saleUnits ?? []).map((s) => ({ id: s.id, name: s.name, factor: s.factor, price: s.price ?? null, barcode: s.barcode ?? null, isDefault: !!s.isDefault }));
-            p.detailAt = new Date().toISOString();
-          } catch {
-            /* se reintenta en la próxima actualización */
-          }
-        },
-      );
+      // Unidades de venta (Paca x25…) de TODOS los productos en una sola petición. Antes se pedía el
+      // detalle producto por producto y con catálogos grandes se superaba el límite de peticiones.
+      try {
+        const units = await http.get<Array<{ id: string; productId: string; name: string; factor: number; price: number | null; barcode: string | null; isDefault: boolean }>>('/products/sale-units');
+        const byProduct = new Map<string, typeof units>();
+        for (const u of units) byProduct.set(u.productId, [...(byProduct.get(u.productId) ?? []), u]);
+        const now = new Date().toISOString();
+        for (const p of next) {
+          p.saleUnits = (byProduct.get(p.id) ?? []).map((s) => ({ id: s.id, name: s.name, factor: s.factor, price: s.price ?? null, barcode: s.barcode ?? null, isDefault: !!s.isDefault }));
+          p.detailAt = now;
+        }
+      } catch {
+        /* se reintenta en la próxima actualización; se conservan las unidades guardadas */
+      }
       const lists = await http.get<Array<Omit<PriceList, 'prices'>>>('/price-lists');
       const withPrices: PriceList[] = [];
       for (const l of lists) {
