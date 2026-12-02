@@ -245,7 +245,10 @@ retención, cálculo con enteros, esquemas) en `packages/shared/src/purchases.ts
 `20261212110000_purchases` (aditiva, RLS `tenant_isolation` FORCE en todas las tablas nuevas):
 `PurchaseSettings`, `PurchaseInvoice` (+ líneas), `PurchaseCreditNote` (+ líneas), `SupplierPayment`
 (+ `SupplierPaymentAllocation`), `SupplierProductCode`, `PettyCashFund`, `PettyCashMovement`, y la columna
-`FiscalYearParams.withholdingConcepts`.
+`FiscalYearParams.withholdingConcepts`. Migración `20261214110000_purchases_fixes` (aditiva, sin tablas
+nuevas): unidades de compra en las líneas, `costValue` en las líneas de nota crédito, costo del kardex con 6
+decimales, `PurchaseSettings.reteIvaAgentType` y bases de ReteICA, `AccountingThirdParty.declarant` y
+parámetros 2025/2026 validados.
 
 > **Para el contador.** Las cuentas, conceptos, bases y tarifas de esta sección son una propuesta
 > razonable **por validar**. Las cuentas se cambian en *Contabilidad → Avanzado → Reglas* (eventos
@@ -295,7 +298,7 @@ Caja menor: una auxiliar por fondo bajo 110510 (el primero usa 11051001; los sig
 | **Recepción de esa mercancía** | 14350501 Inventario | 14650501 Mercancía en tránsito |
 | **Gasto pagado** (egreso `CE`) | Cuenta de la categoría; 24080201 IVA | Retenciones; caja/banco/billetera de donde salió |
 | **Gasto a crédito** (nota) | Cuenta de la categoría; 24080201 IVA | Retenciones; 23359501 Gastos por pagar |
-| **Nota crédito / devolución a proveedor** (nota) | 22050501 (o 23359501) lo que dejas de deber; retenciones reversadas (proporcionales) | 14350501 Inventario o cuenta del gasto; 24080201 IVA |
+| **Nota crédito / devolución a proveedor** (nota) | 22050501 (o 23359501) lo que dejas de deber; retenciones reversadas (proporcionales); 61359501 si el costo promedio superaba el precio devuelto | 14350501 Inventario (al costo promedio si devuelves mercancía; al valor si es descuento) o cuenta del gasto; 24080201 IVA; 61359501 si el precio devuelto superaba el costo promedio |
 | **Pago a proveedor** (egreso `CE`) | 22050501 / 23359501 por cada factura pagada | Caja, banco o billetera (la elegida o la del medio en las reglas de recaudo; efectivo → 11050501) |
 | **Anulación** de compra o de pago | Reverso enlazado del comprobante | — |
 | **Constitución y reembolso de caja menor** (egreso `CE`) | 110510xx Caja menor | Banco o caja general (regla «Caja menor → De dónde sale», por defecto 11100501) |
@@ -305,9 +308,9 @@ Caja menor: una auxiliar por fondo bajo 110510 (el primero usa 11051001; los sig
 - IVA: descontable si el comercio es responsable de IVA (*Compras → Configuración*, por defecto sí); si
   no, suma al costo de la mercancía o al gasto. El INC nunca es descontable.
 - Costo para el kardex: base neta de descuento + impuesto no descontable, dividido por unidades (costo
-  promedio ponderado del motor de stock). La devolución al proveedor sale del inventario al costo promedio
-  del kardex y el asiento acredita el valor de compra devuelto (puede quedar una diferencia pequeña si el
-  costo promedio cambió; se corrige con un conteo o ajuste).
+  promedio ponderado del motor de stock, 6 decimales). La devolución al proveedor sale del inventario al
+  costo promedio del kardex y el asiento lleva la diferencia con el precio de compra a «Diferencia en
+  devoluciones a proveedores» (ver más abajo).
 - Las entradas de inventario que crea una compra **no** se contabilizan aparte (`STOCK_ENTRY` → SKIPPED
   «Entrada creada por una factura de compra»).
 - **Entradas de la fase 1** (contra la cuenta por pagar genérica): `POST /api/purchases/invoices/from-entry/:entryId`
@@ -319,28 +322,135 @@ Caja menor: una auxiliar por fondo bajo 110510 (el primero usa 11051001; los sig
   RECEPTION_VOID), `PURCHASE_CREDIT_NOTE` (CREDIT_NOTE), `SUPPLIER_PAYMENT` (PAYMENT, VOID) y `PETTY_CASH`
   (OPEN, LEGALIZE, REPLENISH, COUNT). Entran al barrido de 10 minutos y a la retroactiva.
 
-## Retenciones que practicas (por validar)
+## Retenciones que practicas
 
-Se sugieren solas y se pueden cambiar en cada compra (o enviar `withholdings: []`). Configuración del
-comercio: agente de retención en la fuente (por defecto **no**), practica ReteIVA (por defecto no) y
-tarifa de ReteICA por mil (por defecto 0). Reglas: no se retiene a autorretenedores (O-15) ni al Régimen
-Simple (O-47 / `SIMPLE`); por concepto solo si la base del concepto alcanza la base mínima en UVT del año;
-ReteIVA (tarifa de `FiscalYearParams`, 15 %) solo a proveedores responsables de IVA y sobre el IVA de los
-conceptos que alcanzan la base; ReteICA sobre la base sin IVA. Enteros con redondeo al peso (mitad hacia
-arriba). Conceptos por año en `FiscalYearParams.withholdingConcepts` (vacío = semilla del código):
+Se sugieren solas y se pueden cambiar en cada compra (`withholdings` a mano, o `[]` para ninguna). La
+vista previa (`POST /api/purchases/invoices/preview`) devuelve además `reteIva` (si se retiene y por qué),
+`notes` (avisos: proveedor sin dato de declarante, AIU, art. 383) y `period` (vigencia aplicada).
+Configuración del comercio (*Compras → Configuración*, `PUT /api/purchases/settings`): agente de retención
+en la fuente (por defecto **no**), practica ReteIVA (por defecto no) y **por qué** (`reteIvaAgentType`:
+`GRAN_CONTRIBUYENTE` · `DESIGNATED` · `STATE`; vacío = según el RUT de Facturación electrónica: O-13 → gran
+contribuyente, si no, agente designado), responsable de IVA (= `ivaDeductible`, por defecto sí), tarifa
+de ReteICA por mil y sus bases mínimas municipales (`reteIcaMinGoodsUvt`, `reteIcaMinServicesUvt`).
 
-| Concepto | Cuenta | 2025 base · tarifa | 2026 base · tarifa |
-|---|---|---|---|
-| Compras | 23654001 | 27 UVT · 2,5 % | 10 UVT · 2,5 % |
-| Servicios en general | 23652501 | 4 UVT · 4 % (natural 6 %) | 2 UVT · 4 % (natural 6 %) |
-| Honorarios | 23651501 | sin base · 11 % (natural 10 %) | igual |
-| Arrendamiento de inmuebles | 23653001 | 27 UVT · 3,5 % | 10 UVT · 3,5 % |
-| Transporte de carga | 23652502 | 4 UVT · 1 % | 2 UVT · 1 % |
-| Hoteles y restaurantes | 23652501 | 4 UVT · 3,5 % | 2 UVT · 3,5 % |
+**Retención en la fuente.** No se retiene a autorretenedores (O-15) ni al Régimen Simple (O-47 / `SIMPLE`).
+Por concepto, cuando la base (sin IVA, neta de descuentos) alcanza la base mínima del **periodo vigente en
+la fecha de la factura** (fecha del pago o abono en cuenta). Tarifa de **no declarantes** si el proveedor
+no declara renta (`AccountingThirdParty.declarant = false`); sin dato se usa la de declarantes y se avisa.
+Honorarios: jurídicas 11 %, naturales 10 % y 11 % si lo registrado al mismo proveedor en el año (más esta
+compra) supera 3.300 UVT. Personas naturales que no contrataron 2 o más trabajadores: tabla del art. 383
+E.T. — **no se calcula**; la vista previa lo advierte y la retención se escribe a mano. Vigilancia, aseo y
+servicios temporales se retienen **sobre el AIU**: la línea lleva `aiuBase` (sin él no se sugiere y se avisa).
 
-Las bases 2026 siguen el Decreto 0572 de 2025 para compras y servicios; **confirmar** tarifas, bases y la
-tarifa de no declarantes con la norma vigente antes de producción. Pendiente de criterio del contador:
-ReteIVA entre grandes contribuyentes y otras responsabilidades especiales del proveedor.
+| Concepto | Tarifa | Base (UVT): 1 ene–31 may 2025 | 1 jun 2025–7 may 2026 | 8 may–30 jun 2026 | desde 1 jul 2026 | Norma |
+|---|---|---|---|---|---|---|
+| Compras (`COMPRAS`) | 2,5 % · no declarantes 3,5 % | 27 | 10 | 27 | 10 | DUR 1.2.4.9.1; art. 401 E.T. |
+| Agrícolas sin procesar (`AGRICOLAS`) | 1,5 % | 92 | 70 | 92 | 70 | DUR 1.2.4.6.7 |
+| Servicios en general (`SERVICIOS`) | 4 % · no declarantes 6 % | 4 | 2 | 4 | 2 | DUR 1.2.4.4.1; art. 392 E.T. |
+| Honorarios y comisiones (`HONORARIOS`) | 11 % jurídicas · 10 % naturales (11 % > 3.300 UVT) | sin base | sin base | sin base | sin base | DUR 1.2.4.3.1 |
+| Arrendamiento de inmuebles (`ARRENDAMIENTOS`) | 3,5 % | 27 | 10 | 27 | 10 | DUR 1.2.4.10.6 |
+| Arrendamiento de muebles (`ARRENDAMIENTO_MUEBLES`) | 4 % | sin base | sin base | sin base | sin base | DUR 1.2.4.4.10 |
+| Transporte de carga terrestre (`TRANSPORTE`) | 1 % | 4 | 2 | 4 | 2 | DUR 1.2.4.4.8 |
+| Transporte de carga aéreo o marítimo (`TRANSPORTE_AEREO_MARITIMO`) | 1 % | 4 | 2 | 4 | 2 | DUR 1.2.4.4.6 |
+| Transporte de pasajeros terrestre (`TRANSPORTE_PASAJEROS`) | 3,5 % | 27 | 27 (**por validar**) | 27 | 27 (**por validar**) | DUR 1.2.4.4.6 |
+| Hoteles y restaurantes (`RESTAURANTES`) | 3,5 % | 4 | 2 | 4 | 2 | DUR 1.2.4.10.6 |
+| Vigilancia y aseo (`VIGILANCIA_ASEO`, sobre AIU) | 2 % | 4 | 2 | 4 | 2 | DUR 1.2.4.4.10 |
+| Servicios temporales (`TEMPORALES`, sobre AIU) | 1 % | 4 | 2 | 4 | 2 | Art. 462-1 E.T. |
+
+Línea de tiempo de las bases (datos, no código: `WITHHOLDING_PERIODS` en `packages/shared/src/purchases.ts`):
+
+- **1 ene–31 may 2025**: DUR 1625 de 2016 original (Concepto DIAN 008536 de 2025).
+- **Desde el 1 jun 2025**: Decreto 0572 de 2025 (28 may 2025, D.O. 53.132; art. 9) —
+  https://normograma.dian.gov.co/dian/compilacion/docs/decreto_0572_2025.htm
+- **8 may–30 jun 2026**: suspensión provisional (Auto del Consejo de Estado del 7 may 2026, exp. 30229;
+  Comunicado de Prensa DIAN 070 de 2026) — https://www.dian.gov.co/Prensa/Paginas/NG-Comunicado-de-Prensa-070-2026.aspx
+- **Desde el 1 jul 2026**: el Auto del 2 jun 2026 revocó la suspensión (Concepto DIAN 015414 y Oficio
+  015662 de 2026). **Por validar**: la fecha 1 jul 2026 la dan los asesores; la DIAN no fija la fecha de
+  ejecutoria (si fue en julio, sería 1 ago 2026). La nulidad sigue en trámite.
+
+La plataforma reemplaza los periodos de un año con `PUT /api/platform/withholding-periods/:year`
+(`{ periods: [{ from, label, source, verified, concepts: [{ concept, baseUvt, rate, naturalRate?,
+nonDeclarantRate?, highAmountUvt?, highAmountRate?, verified }] }] }`, todos del mismo año; se guarda en
+`FiscalYearParams.withholdingConcepts`) y los consulta con `GET`. Los periodos guardados mandan desde su
+primera fecha; antes rige la semilla. El formato anterior (lista de conceptos) sigue valiendo para todo el año.
+
+UVT: 2025 = $49.799 (Resolución DIAN 000193 del 4 dic 2024); 2026 = $52.374 (Resolución DIAN 000238 del 15
+dic 2025). En pesos: 2025 → 27 UVT = $1.344.573, 10 UVT = $497.990, 4 UVT = $199.196, 2 UVT = $99.598;
+2026 → 27 UVT = $1.414.098, 10 UVT = $523.740, 4 UVT = $209.496, 2 UVT = $104.748 (VendeYa redondea
+`ceil(UVT × valor)`). `FISCAL_YEAR_DEFAULTS` (facturación) usa la base de la mayor parte del año (10 UVT en
+2025 y 2026); la migración `20261214110000_purchases_fixes` actualiza las filas que seguían con el texto
+de la semilla.
+
+**ReteIVA** (15 % del IVA, art. 437-1 E.T.). Reglas como datos en `RETEIVA_RULES` (la primera que coincide
+manda), según la clase del proveedor (`supplierIvaClass`):
+
+| Comprador → proveedor | Responsable | Gran contribuyente (O-13) | Agente designado (O-23) | Régimen Simple | No responsable / sin régimen / exterior |
+|---|---|---|---|---|---|
+| Gran contribuyente o agente designado | Sí | No (entre agentes) | No (entre agentes) | Sí | No |
+| Entidad del Estado | Sí | Sí (**por validar**) | Sí (**por validar**) | Sí | No |
+| Responsable de IVA que no es agente | No | No | No | **Sí** (art. 437-2 num. 9; Oficio DIAN 015296 de 2026) | No |
+
+Base mínima: el IVA de los conceptos cuya base alcanza la de **compras** (bienes) o de **servicios** del
+periodo (honorarios y arrendamientos usan la de servicios: **por validar**). Fuera de alcance (a mano):
+servicios del exterior (100 % del IVA, num. 3), chatarra, tabaco y demás casos especiales.
+
+**ReteICA** es municipal: tarifa por mil del comercio sobre la base sin IVA, con bases mínimas opcionales
+por bienes y por servicios (p. ej. Bogotá 27 y 4 UVT, que no siguieron el Decreto 0572). **Por validar**:
+en Bogotá la tarifa depende de la actividad del proveedor y el Acuerdo Distrital 1084 de 2026 cambió la
+tabla; VendeYa usa una sola tarifa del comercio.
+
+## Unidades de compra y cantidades decimales
+
+El inventario va en unidades enteras de la unidad base (`StockLevel.onHand`) y cada producto puede tener
+unidades con factor (`SaleUnit`, p. ej. «Kilo» = 1.000 gramos). Una línea de compra de mercancía acepta
+`saleUnitId` (unidad del producto) y `quantity` con hasta **3 decimales** en esa unidad; el costo
+(`unitCost`) es por unidad de compra. Unidades del inventario = cantidad × factor y **deben ser enteras**
+(si no: 400 `FRACTIONAL_QUANTITY`, p. ej. «1,5 Caja x 3 da 4,5 unidades de inventario y deben ser enteras:
+usa una unidad que cuadre»; unidad de otro producto: 400 `SALE_UNIT_NOT_FOUND`). Base de la línea =
+cantidad × costo, redondeada al peso **una sola vez** (mitad hacia arriba); el IVA, sobre esa base. Las
+líneas de gasto o servicio siguen con cantidad entera (escribe 1 y el valor total).
+
+- Línea guardada: `quantity` = unidades del inventario; `unitQuantity` (3 decimales), `saleUnitId`,
+  `unitName`, `unitFactor`. La vista (`GET /invoices/:id`) devuelve `quantity` en la unidad de compra,
+  `baseQuantity`, `unit {saleUnitId, name, factor}`, `unitName`, `unitFactor`, `returnedQty` (unidad de
+  compra) y `returnedBaseQty`. El bodeguero ve lo mismo sin costos.
+- Kardex: entra `baseQuantity` al costo (base neta + impuesto no descontable) ÷ unidades, con **6
+  decimales**: `StockLevel.avgCost`, `InventoryMovement.unitCost` y `StockEntryItem.unitCost` pasaron de
+  `DECIMAL(14,2)` a `DECIMAL(18,6)` (ampliación sin pérdida) y el costo promedio se redondea a 6 decimales.
+  Ej.: 12,5 kg a $8.999 = $112.488 → 12.500 g a $8,99904 (con 2 decimales se perderían $62).
+- Notas crédito: `lines[].quantity` también en la unidad de compra de la línea, con 3 decimales y la misma
+  regla de unidades enteras.
+- `GET /api/purchases/units?variantIds=a,b` (OWNER, ADMIN, ACCOUNTANT) → `[{ variantId, productId,
+  baseUnitName, units: [{ id, name, factor, isDefault }] }]`. Lo usa el formulario de compra (selector de
+  unidad por línea) y sirve para mapear líneas de la factura electrónica con cantidad decimal: enviar
+  `saleUnitId` + `quantity` (decimal) + `unitCost` (por esa unidad). En el panel: `purchasesApi.units`,
+  `unitOptions(line)`, `applyUnit(line, saleUnitId)` y los campos `saleUnitId`, `unitName`, `unitFactor`,
+  `units` de `DraftPurchaseLine`; `draftFromReceived` conserva la cantidad decimal y la marca en
+  `sourceQuantity`.
+
+## Devoluciones a proveedores al costo promedio
+
+La mercancía devuelta sale del kardex al **costo promedio** y el proveedor la descuenta al **precio de
+compra**. La línea de la nota guarda `costValue` (unidades × costo promedio, redondeado al peso) y el
+asiento acredita el inventario por ese valor; la diferencia va a la regla nueva **Compra de mercancía →
+«Diferencia en devoluciones a proveedores»** (`PURCHASE.returnDifference`, por defecto 61359501 costo de
+ventas): débito si el costo promedio era mayor que el precio devuelto, crédito si era menor. Así la cuenta
+de inventario queda igual al kardex. Ej.: compras 10 a $1.000 y 10 a $1.200 (promedio $1.100); devuelves 5
+de la primera: Db proveedores $5.000 y costo de ventas $500, Cr inventario $5.500. Los descuentos sin
+devolución de mercancía no cambian. Las notas anteriores (sin `costValue`) conservan el asiento anterior.
+Pendiente: la **anulación** de una compra con mercancía también saca el kardex al costo promedio pero
+reversa el asiento al precio de compra (diferencia pequeña si el promedio cambió).
+
+## Caja menor y proveedores
+
+- `GET /api/purchases/team` (OWNER, ADMIN, ACCOUNTANT) → personas activas del comercio `[{ id, name, role }]`
+  (sin correos ni teléfonos). El formulario de fondo de caja menor la usa para elegir el responsable (antes
+  el contador solo podía asignarse a sí mismo).
+- Crear un tercero con un documento que ya existe (`POST /api/accounting/third-parties`) responde 409
+  `THIRD_PARTY_EXISTS` con `details { thirdPartyId, name, roles, active, displayDocument }`; el panel
+  ofrece «Ya tienes este proveedor: Usar «Nombre»» y, si hace falta, le agrega el rol Proveedor (y lo activa).
+- Proveedor **declarante de renta**: `declarant` (sí / no / sin dato) en el tercero y en el proveedor
+  rápido de una compra; decide la tarifa de no declarantes.
 
 ## Cuentas por pagar, alertas y resumen
 - Saldo por factura = lo que debes (total − retenciones) − pagos − notas crédito. «Por vencer» = próximos
@@ -374,7 +484,9 @@ ReteIVA entre grandes contribuyentes y otras responsabilidades especiales del pr
   barrido, aunque no haya nada que contabilizar.
 
 ## Pruebas
-`apps/api/test/phase19-purchases.e2e.ts` (compra con IVA y retenciones, kardex y costo promedio,
+`apps/api/test/phase19-purchases.e2e.ts` (unidades de compra y cantidades decimales, devolución al costo
+promedio con cambio de precio, proveedor con NIT existente, equipo para caja menor, reglas de ReteIVA y
+declarantes, borrador de gasto con IA simulada: campos, créditos y nada registrado; compra con IVA y retenciones, kardex y costo promedio,
 mercancía por recibir y recepción del bodeguero, conversión de entradas, nota crédito, gastos pagados y
 a crédito, pagos parciales y de varias facturas, antigüedad, caja menor, anulación, documento soporte,
 multi-tenant, plan y roles, idempotencia, actualización v3) y `packages/shared/src/purchases.test.ts`.

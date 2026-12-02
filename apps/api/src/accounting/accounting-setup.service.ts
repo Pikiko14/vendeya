@@ -455,7 +455,11 @@ export class AccountingSetupService {
       await this.audit.log('accounting.third_party.create', 'AccountingThirdParty', t.id, null, { docType: t.docType, roles: t.roles });
       return this.thirdPartyView(t);
     } catch (e) {
-      if (isUnique(e)) accountingConflict('Ya existe un tercero con ese tipo y número de documento', 'THIRD_PARTY_EXISTS');
+      if (isUnique(e)) {
+        // Se devuelve el tercero existente para que el panel ofrezca usarlo («Ya tienes este proveedor»).
+        const t = await this.prisma.db.accountingThirdParty.findFirst({ where: { docType: dto.docType, docNumber }, select: { id: true, name: true, roles: true, active: true, docNumber: true, dv: true } });
+        accountingConflict(t ? `Ya tienes a ${t.name} con ese documento.` : 'Ya existe un tercero con ese tipo y número de documento', 'THIRD_PARTY_EXISTS', t ? { thirdPartyId: t.id, name: t.name, roles: t.roles, active: t.active, displayDocument: t.dv !== null ? `${t.docNumber}-${t.dv}` : t.docNumber } : undefined);
+      }
       throw e;
     }
   }

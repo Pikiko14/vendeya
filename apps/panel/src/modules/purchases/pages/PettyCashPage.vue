@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { EXPENSE_CATEGORIES, formatCOP, type ExpenseCategory, type PaymentMethodOut } from '@vendeya/shared';
+import { EXPENSE_CATEGORIES, formatCOP, ROLE_LABELS, type ExpenseCategory, type PaymentMethodOut } from '@vendeya/shared';
 import { Calculator, Plus, Receipt, RefreshCcw, WalletCards } from 'lucide-vue-next';
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue';
 import PageHeader from '@/components/PageHeader.vue';
@@ -18,7 +18,6 @@ import { useAuthStore } from '@/stores/auth';
 import { useLocationsStore } from '@/stores/locations';
 import { toast } from '@/stores/toast';
 import { accountingDay } from '@/modules/accounting/api';
-import { teamApi } from '@/modules/settings/api';
 import { CATEGORY_OPTIONS, friendlyError, isInt, METHOD_OUT_LABELS, purchasesApi, todayISO, type PettyCashFund, type PettyCashFundDetail } from '../api';
 import PaidFromField from '../components/PaidFromField.vue';
 import { usePurchasesStore } from '../store';
@@ -79,11 +78,12 @@ async function openCreate() {
   fundErrors.value = {};
   createOpen.value = true;
   try {
-    const r = await teamApi.list();
-    people.value = r.members.map((m) => ({ value: m.user.id, label: `${m.user.name} (${m.user.email})` }));
+    // GET /purchases/team: dueño, administrador y contador ven al equipo (solo nombre y rol).
+    const r = await purchasesApi.team();
+    people.value = r.map((m) => ({ value: m.id, label: `${m.name}${m.id === auth.user?.id ? ' (tú)' : ''} · ${ROLE_LABELS[m.role] ?? m.role}` }));
     peopleLimited.value = false;
   } catch {
-    // Solo propietario y administrador ven el equipo: el contador puede asignarse a sí mismo.
+    // Si no se pudo cargar el equipo, al menos puede asignarse a sí mismo.
     people.value = auth.user ? [{ value: auth.user.id, label: `${auth.user.name} (tú)` }] : [];
     peopleLimited.value = true;
   }

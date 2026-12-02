@@ -438,6 +438,7 @@ export const ACCOUNTING_EVENTS = {
       inTransit: { label: 'Mercancía en tránsito', help: 'Mercancía facturada que aún no llega a la bodega.', default: '14650501' },
       iva: { label: 'IVA descontable', help: 'IVA de tus compras que restas del IVA que cobras.', default: '24080201' },
       payable: { label: 'Proveedores', help: 'Lo que le debes al proveedor.', default: '22050501' },
+      returnDifference: { label: 'Diferencia en devoluciones a proveedores', help: 'La mercancía devuelta sale del inventario al costo promedio y el proveedor la descuenta al precio de compra: la diferencia ajusta el costo de ventas.', default: '61359501' },
     },
   },
   EXPENSE: {
@@ -801,6 +802,8 @@ export const thirdPartySchema = z
     email: z.string().trim().email().max(200).optional(),
     phone: z.string().trim().regex(/^\+?[0-9 ()-]{7,20}$/, 'Teléfono inválido').optional(),
     address: text(200).optional(),
+    /** Declara renta (retención de no declarantes: compras 3,5 %, servicios 6 %). null = no sabemos. */
+    declarant: z.boolean().nullable().optional(),
   })
   .strict()
   .superRefine((p, ctx) => {
@@ -818,6 +821,7 @@ export const thirdPartyUpdateSchema = z
     email: z.string().trim().email().max(200).nullable().optional(),
     phone: z.string().trim().regex(/^\+?[0-9 ()-]{7,20}$/).nullable().optional(),
     address: text(200).nullable().optional(),
+    declarant: z.boolean().nullable().optional(),
     active: z.boolean().optional(),
   })
   .strict();

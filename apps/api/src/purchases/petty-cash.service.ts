@@ -68,6 +68,13 @@ export class PettyCashService {
     return this.posting.enqueue(requireMerchantId(), 'PETTY_CASH', id, kinds).catch(() => 0);
   }
 
+  /** Miembros activos del comercio (RLS): id, nombre y rol. Nunca correos ni teléfonos. */
+  async team() {
+    const rows = await this.prisma.db.membership.findMany({ where: { merchantId: requireMerchantId(), active: true }, select: { userId: true, role: true }, orderBy: { createdAt: 'asc' } });
+    const names = await this.userNames(rows.map((r) => r.userId));
+    return rows.map((m) => ({ id: m.userId, name: names.get(m.userId) ?? 'Persona del equipo', role: m.role }));
+  }
+
   private async userNames(ids: string[]) {
     const users = await this.prisma.system.user.findMany({ where: { id: { in: [...new Set(ids)] } }, select: { id: true, name: true } });
     return new Map(users.map((u) => [u.id, u.name]));

@@ -110,30 +110,31 @@ export const DEFAULT_PLATFORM_SETTINGS = {
 };
 
 /**
- * Parámetros tributarios iniciales (también en la migración de facturación). verified=false: no se
- * confirmaron contra la fuente oficial; la plataforma los valida y edita en /platform/fiscal-years.
+ * Parámetros tributarios por año (también en las migraciones). Validados contra la fuente oficial (ver
+ * docs/contabilidad.md); la plataforma los edita en /platform/fiscal-years. Las bases por fecha de Compras
+ * están en WITHHOLDING_PERIODS (shared) y se editan en /platform/withholding-periods/:year.
  */
 export const FISCAL_YEAR_DEFAULTS = [
   {
     year: 2025,
     uvt: 49_799,
     retefuenteRateBp: 250,
-    retefuenteBaseUvt: 27,
+    retefuenteBaseUvt: 10,
     reteivaRateBp: 1500,
-    reteivaBaseUvt: 27,
-    source: 'UVT: Resolución DIAN 000193 de 2024. Retenciones: DUR 1625 de 2016',
-    verified: false,
-    notes: 'UVT 2025 según la resolución DIAN. Tarifas y bases de retención (2,5 % compras con base 27 UVT; ReteIVA 15 %) son las generales históricas; el Decreto 0572 de 2025 modificó bases mínimas. Validar con el contador antes de producción.',
+    reteivaBaseUvt: 10,
+    source: 'UVT: Resolución DIAN 000193 de 2024. Bases: Decreto 0572 de 2025 desde el 1 jun 2025',
+    verified: true,
+    notes: 'Bases de la mayor parte del año (1 jun–31 dic 2025: 10 UVT). Del 1 ene al 31 may 2025 rigieron 27 UVT (compras) y 4 UVT (servicios); Compras usa la línea de tiempo por fecha (WITHHOLDING_PERIODS).',
   },
   {
     year: 2026,
     uvt: 52_374,
     retefuenteRateBp: 250,
-    retefuenteBaseUvt: 27,
+    retefuenteBaseUvt: 10,
     reteivaRateBp: 1500,
-    reteivaBaseUvt: 27,
-    source: 'UVT 2026: resolución DIAN de fin de 2025 (por confirmar)',
-    verified: false,
-    notes: 'UVT 2026, tarifas y bases de retención por confirmar contra la fuente oficial.',
+    reteivaBaseUvt: 10,
+    source: 'UVT: Resolución DIAN 000238 del 15 dic 2025. Bases: Decreto 0572 de 2025',
+    verified: true,
+    notes: 'Bases de la mayor parte del año (10 UVT). Del 8 may al 30 jun 2026 el Decreto 0572 estuvo suspendido (Auto Consejo de Estado 7 may 2026; Comunicado DIAN 070): rigieron 27 UVT y 4 UVT. Reactivado desde el 1 jul 2026 según asesores (la DIAN no fija la fecha).',
   },
 ];

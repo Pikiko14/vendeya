@@ -113,8 +113,10 @@ export const receivedListQuerySchema = z.object({
   supplier: z.string().trim().max(80).optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  /** true = ya registrada como compra; false = pendiente de registrar. */
+  /** true = ya registrada en Compras; false = pendiente de registrar. */
   linked: z.enum(['true', 'false']).optional(),
+  /** Clase de documento: factura, nota crédito o nota débito del proveedor. */
+  kind: z.enum(['INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE']).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });

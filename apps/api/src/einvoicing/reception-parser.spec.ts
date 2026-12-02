@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { attachedXml, cufeFor, fixture, invoiceXml } from '../../test/fixtures/einvoice-reception/build';
+import { attachedNoteXml, attachedXml, creditNoteXml, cufeFor, debitNoteXml, fixture, invoiceXml } from '../../test/fixtures/einvoice-reception/build';
 import { parseReceivedUpload, parseXml, ReceptionError, safeEntryName, toCents } from './reception-parser';
 
 const fail = async (p: Promise<unknown> | (() => unknown), code: string) => {
@@ -107,6 +107,74 @@ describe('Extractor de facturas recibidas (UBL 2.1)', () => {
     const noXml = new JSZip();
     noXml.file('leeme.txt', 'hola');
     await fail(parseReceivedUpload(await noXml.generateAsync({ type: 'nodebuffer' })), 'ZIP_NO_XML');
+  });
+
+  it('nota crédito UBL 2.1: CUDE, referencia a la factura, concepto, líneas y totales', async () => {
+    const cude = cufeFor('unit-nc');
+    const refCufe = cufeFor('unit-ref');
+    const r = await parseReceivedUpload(Buffer.from(creditNoteXml({ cude, refCufe })));
+    expect(r.format).toBe('INVOICE_XML');
+    const nc = r.invoice;
+    expect(nc).toMatchObject({ kind: 'CREDIT_NOTE', cufe: cude, number: 'NCP45', issueDate: '2026-11-25', invoiceTypeCode: '91', dueDate: null });
+    expect(nc.billingReferences).toEqual([{ number: 'FEP1234', cufe: refCufe, issueDate: '2026-11-20' }]);
+    expect(nc.discrepancy).toEqual({ referenceId: 'FEP1234', code: '1', label: 'Devolución de parte de los bienes o no aceptación de parte del servicio', description: 'Devolución de 2 paquetes de arroz y descuento en el flete' });
+    expect(nc.lines).toHaveLength(2);
+    expect(nc.lines[0]).toMatchObject({ quantity: 2, unitPrice: 200000, base: 400000, taxCode: 'IVA_19', ivaAmount: 76000, supplierCode: 'ARZ-500', barcode: '7701234567890' });
+    expect(nc.lines[1]).toMatchObject({ quantity: 1, base: 500000, taxCode: 'EXCLUIDO', supplierCode: 'FLETE' });
+    expect(nc.totals).toMatchObject({ lineExtension: 900000, iva: 76000, payable: 976000 });
+    expect(nc.warnings).toEqual([]);
+  });
+
+  it('nota débito UBL 2.1 (RequestedMonetaryTotal) y notas dentro del AttachedDocument / ZIP', async () => {
+    const cude = cufeFor('unit-nd');
+    const nd = (await parseReceivedUpload(Buffer.from(debitNoteXml({ cude })))).invoice;
+    expect(nd).toMatchObject({ kind: 'DEBIT_NOTE', cufe: cude, number: 'NDP7', dueDate: '2026-12-26', invoiceTypeCode: null });
+    expect(nd.discrepancy).toMatchObject({ code: '2', label: 'Gastos por cobrar' });
+    expect(nd.lines[0]).toMatchObject({ quantity: 1, base: 300000, ivaAmount: 57000, description: 'Flete adicional entrega urgente' });
+    expect(nd.totals).toMatchObject({ lineExtension: 300000, payable: 357000 });
+
+    const ad = await parseReceivedUpload(Buffer.from(attachedNoteXml('credit', { cude: cufeFor('unit-nc-ad') })));
+    expect(ad).toMatchObject({ format: 'ATTACHED_DOCUMENT', invoice: { kind: 'CREDIT_NOTE', cufe: cufeFor('unit-nc-ad'), dianValidated: true } });
+    const zip = new JSZip();
+    zip.file('nd.xml', attachedNoteXml('debit', { cude: cufeFor('unit-nd-zip') }));
+    zip.file('nd.pdf', Buffer.from('%PDF-1.4'));
+    const z = await parseReceivedUpload(await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+    expect(z).toMatchObject({ format: 'ZIP', innerFormat: 'ATTACHED_DOCUMENT', invoice: { kind: 'DEBIT_NOTE', cufe: cufeFor('unit-nd-zip') } });
+    // El CUDE del contenedor debe coincidir con el de la nota.
+    const mismatch = fixture('attached-document.xml').replace('__INVOICE__', creditNoteXml({ cude: cufeFor('a') })).replace(/__CUFE__/g, cufeFor('b'));
+    const e = await fail(parseReceivedUpload(Buffer.from(mismatch)), 'XML_CUFE_MISMATCH');
+    expect(e.message).toMatch(/CUDE/);
+  });
+
+  it('notas: validaciones y advertencias (sin referencia, tipo no permitido, CUDE, DV, sin totales)', async () => {
+    const noRef = creditNoteXml().replace(/<cac:BillingReference>[\s\S]*<\/cac:BillingReference>/, '').replace(/<cac:DiscrepancyResponse>[\s\S]*<\/cac:DiscrepancyResponse>/, '');
+    const r = (await parseReceivedUpload(Buffer.from(noRef))).invoice;
+    expect(r.billingReferences).toEqual([]);
+    expect(r.warnings.join(' ')).toMatch(/no indica la factura que corrige/);
+    expect(r.warnings.join(' ')).toMatch(/concepto de la corrección/);
+    const badRef = (await parseReceivedUpload(Buffer.from(creditNoteXml({ refCufe: 'zz' })))).invoice;
+    expect(badRef.billingReferences[0]).toMatchObject({ number: 'FEP1234', cufe: null });
+    await fail(parseReceivedUpload(Buffer.from(creditNoteXml({ typeCode: '95' }))), 'UNSUPPORTED_DOCUMENT');
+    await fail(parseReceivedUpload(Buffer.from(creditNoteXml({ cude: 'abc' }))), 'XML_INVALID_CUFE');
+    await fail(parseReceivedUpload(Buffer.from(debitNoteXml({ supplierDv: 9 }))), 'SUPPLIER_DV_INVALID');
+    await fail(parseReceivedUpload(Buffer.from(debitNoteXml().replace(/<cac:RequestedMonetaryTotal>[\s\S]*<\/cac:RequestedMonetaryTotal>/, ''))), 'XML_MISSING_FIELD');
+    await fail(parseReceivedUpload(Buffer.from(creditNoteXml().replace(/<cac:CreditNoteLine>[\s\S]*<\/cac:CreditNoteLine>/, ''))), 'XML_MISSING_FIELD');
+    // Elemento con nombre de nota pero en otro namespace: no se acepta.
+    await fail(parseReceivedUpload(Buffer.from('<CreditNote xmlns="urn:x"/>')), 'NOT_AN_INVOICE');
+    await fail(parseReceivedUpload(Buffer.from('<constructor xmlns="urn:x"/>')), 'NOT_AN_INVOICE');
+  });
+
+  it('seguridad en notas: DOCTYPE/XXE en la nota o dentro del AttachedDocument, ZIP bomba con una nota', async () => {
+    const xxe = creditNoteXml().replace('<CreditNote ', '<!DOCTYPE CreditNote [<!ENTITY x SYSTEM "file:///etc/passwd">]>\n<CreditNote ');
+    await fail(parseReceivedUpload(Buffer.from(xxe)), 'XML_DTD_NOT_ALLOWED');
+    const evil = fixture('attached-document.xml').replace('__INVOICE__', xxe).replace(/__CUFE__/g, cufeFor('x'));
+    await fail(parseReceivedUpload(Buffer.from(evil)), 'XML_DTD_NOT_ALLOWED');
+    const lol = debitNoteXml().replace('<DebitNote ', '<!DOCTYPE lolz [<!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;">]>\n<DebitNote ');
+    await fail(parseReceivedUpload(Buffer.from(lol)), 'XML_DTD_NOT_ALLOWED');
+    const bomb = new JSZip();
+    bomb.file('nota.xml', Buffer.concat([Buffer.from(creditNoteXml()), Buffer.alloc(20 * 1024 * 1024, 0x20)]));
+    await fail(parseReceivedUpload(await bomb.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })), 'FILE_TOO_LARGE');
+    await fail(parseReceivedUpload(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(debitNoteXml(), 'utf16le')])), 'XML_ENCODING');
   });
 
   it('utilidades: montos exactos y nombres de entradas', () => {

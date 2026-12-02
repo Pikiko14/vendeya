@@ -11,21 +11,30 @@ import { cn } from '@/lib/utils';
 import { toast } from '@/stores/toast';
 import { accountingApi, computeDv, thirdPartyBody, thirdPartyErrors, type ThirdParty, type ThirdPartyForm } from '@/modules/accounting/api';
 import { DOC_TYPES } from '@/modules/accounting/labels';
-import { friendlyError, type QuickSupplier } from '../api';
+import { existingThirdParty, friendlyError, type QuickSupplier } from '../api';
 
 /**
  * Crear un proveedor sin salir del formulario: tipo y número de documento (con el DV calculado), nombre,
- * régimen y responsabilidades. Se guarda como tercero con rol «Proveedor».
+ * régimen, responsabilidades y si declara renta. Se guarda como tercero con rol «Proveedor». Si el
+ * documento ya existe, ofrece usar ese tercero (agregándole el rol «Proveedor» si le falta).
  */
 const open = defineModel<boolean>('open', { default: false });
 const props = defineProps<{ initial?: Partial<QuickSupplier> | null }>();
-const emit = defineEmits<{ saved: [t: ThirdParty] }>();
+const emit = defineEmits<{ saved: [t: Pick<ThirdParty, 'id' | 'name'>] }>();
 
 const blank = (): ThirdPartyForm => ({ docType: 'NIT', docNumber: '', personType: 'JURIDICA', name: '', roles: ['SUPPLIER'], regime: '', responsibilities: [], cityCode: '', email: '', phone: '', active: true });
 const form = reactive<ThirdPartyForm>(blank());
 const errors = ref<Record<string, string>>({});
 const serverError = ref<string | null>(null);
 const saving = ref(false);
+const declarant = ref<'' | 'yes' | 'no'>('');
+const existing = ref<ReturnType<typeof existingThirdParty>>(null);
+const using = ref(false);
+const declarantOptions = [
+  { value: '' as const, label: 'No sé (se usa la tarifa de declarantes)' },
+  { value: 'yes' as const, label: 'Sí declara renta' },
+  { value: 'no' as const, label: 'No declara renta' },
+];
 
 let initializing = false;
 watch(open, (o) => {
@@ -43,8 +52,10 @@ watch(open, (o) => {
     phone: i.phone ?? '',
   });
   initializing = false;
+  declarant.value = i.declarant === true ? 'yes' : i.declarant === false ? 'no' : '';
   errors.value = {};
   serverError.value = null;
+  existing.value = null;
 }, { immediate: true });
 watch(
   () => form.docType,
@@ -66,17 +77,41 @@ const toggleIn = (list: string[], v: string) => (list.includes(v) ? list.filter(
 async function save() {
   errors.value = thirdPartyErrors(form);
   serverError.value = null;
+  existing.value = null;
   if (Object.keys(errors.value).length) return;
   saving.value = true;
   try {
-    const t = await accountingApi.createThirdParty(thirdPartyBody({ ...form, roles: ['SUPPLIER'] }, false));
+    const body = thirdPartyBody({ ...form, roles: ['SUPPLIER'] }, false);
+    if (declarant.value) body.declarant = declarant.value === 'yes';
+    const t = await accountingApi.createThirdParty(body);
     toast.success('Proveedor creado', t.name);
     emit('saved', t);
     open.value = false;
   } catch (e) {
-    serverError.value = friendlyError(e, 'No se pudo crear el proveedor');
+    existing.value = existingThirdParty(e);
+    if (!existing.value) serverError.value = friendlyError(e, 'No se pudo crear el proveedor');
   } finally {
     saving.value = false;
+  }
+}
+
+/** «Ya tienes este proveedor»: se elige el existente (con el rol Proveedor y activo). */
+async function useExisting() {
+  const x = existing.value;
+  if (!x) return;
+  using.value = true;
+  serverError.value = null;
+  try {
+    const patch: Record<string, unknown> = {};
+    if (!x.roles.includes('SUPPLIER')) patch.roles = [...x.roles, 'SUPPLIER'].slice(0, 4);
+    if (!x.active) patch.active = true;
+    if (Object.keys(patch).length) await accountingApi.updateThirdParty(x.thirdPartyId, patch);
+    emit('saved', { id: x.thirdPartyId, name: x.name });
+    open.value = false;
+  } catch (e) {
+    serverError.value = friendlyError(e, 'No pudimos usar ese proveedor');
+  } finally {
+    using.value = false;
   }
 }
 </script>
@@ -103,6 +138,9 @@ async function save() {
           <Select id="pur-sup-person" v-model="form.personType" :options="personOptions" />
         </FormField>
       </div>
+      <FormField label="¿Declara renta?" for="pur-sup-declarant" hint="Si no declara, la retención es mayor: compras 3,5 % y servicios 6 %.">
+        <Select id="pur-sup-declarant" v-model="declarant" :options="declarantOptions" data-testid="pur-sup-declarant" />
+      </FormField>
       <FormField label="Régimen" for="pur-sup-regime" hint="Míralo en el RUT o en la factura del proveedor. Si no es responsable de IVA y es persona natural, te sugerimos el documento soporte.">
         <Select id="pur-sup-regime" v-model="form.regime" :options="regimeOptions" />
       </FormField>
@@ -122,6 +160,10 @@ async function save() {
         <FormField label="Teléfono" for="pur-sup-phone" :error="errors.phone" optional>
           <Input id="pur-sup-phone" v-model="form.phone" type="tel" maxlength="20" :invalid="!!errors.phone" />
         </FormField>
+      </div>
+      <div v-if="existing" class="flex flex-wrap items-center gap-2 rounded-lg bg-primary/5 p-3 text-sm" role="alert" data-testid="pur-sup-existing">
+        <span class="min-w-0 flex-1">Ya tienes este proveedor: <strong>{{ existing.name }}</strong><template v-if="existing.displayDocument"> ({{ existing.displayDocument }})</template><template v-if="!existing.active"> · está desactivado</template>.</span>
+        <Button size="sm" :loading="using" data-testid="pur-sup-use-existing" @click="useExisting">{{ existing.active ? 'Usar' : 'Activar y usar' }} «{{ existing.name }}»</Button>
       </div>
       <p v-if="serverError" :class="cn('rounded-lg bg-danger/5 p-3 text-sm text-danger')" role="alert">{{ serverError }}</p>
     </form>

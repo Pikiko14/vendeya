@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatQuantity } from '@vendeya/shared';
 import { PackageCheck } from 'lucide-vue-next';
 import { ref } from 'vue';
 import PageHeader from '@/components/PageHeader.vue';
@@ -58,7 +59,7 @@ async function receive(i: PurchaseListItem) {
           <ul v-if="linesOf(i).length" class="mt-3 divide-y divide-border rounded-lg border border-border text-sm">
             <li v-for="l in linesOf(i)" :key="l.id" class="flex justify-between gap-2 px-3 py-2">
               <span class="min-w-0">{{ l.description ?? 'Producto' }}<span v-if="l.supplierCode" class="text-xs text-fg-muted"> · {{ l.supplierCode }}</span></span>
-              <span class="shrink-0 font-medium tabular-nums">{{ l.quantity }} und.</span>
+              <span class="shrink-0 font-medium tabular-nums">{{ formatQuantity(l.quantity) }} {{ l.unitName ?? 'und.' }}</span>
             </li>
           </ul>
           <RouterLink v-else :to="{ name: 'purchase-invoice', params: { id: i.id } }" class="mt-2 inline-block text-sm text-primary hover:underline">Ver los productos</RouterLink>

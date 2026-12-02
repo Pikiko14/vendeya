@@ -20,6 +20,7 @@ import { toast } from '@/stores/toast';
 import HelpTip from '@/modules/accounting/components/HelpTip.vue';
 import {
   addDays,
+  applyUnit,
   asWholeExpenseLine,
   CATEGORY_OPTIONS,
   draftFromReceived,
@@ -32,6 +33,7 @@ import {
   receptionApi,
   TAX_OPTIONS,
   todayISO,
+  unitOptions,
   withholdingExplanation,
   type DraftPurchaseLine,
   type PurchaseFormState,
@@ -99,6 +101,16 @@ async function loadReceived(id: string) {
     }
     const d = draftFromReceived(doc);
     Object.assign(form, d.form, { lines: d.lines.length ? d.lines : [emptyPurchaseLine()] });
+    // Unidades de compra de los productos reconocidos (para cantidades decimales como 12,5 kg).
+    const ids = [...new Set(form.lines.map((l) => l.variantId).filter((x): x is string => !!x))];
+    if (ids.length) {
+      try {
+        const units = await purchasesApi.units(ids);
+        for (const l of form.lines) l.units = units.find((u) => u.variantId === l.variantId) ?? null;
+      } catch {
+        // Sin unidades: el usuario puede registrar la línea como gasto por el total.
+      }
+    }
     if (!form.dueDate) form.dueDate = addDays(form.issueDate, 30);
     supplierLabel.value = d.supplierLabel;
     draftWarnings.value = doc.warnings ?? [];
@@ -124,14 +136,24 @@ function setKind(l: DraftPurchaseLine, kind: 'product' | 'expense') {
     if (!l.description && l.variantLabel) l.description = l.variantLabel.slice(0, 200);
   }
 }
-function pickVariant(l: DraftPurchaseLine, v: PickedVariant) {
+async function pickVariant(l: DraftPurchaseLine, v: PickedVariant) {
   l.variantId = v.variantId;
   l.variantLabel = `${v.productName}${v.title && v.title !== 'Única' ? ` · ${v.title}` : ''} · ${v.sku}`;
+  l.units = null;
+  applyUnit(l, null);
+  try {
+    l.units = (await purchasesApi.units([v.variantId]))[0] ?? null;
+  } catch {
+    l.units = null;
+  }
 }
 function clearVariant(l: DraftPurchaseLine) {
   l.variantId = null;
   l.variantLabel = '';
+  l.units = null;
+  applyUnit(l, null);
 }
+const hasUnits = (l: DraftPurchaseLine) => (l.units?.units ?? []).some((u) => u.factor > 1);
 function asExpense(i: number) {
   form.lines[i] = asWholeExpenseLine(form.lines[i]!);
 }
@@ -289,12 +311,20 @@ defineExpose({ form, runPreview, submit });
                 </FormField>
               </div>
 
-              <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <FormField label="Cantidad" :for="`pur-l-qty-${l.key}`"><Input :id="`pur-l-qty-${l.key}`" v-model="l.quantity" type="number" min="1" step="1" inputmode="numeric" /></FormField>
-                <FormField label="Costo unitario sin IVA" :for="`pur-l-cost-${l.key}`"><Input :id="`pur-l-cost-${l.key}`" v-model="l.unitCost" type="number" min="0" step="1" inputmode="numeric" prefix="$" /></FormField>
+              <div class="grid grid-cols-2 gap-3" :class="l.kind === 'product' && hasUnits(l) ? 'sm:grid-cols-5' : 'sm:grid-cols-4'">
+                <FormField label="Cantidad" :for="`pur-l-qty-${l.key}`" :hint="l.kind === 'product' ? 'Puedes usar decimales (12,5)' : undefined">
+                  <Input :id="`pur-l-qty-${l.key}`" v-model="l.quantity" type="number" :min="l.kind === 'product' ? '0.001' : '1'" :step="l.kind === 'product' ? '0.001' : '1'" :inputmode="l.kind === 'product' ? 'decimal' : 'numeric'" :data-testid="`pur-line-${i}-qty`" />
+                </FormField>
+                <FormField v-if="l.kind === 'product' && hasUnits(l)" label="Unidad de compra" :for="`pur-l-unit-${l.key}`">
+                  <Select :id="`pur-l-unit-${l.key}`" :model-value="l.saleUnitId ?? ''" :options="unitOptions(l)" :data-testid="`pur-line-${i}-unit`" @update:model-value="applyUnit(l, ($event as string) || null)" />
+                </FormField>
+                <FormField :label="l.unitName ? `Costo por ${l.unitName} sin IVA` : 'Costo unitario sin IVA'" :for="`pur-l-cost-${l.key}`"><Input :id="`pur-l-cost-${l.key}`" v-model="l.unitCost" type="number" min="0" step="1" inputmode="numeric" prefix="$" /></FormField>
                 <FormField label="Descuento" :for="`pur-l-disc-${l.key}`"><Input :id="`pur-l-disc-${l.key}`" v-model="l.discount" type="number" min="0" step="1" inputmode="numeric" prefix="$" /></FormField>
                 <FormField label="IVA" :for="`pur-l-tax-${l.key}`"><Select :id="`pur-l-tax-${l.key}`" v-model="l.taxCode" :options="TAX_OPTIONS" /></FormField>
               </div>
+              <p v-if="l.kind === 'product' && l.unitFactor && l.unitFactor > 1 && lineTotals(l, ivaDeductible)" class="mt-2 text-xs text-fg-muted" :data-testid="`pur-line-${i}-base-qty`">
+                Entran al inventario {{ Math.round(Number(l.quantity) * l.unitFactor).toLocaleString('es-CO') }} {{ l.units?.baseUnitName ?? 'unidades' }}.
+              </p>
               <p v-if="lineTotals(l, ivaDeductible)" class="mt-2 text-right text-xs text-fg-muted">
                 Base {{ formatCOP(lineTotals(l, ivaDeductible)!.base) }} + impuesto {{ formatCOP(lineTotals(l, ivaDeductible)!.tax) }} = <strong class="text-fg">{{ formatCOP(lineTotals(l, ivaDeductible)!.total) }}</strong>
               </p>
@@ -356,6 +386,10 @@ defineExpose({ form, runPreview, submit });
                   </li>
                 </ul>
               </div>
+              <ul v-if="preview.notes?.length || (preview.reteIva && !preview.reteIva.retains && preview.reteIva.ruleId !== 'NOT_AGENT')" class="space-y-1 text-xs text-fg-muted" data-testid="pur-wh-notes">
+                <li v-if="preview.reteIva && !preview.reteIva.retains && preview.reteIva.ruleId !== 'NOT_AGENT'">{{ preview.reteIva.reason }}</li>
+                <li v-for="n in preview.notes" :key="n">{{ n }}</li>
+              </ul>
               <label class="flex items-start gap-2 text-xs">
                 <Checkbox id="pur-no-wh" v-model="form.noWithholdings" />
                 <span>No aplicar retenciones en esta compra</span>

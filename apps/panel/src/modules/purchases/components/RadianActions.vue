@@ -19,7 +19,9 @@ import { friendlyError, radianButtons, receptionApi, type ReceivedDocument } fro
 const props = defineProps<{ doc: ReceivedDocument; canSend: boolean; hasEInvoicing: boolean }>();
 const emit = defineEmits<{ updated: [d: ReceivedDocument] }>();
 
-const buttons = computed(() => radianButtons(props.doc));
+/** Los eventos RADIAN son de la factura (título valor): las notas crédito y débito no los tienen. */
+const isNote = computed(() => props.doc.radianApplies === false || (!!props.doc.kind && props.doc.kind !== 'INVOICE'));
+const buttons = computed(() => (isNote.value ? [] : radianButtons(props.doc)));
 const pending = ref<RadianEventCode | null>(null);
 const reason = ref<RadianClaimReason | ''>('');
 const note = ref('');
@@ -64,7 +66,14 @@ async function send() {
 </script>
 
 <template>
-  <section aria-labelledby="radian-title" class="space-y-3" data-testid="radian">
+  <section v-if="isNote" aria-labelledby="radian-title" class="space-y-2" data-testid="radian-note">
+    <h3 id="radian-title" class="text-[15px] font-semibold text-fg">Pasos ante la DIAN (RADIAN)</h3>
+    <p class="text-sm text-fg-muted">
+      Las notas crédito y débito no llevan acuse, recibo de mercancía, aceptación ni reclamo: esos pasos se hacen sobre la factura.
+      Si algo no cuadra con esta nota, respóndelo en la factura que corrige o habla con el proveedor.
+    </p>
+  </section>
+  <section v-else aria-labelledby="radian-title" class="space-y-3" data-testid="radian">
     <div>
       <h3 id="radian-title" class="text-[15px] font-semibold text-fg">Responder a la DIAN (RADIAN)</h3>
       <p class="text-sm text-fg-muted">Para que la factura quede en firme se confirman unos pasos en orden. Te explicamos cada uno.</p>

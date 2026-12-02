@@ -1,6 +1,9 @@
 import {
   allowedRadianEvents,
+  baseQuantity,
   computePurchaseLine,
+  fractionalQuantityMessage,
+  quantityMilli,
   EXPENSE_CATEGORIES,
   PURCHASE_TAX_CODES,
   RADIAN_EVENT_CODES,
@@ -13,6 +16,8 @@ import {
   type PurchaseTaxCode,
   type RadianClaimReason,
   type RadianEventCode,
+  type ReteIvaAgentType,
+  type ReteIvaDecision,
   type ReceivedStatus,
   type Role,
   type SupportAdjustmentReason,
@@ -21,7 +26,7 @@ import {
 } from '@vendeya/shared';
 import { api, http } from '@/lib/api';
 import { downloadFile, idempotencyKey } from '@/lib/download';
-import { toApiError } from '@/lib/errors';
+import { ApiError, toApiError } from '@/lib/errors';
 import type { Paged } from '@/lib/types';
 
 /**
@@ -72,12 +77,20 @@ export interface QuickSupplier {
   responsibilities?: string[];
   email?: string;
   phone?: string;
+  /** Declara renta (null = no sabemos). */
+  declarant?: boolean | null;
 }
 
 export interface PurchaseSettings {
   withholdingAgent: boolean;
   reteIvaAgent: boolean;
+  /** Por qué practicas ReteIVA (null = según el RUT). */
+  reteIvaAgentType?: ReteIvaAgentType | null;
+  effectiveReteIvaAgentType?: ReteIvaAgentType | null;
+  reteIvaAgentTypes?: { value: ReteIvaAgentType; label: string; help: string }[];
   reteIcaPerMil: number;
+  reteIcaMinGoodsUvt?: number;
+  reteIcaMinServicesUvt?: number;
   ivaDeductible: boolean;
   accountingConfigured: boolean;
   expenseCategories: {
@@ -92,7 +105,8 @@ export interface PurchaseSettings {
     uvt: number;
     reteivaRate: number;
     verified: boolean;
-    concepts: { concept: WithholdingConcept; label: string; baseUvt: number; basePesos: number; rate: number; naturalRate?: number; verified: boolean }[];
+    period?: { from: string; label: string; source: string; verified: boolean };
+    concepts: { concept: WithholdingConcept; label: string; baseUvt: number; basePesos: number; rate: number; naturalRate?: number; nonDeclarantRate?: number; highAmountUvt?: number; highAmountRate?: number; aiu?: boolean; verified: boolean }[];
   };
 }
 
@@ -101,11 +115,17 @@ export interface PurchaseLineInput {
   description?: string;
   expenseCategory?: ExpenseCategory;
   accountId?: string;
+  /** Cantidad en la unidad de compra (hasta 3 decimales con `saleUnitId`, p. ej. 12,5 kg). */
   quantity: number;
+  /** Unidad de compra del producto (de GET /purchases/units). Unidades de inventario = cantidad × factor. */
+  saleUnitId?: string;
+  /** Costo por unidad de compra, sin IVA. */
   unitCost: number;
   discount?: number;
   taxCode: PurchaseTaxCode;
   withholdingConcept?: WithholdingConcept;
+  /** Vigilancia, aseo y temporales: valor del AIU (base de la retención). */
+  aiuBase?: number;
   supplierCode?: string;
   barcode?: string;
 }
@@ -146,6 +166,26 @@ export interface PurchasePreview {
   withholdings: WithholdingView[];
   totals: { subtotal: number; discount: number; tax: number; deductibleIva: number; nonDeductibleTax: number; total: number; withholding: number; payable: number };
   suggestSupportDocument: boolean;
+  /** Por qué se sugiere (o no) la ReteIVA. */
+  reteIva?: ReteIvaDecision;
+  /** Avisos de las retenciones (declarante desconocido, AIU, art. 383). */
+  notes?: string[];
+  period?: { from: string; label: string; source: string; verified: boolean };
+}
+
+/** Unidades de compra de un producto (GET /purchases/units). */
+export interface PurchaseUnits {
+  variantId: string;
+  productId: string;
+  baseUnitName: string;
+  units: { id: string; name: string; factor: number; isDefault: boolean }[];
+}
+
+/** Persona del equipo para la caja menor (GET /purchases/team). */
+export interface TeamMember {
+  id: string;
+  name: string;
+  role: Role;
 }
 
 export interface PurchaseListItem {
@@ -175,7 +215,12 @@ export interface WarehouseLine {
   lineNo: number;
   variantId: string | null;
   description: string | null;
+  /** Cantidad en la unidad de compra (puede tener decimales). */
   quantity: number;
+  /** Unidades del inventario. */
+  baseQuantity?: number;
+  unitName?: string | null;
+  unitFactor?: number;
   supplierCode?: string | null;
   barcode?: string | null;
 }
@@ -193,7 +238,9 @@ export interface PurchaseLineView extends WarehouseLine {
   nonDeductibleTax?: number;
   total?: number;
   withholdingConcept?: WithholdingConcept | null;
+  /** Devuelto, en la unidad de compra. */
   returnedQty?: number;
+  returnedBaseQty?: number;
   creditedBase?: number;
 }
 
@@ -451,10 +498,86 @@ export interface ReceivedDocument {
   duplicate?: boolean;
   dianValidated?: boolean | null;
   createdAt?: string;
+  /** INVOICE (por defecto) | CREDIT_NOTE | DEBIT_NOTE. */
+  kind?: ReceivedKind;
+  kindLabel?: string;
+  /** CUFE (factura) o CUDE (nota); el valor viene en `cufe`. */
+  keyName?: 'CUFE' | 'CUDE';
+  /** false en notas: los eventos RADIAN son solo para facturas. */
+  radianApplies?: boolean;
+  /** Notas: factura que corrigen (y su compra si ya está registrada). */
+  reference?: ReceivedReference | null;
+  discrepancy?: ReceivedDiscrepancy | null;
+  purchaseCreditNoteId?: string | null;
+  creditNoteDraft?: ReceivedCreditNoteDraft | null;
+  debitNoteDraft?: ReceivedDebitNoteDraft | null;
+}
+
+export type ReceivedKind = 'INVOICE' | 'CREDIT_NOTE' | 'DEBIT_NOTE';
+
+export interface ReceivedReference {
+  number: string | null;
+  cufe: string | null;
+  issueDate: string | null;
+  /** true si la factura ya está cargada en Facturas recibidas. */
+  found: boolean;
+  receivedDocumentId: string | null;
+  /** Compra que registró la factura original (si ya se registró). */
+  purchaseInvoiceId: string | null;
+  total: number | null;
+  status: string | null;
+}
+
+export interface ReceivedDiscrepancy {
+  referenceId: string | null;
+  code: string | null;
+  label: string | null;
+  description: string | null;
+}
+
+export interface ReceivedCreditNoteDraftLine {
+  lineNumber: number;
+  description: string;
+  quantity: number;
+  /** Valor sin IVA de la línea de la nota (pesos). */
+  amount: number;
+  invoiceLineId: string | null;
+  invoiceLineDescription: string | null;
+  mode: 'QUANTITY' | 'AMOUNT' | null;
+  matchedBy: 'SUPPLIER_CODE' | 'BARCODE' | 'DESCRIPTION' | 'ONLY_LINE' | null;
+  available: number | null;
+  problem: string | null;
+}
+
+/** Borrador del API para `POST /purchases/credit-notes` (sobre la compra de la factura original). */
+export interface ReceivedCreditNoteDraft {
+  ready: boolean;
+  blockers: string[];
+  warnings: string[];
+  invoiceId: string | null;
+  returnStock: boolean;
+  lines: ReceivedCreditNoteDraftLine[];
+  body: CreditNoteInput | null;
+}
+
+/** Borrador del API para registrar la nota débito como compra nueva (`POST /purchases/invoices`). */
+export interface ReceivedDebitNoteDraft {
+  ready: boolean;
+  blockers: string[];
+  originalPurchaseInvoiceId: string | null;
+  supplierInvoiceNumber: string;
+  cufe: string;
+  receivedDocumentId: string;
+  issueDate: string;
+  notes: string;
 }
 
 export interface ReceivedListItem {
   id: string;
+  kind?: ReceivedKind;
+  kindLabel?: string;
+  referencedNumber?: string | null;
+  purchaseCreditNoteId?: string | null;
   cufe: string;
   number: string;
   issueDate: string;
@@ -548,8 +671,12 @@ async function upload<T>(url: string, files: File[], field: string) {
 
 export const purchasesApi = {
   settings: () => http.get<PurchaseSettings>(`${P}/settings`, { silent: true }),
-  saveSettings: (b: Partial<Pick<PurchaseSettings, 'withholdingAgent' | 'reteIvaAgent' | 'reteIcaPerMil' | 'ivaDeductible'>> & { expenseAccounts?: { category: ExpenseCategory; accountId: string }[] }) =>
+  saveSettings: (b: Partial<Pick<PurchaseSettings, 'withholdingAgent' | 'reteIvaAgent' | 'reteIvaAgentType' | 'reteIcaPerMil' | 'reteIcaMinGoodsUvt' | 'reteIcaMinServicesUvt' | 'ivaDeductible'>> & { expenseAccounts?: { category: ExpenseCategory; accountId: string }[] }) =>
     http.put<PurchaseSettings>(`${P}/settings`, b),
+  /** Unidades de compra (kg, litro, caja…) de los productos. */
+  units: (variantIds: string[]) => (variantIds.length ? http.get<PurchaseUnits[]>(`${P}/units`, { params: { variantIds: variantIds.join(',') }, silent: true }) : Promise.resolve([] as PurchaseUnits[])),
+  /** Personas activas del equipo (responsable de caja menor): id, nombre y rol. */
+  team: () => http.get<TeamMember[]>(`${P}/team`),
 
   invoices: (params: Record<string, unknown>) => http.get<Paged<PurchaseListItem>>(`${P}/invoices`, { params: clean(params) }).then((r) => paged(r)),
   invoice: (id: string) => http.get<PurchaseInvoice>(`${P}/invoices/${id}`),
@@ -684,30 +811,61 @@ export interface DraftPurchaseLine {
   barcode: string;
   /** Cantidad original (decimal) de la factura electrónica, si no es entera. */
   sourceQuantity?: number | null;
+  /** Unidad de compra elegida (null = unidad del inventario) y su factor. */
+  saleUnitId?: string | null;
+  unitName?: string | null;
+  unitFactor?: number;
+  /** Unidades disponibles del producto (se cargan al elegirlo). */
+  units?: PurchaseUnits | null;
 }
 
 let lineSeq = 0;
 export function emptyPurchaseLine(kind: 'product' | 'expense' = 'product'): DraftPurchaseLine {
   lineSeq += 1;
-  return { key: `pl${lineSeq}`, kind, variantId: null, variantLabel: '', description: '', expenseCategory: kind === 'expense' ? 'OTHER' : '', quantity: 1, unitCost: null, discount: null, taxCode: 'IVA_19', supplierCode: '', barcode: '' };
+  return { key: `pl${lineSeq}`, kind, variantId: null, variantLabel: '', description: '', expenseCategory: kind === 'expense' ? 'OTHER' : '', quantity: 1, unitCost: null, discount: null, taxCode: 'IVA_19', supplierCode: '', barcode: '', saleUnitId: null, unitName: null, unitFactor: 1, units: null };
 }
 
+/** Opciones del selector de unidad de una línea: la del inventario y las unidades del producto con su factor. */
+export function unitOptions(l: Pick<DraftPurchaseLine, 'units'>): { value: string; label: string }[] {
+  const u = l.units;
+  const base = { value: '', label: u?.baseUnitName ?? 'Unidad' };
+  return [base, ...(u?.units ?? []).filter((x) => x.factor > 1).map((x) => ({ value: x.id, label: `${x.name} (${x.factor.toLocaleString('es-CO')} ${u?.baseUnitName ?? 'und.'})` }))];
+}
+
+/** Aplica la unidad elegida (id de la unidad o '' para la del inventario). */
+export function applyUnit(l: DraftPurchaseLine, saleUnitId: string | null) {
+  const unit = saleUnitId ? l.units?.units.find((x) => x.id === saleUnitId) : null;
+  l.saleUnitId = unit && unit.factor > 1 ? unit.id : null;
+  l.unitName = unit && unit.factor > 1 ? unit.name : null;
+  l.unitFactor = unit && unit.factor > 1 ? unit.factor : 1;
+}
+
+/** Cantidad válida: positiva y con máximo 3 decimales. */
+export const isQty = (v: unknown): v is number => typeof v === 'number' && quantityMilli(v) !== null;
+
 export function lineError(l: DraftPurchaseLine): string | null {
-  if (l.sourceQuantity && !isInt(l.quantity)) return `La cantidad ${l.sourceQuantity.toLocaleString('es-CO')} no es entera: regístrala como gasto por el total o escribe unidades enteras`;
+  const factor = l.unitFactor ?? 1;
+  if (l.sourceQuantity && l.kind === 'product' && (!isQty(l.quantity) || baseQuantity(l.quantity, factor) === null))
+    return `La factura trae ${l.sourceQuantity.toLocaleString('es-CO', { maximumFractionDigits: 3 })}: elige la unidad de compra (kg, litro…) o regístrala como gasto por el total`;
   if (l.kind === 'product' && !l.variantId) return 'Elige el producto del catálogo o cámbialo a gasto';
   if (l.kind === 'expense' && !l.description.trim()) return 'Escribe qué compraste';
   if (l.kind === 'expense' && !l.expenseCategory) return 'Elige la categoría';
-  if (!isInt(l.quantity) || l.quantity < 1) return 'La cantidad va en unidades enteras';
-  if (!isInt(l.unitCost) || l.unitCost < 0) return 'Escribe el costo por unidad en pesos enteros';
+  if (l.kind === 'expense') {
+    if (!isInt(l.quantity) || l.quantity < 1) return 'En gastos la cantidad va entera: escribe 1 y el valor total';
+  } else {
+    if (!isQty(l.quantity)) return 'Escribe la cantidad (máximo 3 decimales)';
+    if (baseQuantity(l.quantity, factor) === null) return fractionalQuantityMessage(l.quantity, l.unitName ?? l.units?.baseUnitName ?? 'unidades', factor);
+  }
+  if (!isInt(l.unitCost) || l.unitCost < 0) return l.unitName ? `Escribe el costo por ${l.unitName} en pesos enteros` : 'Escribe el costo por unidad en pesos enteros';
   const disc = l.discount ?? 0;
   if (!isInt(disc) || disc < 0) return 'El descuento va en pesos enteros';
-  if (disc > l.quantity * l.unitCost) return 'El descuento supera el valor de la línea';
+  if (disc > Math.round(l.quantity * l.unitCost)) return 'El descuento supera el valor de la línea';
   return null;
 }
 
 /** Totales en vivo de una línea (o null si aún está incompleta). */
 export function lineTotals(l: DraftPurchaseLine, ivaDeductible = true) {
-  if (!isInt(l.quantity) || l.quantity < 1 || !isInt(l.unitCost) || l.unitCost < 0) return null;
+  if (!isQty(l.quantity) || !isInt(l.unitCost) || l.unitCost < 0) return null;
   try {
     return computePurchaseLine({ quantity: l.quantity, unitCost: l.unitCost, discount: l.discount ?? 0, taxCode: l.taxCode }, ivaDeductible);
   } catch {
@@ -719,6 +877,7 @@ export function toLineInput(l: DraftPurchaseLine): PurchaseLineInput {
   const out: PurchaseLineInput = { quantity: Number(l.quantity), unitCost: Number(l.unitCost), discount: l.discount ?? 0, taxCode: l.taxCode };
   if (l.kind === 'product' && l.variantId) {
     out.variantId = l.variantId;
+    if (l.saleUnitId) out.saleUnitId = l.saleUnitId;
     if (l.supplierCode.trim()) out.supplierCode = l.supplierCode.trim();
     if (l.barcode.trim()) out.barcode = l.barcode.trim();
   } else {
@@ -798,8 +957,15 @@ export function supplierFromReceived(s: ReceivedDocument['supplier']): QuickSupp
 
 const RECEIVED_TAX: Record<string, PurchaseTaxCode> = { IVA_19: 'IVA_19', IVA_5: 'IVA_5', IVA_0: 'IVA_0', EXCLUIDO: 'EXCLUIDO', INC_8: 'INC_8' };
 
-/** Borrador de compra desde la factura electrónica recibida (el usuario revisa antes de registrar). */
+/**
+ * Borrador de compra desde la factura electrónica recibida (el usuario revisa antes de registrar).
+ * Una nota débito se registra como compra nueva relacionada con la factura original: sus líneas van como
+ * gasto/cargo (no mueven inventario) y la nota de la compra la relaciona con la factura. Una nota crédito
+ * no es una compra: se registra con «Registrar nota crédito» en su detalle.
+ */
 export function draftFromReceived(doc: ReceivedDocument): { form: Partial<PurchaseFormState>; lines: DraftPurchaseLine[]; supplierLabel: string } {
+  if (doc.kind === 'CREDIT_NOTE') throw new ApiError({ statusCode: 0, code: 'CREDIT_NOTE_NOT_PURCHASE', message: FRIENDLY.CREDIT_NOTE_NOT_PURCHASE! });
+  if (doc.kind === 'DEBIT_NOTE') return debitNotePurchaseDraft(doc);
   const lines = doc.lines.map((l) => {
     const d = emptyPurchaseLine('product');
     const intQty = Number.isInteger(l.quantity) && l.quantity >= 1;
@@ -807,7 +973,8 @@ export function draftFromReceived(doc: ReceivedDocument): { form: Partial<Purcha
       variantId: l.variantId,
       variantLabel: l.variant ? `${l.variant.name} · ${l.variant.sku}` : '',
       description: l.description.slice(0, 200),
-      quantity: intQty ? l.quantity : null,
+      // Decimales (12,5 kg): se conservan; el usuario elige la unidad de compra para que cuadre el inventario.
+      quantity: quantityMilli(l.quantity) !== null ? l.quantity : null,
       sourceQuantity: intQty ? null : l.quantity,
       unitCost: l.unitPrice,
       discount: l.discount || null,
@@ -830,6 +997,131 @@ export function draftFromReceived(doc: ReceivedDocument): { form: Partial<Purcha
     lines,
     supplierLabel: doc.supplier.name,
   };
+}
+
+/** Nota débito → borrador de compra nueva (líneas de gasto/cargo) relacionada con la factura original. */
+export function debitNotePurchaseDraft(doc: ReceivedDocument): { form: Partial<PurchaseFormState>; lines: DraftPurchaseLine[]; supplierLabel: string } {
+  const lines = doc.lines.map((l) => {
+    const d = emptyPurchaseLine('expense');
+    const intQty = Number.isInteger(l.quantity) && l.quantity >= 1;
+    Object.assign(d, {
+      description: (intQty ? l.description : `${l.description} (${l.quantity.toLocaleString('es-CO')})`).slice(0, 200),
+      quantity: intQty ? l.quantity : 1,
+      unitCost: intQty ? l.unitPrice : Math.round(l.quantity * l.unitPrice),
+      discount: l.discount || null,
+      taxCode: RECEIVED_TAX[l.taxCode] ?? (l.ivaRate === 19 ? 'IVA_19' : l.ivaRate === 5 ? 'IVA_5' : 'EXCLUIDO'),
+      supplierCode: l.supplierCode ?? '',
+      barcode: l.barcode ?? '',
+    } satisfies Partial<DraftPurchaseLine>);
+    return d;
+  });
+  const dn = doc.debitNoteDraft;
+  const ref = doc.reference?.number ? ` sobre la factura ${doc.reference.number}` : '';
+  return {
+    form: {
+      thirdPartyId: doc.supplier.thirdPartyId ?? null,
+      supplier: doc.supplier.thirdPartyId ? null : supplierFromReceived(doc.supplier),
+      supplierInvoiceNumber: dn?.supplierInvoiceNumber ?? doc.number,
+      issueDate: doc.issueDate,
+      dueDate: doc.dueDate ?? '',
+      cufe: doc.cufe,
+      receivedDocumentId: doc.id,
+      notes: (dn?.notes ?? `Nota débito ${doc.number}${ref}.`).replace(/[<>]/g, ' ').slice(0, 500),
+    },
+    lines,
+    supplierLabel: doc.supplier.name,
+  };
+}
+
+// ── Notas del proveedor (recepción) ──
+
+export const RECEIVED_KIND_LABELS: Record<ReceivedKind, string> = {
+  INVOICE: 'Factura del proveedor',
+  CREDIT_NOTE: 'Nota crédito del proveedor',
+  DEBIT_NOTE: 'Nota débito del proveedor',
+};
+export const RECEIVED_KIND_OPTIONS = [{ value: '', label: 'Facturas y notas' }, ...(Object.keys(RECEIVED_KIND_LABELS) as ReceivedKind[]).map((k) => ({ value: k, label: RECEIVED_KIND_LABELS[k] }))];
+export const receivedKind = (d: { kind?: ReceivedKind | null }): ReceivedKind => d.kind ?? 'INVOICE';
+export const receivedKindLabel = (d: { kind?: ReceivedKind | null; kindLabel?: string }) => d.kindLabel ?? RECEIVED_KIND_LABELS[receivedKind(d)];
+export function receivedKindVariant(k: ReceivedKind | undefined | null): BadgeVariant {
+  if (k === 'CREDIT_NOTE') return 'success';
+  if (k === 'DEBIT_NOTE') return 'warning';
+  return 'outline';
+}
+/** Título corto del documento: «Factura FEP1234», «Nota crédito NC45». */
+export function receivedTitle(d: Pick<ReceivedDocument, 'number'> & { kind?: ReceivedKind }): string {
+  const k = receivedKind(d);
+  return `${k === 'CREDIT_NOTE' ? 'Nota crédito' : k === 'DEBIT_NOTE' ? 'Nota débito' : 'Factura'} ${d.number}`;
+}
+
+/** Fila editable de la nota crédito: una por línea de la nota. */
+export interface CreditNoteRow {
+  lineNumber: number;
+  description: string;
+  include: boolean;
+  invoiceLineId: string | null;
+  invoiceLineDescription: string | null;
+  mode: 'QUANTITY' | 'AMOUNT';
+  quantity: number | null;
+  amount: number | null;
+  available: number | null;
+  problem: string | null;
+}
+
+/** Filas del formulario a partir del borrador del API (las no relacionadas quedan sin marcar). */
+export function creditNoteRows(draft: ReceivedCreditNoteDraft): CreditNoteRow[] {
+  return draft.lines.map((l) => ({
+    lineNumber: l.lineNumber,
+    description: l.description,
+    include: !!(l.invoiceLineId && l.mode),
+    invoiceLineId: l.invoiceLineId,
+    invoiceLineDescription: l.invoiceLineDescription,
+    mode: l.mode ?? 'AMOUNT',
+    quantity: l.mode === 'QUANTITY' ? l.quantity : null,
+    amount: l.mode === 'QUANTITY' ? null : l.amount,
+    available: l.available,
+    problem: l.problem,
+  }));
+}
+
+/** Valida las filas: al menos una, cada una con su línea de la compra y cantidad/valor enteros. */
+export function creditNoteRowErrors(rows: CreditNoteRow[]): { errors: Record<number, string>; ok: boolean; message: string | null } {
+  const errors: Record<number, string> = {};
+  const used = new Set<string>();
+  const chosen = rows.filter((r) => r.include);
+  for (const r of chosen) {
+    if (!r.invoiceLineId) errors[r.lineNumber] = 'Elige a qué línea de la compra corresponde';
+    else if (used.has(r.invoiceLineId)) errors[r.lineNumber] = 'Esa línea de la compra ya está en otra fila';
+    else if (r.mode === 'QUANTITY' && (!isInt(r.quantity) || r.quantity < 1)) errors[r.lineNumber] = 'Escribe las unidades devueltas (enteras)';
+    else if (r.mode === 'AMOUNT' && (!isInt(r.amount) || r.amount < 1)) errors[r.lineNumber] = 'Escribe el valor sin IVA en pesos enteros';
+    else if (r.mode === 'AMOUNT' && r.available !== null && isInt(r.amount) && r.amount > r.available) errors[r.lineNumber] = `En la compra solo quedan ${r.available.toLocaleString('es-CO')} por acreditar`;
+    if (r.invoiceLineId) used.add(r.invoiceLineId);
+  }
+  const message = chosen.length ? null : 'Elige al menos una línea de la nota';
+  return { errors, ok: !!chosen.length && !Object.keys(errors).length, message };
+}
+
+/** Cuerpo para `POST /purchases/credit-notes` (API de Compras, sin cambios) con el CUDE de la nota. */
+export function creditNotePayload(doc: Pick<ReceivedDocument, 'number' | 'issueDate' | 'cufe' | 'creditNoteDraft'>, rows: CreditNoteRow[], o: { reason: string; returnStock: boolean }): CreditNoteInput {
+  const draft = doc.creditNoteDraft!;
+  const body = draft.body;
+  return {
+    invoiceId: draft.invoiceId ?? body?.invoiceId ?? '',
+    supplierNoteNumber: body?.supplierNoteNumber ?? (doc.number.replace(/[^0-9A-Za-z\-/ .]/g, '').slice(0, 40) || 'NC'),
+    issueDate: body?.issueDate ?? doc.issueDate,
+    reason: o.reason.replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) || body?.reason || 'Nota crédito del proveedor',
+    cufe: body?.cufe ?? doc.cufe,
+    returnStock: o.returnStock,
+    lines: rows.filter((r) => r.include && r.invoiceLineId).map((r) => (r.mode === 'QUANTITY' ? { invoiceLineId: r.invoiceLineId!, quantity: Number(r.quantity) } : { invoiceLineId: r.invoiceLineId!, amount: Number(r.amount) })),
+  };
+}
+
+/** 409 THIRD_PARTY_EXISTS al crear un proveedor: el tercero que ya existe con ese documento. */
+export function existingThirdParty(e: unknown): { thirdPartyId: string; name: string; roles: string[]; active: boolean; displayDocument?: string } | null {
+  const err = toApiError(e);
+  const d = err.details as { thirdPartyId?: unknown; name?: unknown; roles?: unknown; active?: unknown; displayDocument?: unknown } | undefined;
+  if (err.code !== 'THIRD_PARTY_EXISTS' || !d || typeof d.thirdPartyId !== 'string' || typeof d.name !== 'string') return null;
+  return { thirdPartyId: d.thirdPartyId, name: d.name, roles: Array.isArray(d.roles) ? d.roles.filter((r): r is string => typeof r === 'string') : [], active: d.active !== false, displayDocument: typeof d.displayDocument === 'string' ? d.displayDocument : undefined };
 }
 
 /** Cantidad decimal (kg, litros) → línea de gasto por el valor total (una unidad). */
@@ -942,7 +1234,9 @@ const FRIENDLY: Record<string, string> = {
   ZIP_NO_XML: 'El ZIP no trae ningún XML de factura.',
   ZIP_TOO_MANY_ENTRIES: 'El ZIP trae demasiados archivos (máximo 10 y 3 XML).',
   NOT_AN_INVOICE: 'El archivo no es una factura electrónica.',
-  UNSUPPORTED_DOCUMENT: 'Por ahora solo se cargan facturas (no notas crédito ni débito).',
+  UNSUPPORTED_DOCUMENT: 'Este tipo de documento no se puede cargar como compra. Se reciben facturas de venta y notas crédito o débito de proveedores.',
+  RADIAN_NOT_FOR_NOTES: 'Los pasos de la DIAN (acuse, recibo, aceptar o reclamar) son solo para facturas, no para notas.',
+  CREDIT_NOTE_NOT_PURCHASE: 'Una nota crédito no se registra como compra nueva. Ábrela en Facturas recibidas y usa «Registrar nota crédito».',
   SUPPLIER_DV_INVALID: 'El dígito de verificación del NIT del proveedor no corresponde. Pídele al proveedor que revise la factura.',
   XML_CUFE_MISMATCH: 'El CUFE del contenedor no coincide con el de la factura.',
   DUPLICATE_PURCHASE: 'Ya registraste una compra de este proveedor con ese número de factura.',

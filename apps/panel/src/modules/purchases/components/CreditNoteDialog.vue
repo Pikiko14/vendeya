@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatCOP } from '@vendeya/shared';
+import { baseQuantity, formatCOP, formatQuantity, fractionalQuantityMessage } from '@vendeya/shared';
 import { computed, reactive, ref, watch } from 'vue';
 import Button from '@/components/ui/Button.vue';
 import Dialog from '@/components/ui/Dialog.vue';
@@ -8,7 +8,7 @@ import Input from '@/components/ui/Input.vue';
 import Switch from '@/components/ui/Switch.vue';
 import Textarea from '@/components/ui/Textarea.vue';
 import { toast } from '@/stores/toast';
-import { friendlyError, isInt, purchasesApi, todayISO, type CreditNoteInput, type PurchaseInvoice } from '../api';
+import { friendlyError, isInt, isQty, purchasesApi, todayISO, type CreditNoteInput, type PurchaseInvoice } from '../api';
 
 /** Nota crédito o devolución al proveedor sobre una compra: unidades devueltas (mercancía) o valor a descontar (gastos). */
 const open = defineModel<boolean>('open', { default: false });
@@ -25,7 +25,10 @@ const lines = computed(() =>
   props.invoice.lines.map((l) => ({
     ...l,
     product: !!l.variantId,
-    maxQty: Math.max(0, l.quantity - (l.returnedQty ?? 0)),
+    factor: l.unitFactor ?? 1,
+    unitLabel: l.unitName ?? 'unidades',
+    // En la unidad de compra (12,5 kg): lo comprado menos lo devuelto, desde las unidades del inventario.
+    maxQty: Math.max(0, Math.round((((l.baseQuantity ?? l.quantity) - (l.returnedBaseQty ?? l.returnedQty ?? 0)) / (l.unitFactor ?? 1)) * 1000) / 1000),
     maxAmount: Math.max(0, (l.base ?? 0) - (l.creditedBase ?? 0)),
   })),
 );
@@ -47,8 +50,10 @@ function build(): CreditNoteInput | null {
   for (const l of lines.value) {
     const v = values.value[l.id];
     if (v === null || v === undefined || (v as unknown) === '') continue;
-    if (!isInt(v) || v <= 0) e[l.id] = 'Valor inválido';
-    else if (l.product && form.returnStock && v > l.maxQty) e[l.id] = `Máximo ${l.maxQty} unidades`;
+    const qtyMode = l.product && form.returnStock;
+    if (qtyMode ? !isQty(v) : !isInt(v) || v <= 0) e[l.id] = qtyMode ? 'Escribe la cantidad (máximo 3 decimales)' : 'Valor inválido';
+    else if (qtyMode && baseQuantity(v, l.factor) === null) e[l.id] = fractionalQuantityMessage(v, l.unitLabel, l.factor);
+    else if (qtyMode && v > l.maxQty) e[l.id] = `Máximo ${formatQuantity(l.maxQty)} ${l.unitLabel}`;
     else if ((!l.product || !form.returnStock) && v > l.maxAmount) e[l.id] = `Máximo ${formatCOP(l.maxAmount)}`;
     else out.push(l.product && form.returnStock ? { invoiceLineId: l.id, quantity: v } : { invoiceLineId: l.id, amount: v });
   }
@@ -94,12 +99,12 @@ async function save() {
             <label :for="`pur-cn-l-${l.id}`" class="text-sm">
               <span class="font-medium">{{ l.description ?? 'Producto' }}</span>
               <span class="block text-xs text-fg-muted">
-                <template v-if="l.product && form.returnStock">Puedes devolver hasta {{ l.maxQty }} unidades</template>
+                <template v-if="l.product && form.returnStock">Puedes devolver hasta {{ formatQuantity(l.maxQty) }} {{ l.unitLabel }}</template>
                 <template v-else>Valor sin IVA disponible: {{ formatCOP(l.maxAmount) }}</template>
               </span>
             </label>
             <div>
-              <Input :id="`pur-cn-l-${l.id}`" v-model="values[l.id]" type="number" min="1" step="1" inputmode="numeric" :prefix="l.product && form.returnStock ? undefined : '$'" :suffix="l.product && form.returnStock ? 'und.' : undefined" :invalid="!!errors[l.id]" />
+              <Input :id="`pur-cn-l-${l.id}`" v-model="values[l.id]" type="number" :min="l.product && form.returnStock ? '0.001' : '1'" :step="l.product && form.returnStock ? '0.001' : '1'" :inputmode="l.product && form.returnStock ? 'decimal' : 'numeric'" :prefix="l.product && form.returnStock ? undefined : '$'" :suffix="l.product && form.returnStock ? (l.unitName ?? 'und.') : undefined" :invalid="!!errors[l.id]" />
               <p v-if="errors[l.id]" class="mt-1 text-xs text-danger" role="alert">{{ errors[l.id] }}</p>
             </div>
           </li>

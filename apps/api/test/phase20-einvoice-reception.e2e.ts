@@ -12,7 +12,7 @@ import { computeDocumentKey } from '../src/einvoicing/ubl';
 import { MailService } from '../src/mail/mail.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { StorageService } from '../src/storage/storage.service';
-import { attachedXml, cufeFor, fixture, invoiceXml } from './fixtures/einvoice-reception/build';
+import { attachedNoteXml, attachedXml, creditNoteXml, cufeFor, debitNoteXml, fixture, invoiceXml } from './fixtures/einvoice-reception/build';
 import { auth, createTestApp, registerMerchant, setPlan, TestMerchant, uniq } from './helpers';
 
 const key = () => randomUUID();
@@ -415,6 +415,231 @@ describe('Fase 20 — Recepción de facturas, RADIAN y documento soporte', () =>
       await http.post(`/api/einvoicing/support-documents/${dsId}/adjustment-notes`).set(auth(b.token)).send({ reason: '2', description: 'x', full: true }).expect(404);
       const r = await http.get('/api/einvoicing/support-documents').set(auth(b.token)).expect(200);
       expect(r.body.total).toBe(0);
+    });
+  });
+
+  describe('Notas crédito y débito del proveedor', () => {
+    const invCufe = cufeFor('e2e-notes-inv');
+    const ncCude = cufeFor('e2e-nc');
+    const ndCude = cufeFor('e2e-nd');
+    let ncId: string;
+    let ndId: string;
+    let invId: string;
+    let purchaseId: string;
+    let loc: string;
+    const get = (id: string) => http.get(`/api/einvoicing/received/${id}`).set(auth(a.token)).expect(200);
+    const waitFor = async (id: string, field: 'purchaseInvoiceId' | 'purchaseCreditNoteId') => {
+      for (let i = 0; i < 40; i++) {
+        const d = await prisma.system.receivedDocument.findUniqueOrThrow({ where: { id } });
+        if (d[field]) return d[field];
+        await wait(50);
+      }
+      return null;
+    };
+
+    beforeAll(async () => {
+      loc = (await http.get('/api/locations').set(auth(a.token)).expect(200)).body[0].id;
+    });
+
+    it('nota crédito que llega antes que su factura: queda pendiente, es idempotente por CUDE y se relaciona al cargar la factura', async () => {
+      const r = await upload(a, creditNoteXml({ cude: ncCude, refCufe: invCufe }), 'nc.xml').expect(201);
+      ncId = r.body.id;
+      expect(r.body).toMatchObject({
+        kind: 'CREDIT_NOTE',
+        kindLabel: 'Nota crédito del proveedor',
+        keyName: 'CUDE',
+        cufe: ncCude,
+        number: 'NCP45',
+        statusLabel: 'Recibida',
+        radianApplies: false,
+        allowedEvents: [],
+        decisionDeadline: null,
+        linked: false,
+        duplicate: false,
+        reference: { number: 'FEP1234', cufe: invCufe, found: false, receivedDocumentId: null, purchaseInvoiceId: null },
+        discrepancy: { code: '1', label: expect.stringMatching(/Devolución/) },
+        totals: { subtotal: 9000, iva: 760, total: 9760 },
+        creditNoteDraft: { ready: false, body: null },
+        debitNoteDraft: null,
+      });
+      expect(r.body.lines[0]).toMatchObject({ quantity: 2, unitPrice: 2000, variantId: vBarcode, matchedBy: 'BARCODE' });
+      expect(r.body.warnings.join(' ')).toMatch(/Aún no has cargado la factura/);
+      expect(r.body.creditNoteDraft.blockers[0]).toMatch(/No encontramos la factura FEP1234/);
+
+      const again = await upload(a, creditNoteXml({ cude: ncCude, refCufe: invCufe }), 'otra-vez.xml').expect(201);
+      expect(again.body).toMatchObject({ id: ncId, duplicate: true, kind: 'CREDIT_NOTE' });
+      expect(await prisma.system.receivedDocument.count({ where: { merchantId: a.merchantId, cufe: ncCude } })).toBe(1);
+
+      const inv = await upload(a, invoiceXml({ cufe: invCufe })).expect(201);
+      invId = inv.body.id;
+      expect(inv.body).toMatchObject({ kind: 'INVOICE', keyName: 'CUFE', reference: null, radianApplies: true, creditNoteDraft: null });
+      const d = await get(ncId);
+      expect(d.body.reference).toMatchObject({ found: true, receivedDocumentId: invId, purchaseInvoiceId: null, total: 94800 });
+      expect(d.body.creditNoteDraft.blockers[0]).toMatch(/Primero registra la factura FEP1234 como compra/);
+    });
+
+    it('RADIAN no aplica a notas', async () => {
+      const r = await event(a, ncId, { code: '030' }).expect(409);
+      expect(r.body.code).toBe('RADIAN_NOT_FOR_NOTES');
+      expect(await prisma.system.receivedDocumentEvent.count({ where: { receivedDocumentId: ncId } })).toBe(0);
+    });
+
+    it('registra la nota crédito en Compras desde el borrador (POST /api/purchases/credit-notes) y queda vinculada', async () => {
+      const p = await http
+        .post('/api/purchases/invoices')
+        .set(auth(a.token))
+        .send({
+          supplier: { docType: 'NIT', docNumber: '800199436', name: 'Distribuidora El Proveedor SAS', personType: 'JURIDICA' },
+          supplierInvoiceNumber: 'FEP1234',
+          issueDate: '2026-11-20',
+          locationId: loc,
+          cufe: invCufe,
+          receivedDocumentId: invId,
+          withholdings: [],
+          lines: [
+            { variantId: vBarcode, quantity: 10, unitCost: 2000, taxCode: 'IVA_19', supplierCode: 'ARZ-500', barcode: '7701234567890' },
+            { description: 'Servicio de flete', expenseCategory: 'TRANSPORT', quantity: 2, unitCost: 15000, discount: 1000, taxCode: 'EXCLUIDO', supplierCode: 'FLETE' },
+            { variantId: vSku, quantity: 4, unitCost: 10000, taxCode: 'IVA_5', supplierCode: 'ACE-1L' },
+          ],
+        })
+        .expect(201);
+      purchaseId = p.body.id;
+      expect(await waitFor(invId, 'purchaseInvoiceId')).toBe(purchaseId);
+      const arroz = p.body.lines.find((l: { variantId: string }) => l.variantId === vBarcode).id;
+      const flete = p.body.lines.find((l: { supplierCode: string }) => l.supplierCode === 'FLETE').id;
+
+      let d = await get(ncId);
+      expect(d.body.reference).toMatchObject({ found: true, purchaseInvoiceId: purchaseId });
+      expect(d.body.creditNoteDraft).toMatchObject({
+        ready: true,
+        blockers: [],
+        invoiceId: purchaseId,
+        returnStock: true,
+        body: { invoiceId: purchaseId, supplierNoteNumber: 'NCP45', issueDate: '2026-11-25', cufe: ncCude, returnStock: true, lines: [{ invoiceLineId: arroz, quantity: 2 }, { invoiceLineId: flete, amount: 5000 }] },
+      });
+      expect(d.body.creditNoteDraft.body.reason).toMatch(/^Devolución de parte de los bienes.*: Devolución de 2 paquetes de arroz/);
+
+      const cn = await http.post('/api/purchases/credit-notes').set(auth(a.token)).send(d.body.creditNoteDraft.body).expect(201);
+      expect(cn.body).toMatchObject({ invoiceId: purchaseId, subtotal: 9000, taxTotal: 760, total: 9760 });
+      d = await get(ncId);
+      expect(d.body).toMatchObject({ linked: true, purchaseCreditNoteId: cn.body.id, purchaseInvoiceId: null, creditNoteDraft: { ready: false } });
+      expect(d.body.creditNoteDraft.blockers[0]).toMatch(/Ya registraste/);
+      const list = await http.get('/api/einvoicing/received').set(auth(a.token)).query({ kind: 'CREDIT_NOTE', linked: 'true' }).expect(200);
+      expect(list.body.items.map((x: { id: string }) => x.id)).toEqual([ncId]);
+      // Compras no vincula una nota crédito como si fuera una compra.
+      app.get(EventBus).emit('einvoice.received.linked', { merchantId: a.merchantId, receivedDocumentId: ncId, purchaseInvoiceId: randomUUID() });
+      await wait(150);
+      expect((await prisma.system.receivedDocument.findUniqueOrThrow({ where: { id: ncId } })).purchaseInvoiceId).toBeNull();
+    });
+
+    it('nota débito en AttachedDocument: borrador de compra nueva relacionada con la original y vínculo al registrarla', async () => {
+      const r = await upload(a, attachedNoteXml('debit', { cude: ndCude, refCufe: invCufe }), 'nd.xml').expect(201);
+      ndId = r.body.id;
+      expect(r.body).toMatchObject({
+        kind: 'DEBIT_NOTE',
+        kindLabel: 'Nota débito del proveedor',
+        sourceFormat: 'ATTACHED_DOCUMENT',
+        dianValidated: true,
+        number: 'NDP7',
+        dueDate: '2026-12-26',
+        allowedEvents: [],
+        radianApplies: false,
+        reference: { found: true, receivedDocumentId: invId, purchaseInvoiceId: purchaseId },
+        discrepancy: { code: '2', label: 'Gastos por cobrar' },
+        totals: { subtotal: 3000, iva: 570, total: 3570 },
+        creditNoteDraft: null,
+        debitNoteDraft: { ready: true, supplierInvoiceNumber: 'NDP7', cufe: ndCude, receivedDocumentId: ndId, originalPurchaseInvoiceId: purchaseId, issueDate: '2026-11-26' },
+      });
+      expect(r.body.debitNoteDraft.notes).toMatch(/^Nota débito NDP7 sobre la factura FEP1234 .*Gastos por cobrar: Flete adicional/);
+      const p = await http
+        .post('/api/purchases/invoices')
+        .set(auth(a.token))
+        .send({
+          thirdPartyId: r.body.supplier.thirdPartyId,
+          supplierInvoiceNumber: r.body.debitNoteDraft.supplierInvoiceNumber,
+          issueDate: r.body.issueDate,
+          dueDate: r.body.dueDate,
+          locationId: loc,
+          cufe: ndCude,
+          receivedDocumentId: ndId,
+          notes: r.body.debitNoteDraft.notes,
+          withholdings: [],
+          lines: [{ description: 'Flete adicional entrega urgente', expenseCategory: 'TRANSPORT', quantity: 1, unitCost: 3000, taxCode: 'IVA_19' }],
+        })
+        .expect(201);
+      expect(await waitFor(ndId, 'purchaseInvoiceId')).toBe(p.body.id);
+      const d = await get(ndId);
+      expect(d.body).toMatchObject({ linked: true, purchaseInvoiceId: p.body.id, debitNoteDraft: { ready: false } });
+      await event(a, ndId, { code: '030' }).expect(409);
+    });
+
+    it('nota crédito en ZIP sin CUFE en la referencia: se relaciona por número cuando llega la factura', async () => {
+      const zip = new JSZip();
+      zip.file('nc.xml', attachedNoteXml('credit', { cude: cufeFor('e2e-nc-zip'), refCufe: '', refNumber: 'FEP9001', reason: '3' }));
+      zip.file('nc.pdf', Buffer.from('%PDF-1.4'));
+      const r = await upload(a, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }), 'nc.zip').expect(201);
+      expect(r.body).toMatchObject({ kind: 'CREDIT_NOTE', sourceFormat: 'ZIP', reference: { number: 'FEP9001', cufe: null, found: false } });
+      const inv = await upload(a, invoiceXml({ cufe: cufeFor('e2e-fep9001') }).replace('<cbc:ID>FEP1234</cbc:ID>', '<cbc:ID>FEP9001</cbc:ID>')).expect(201);
+      const d = await get(r.body.id);
+      expect(d.body.reference).toMatchObject({ number: 'FEP9001', found: true, receivedDocumentId: inv.body.id });
+      expect(d.body.creditNoteDraft.returnStock).toBe(false);
+    });
+
+    it('entradas maliciosas o ajenas con notas se siguen rechazando sin guardarse', async () => {
+      const before = await prisma.system.receivedDocument.count({ where: { merchantId: a.merchantId } });
+      const xxe = creditNoteXml({ cude: cufeFor('mal-1') }).replace('<CreditNote ', '<!DOCTYPE CreditNote [<!ENTITY x SYSTEM "file:///etc/passwd">]>\n<CreditNote ');
+      let r = await upload(a, xxe, 'nc-xxe.xml').expect(400);
+      expect(r.body.code).toBe('XML_DTD_NOT_ALLOWED');
+      r = await upload(a, fixture('attached-document.xml').replace('__INVOICE__', xxe).replace(/__CUFE__/g, cufeFor('mal-1')), 'ad-xxe.xml').expect(400);
+      expect(r.body.code).toBe('XML_DTD_NOT_ALLOWED');
+      r = await upload(a, creditNoteXml({ typeCode: '95' }), 'nc-95.xml').expect(400);
+      expect(r.body.code).toBe('UNSUPPORTED_DOCUMENT');
+      r = await upload(a, debitNoteXml({ receiverNit: '901555777' }), 'nd-ajena.xml').expect(400);
+      expect(r.body).toMatchObject({ code: 'RECEIVER_MISMATCH', message: expect.stringMatching(/nota débito no está a nombre de tu negocio/) });
+      r = await upload(a, debitNoteXml({ supplierDv: 9 }), 'nd-dv.xml').expect(400);
+      expect(r.body.code).toBe('SUPPLIER_DV_INVALID');
+      const mismatch = fixture('attached-document.xml').replace('__INVOICE__', debitNoteXml({ cude: cufeFor('mal-2') })).replace(/__CUFE__/g, cufeFor('mal-3'));
+      r = await upload(a, mismatch, 'nd-cude.xml').expect(400);
+      expect(r.body.code).toBe('XML_CUFE_MISMATCH');
+      const slip = new JSZip();
+      slip.file('../../nota.xml', creditNoteXml());
+      r = await upload(a, await slip.generateAsync({ type: 'nodebuffer' }), 'slip.zip').expect(400);
+      expect(r.body.code).toBe('ZIP_UNSAFE_PATH');
+      const bomb = new JSZip();
+      bomb.file('nota.xml', Buffer.concat([Buffer.from(creditNoteXml()), Buffer.alloc(30 * 1024 * 1024, 0x20)]));
+      r = await upload(a, await bomb.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }), 'bomba.zip').expect(413);
+      expect(r.body.code).toBe('FILE_TOO_LARGE');
+      expect(await prisma.system.receivedDocument.count({ where: { merchantId: a.merchantId } })).toBe(before);
+    });
+
+    it('carga masiva con facturas y notas mezcladas', async () => {
+      const r = await http
+        .post('/api/einvoicing/received/upload/bulk')
+        .set(auth(a.token))
+        .attach('files', Buffer.from(invoiceXml({ cufe: cufeFor('bulk-mix-inv') })), 'factura.xml')
+        .attach('files', Buffer.from(creditNoteXml({ cude: cufeFor('bulk-mix-nc'), refCufe: cufeFor('bulk-mix-inv') })), 'nc.xml')
+        .attach('files', Buffer.from(attachedNoteXml('debit', { cude: cufeFor('bulk-mix-nd'), refCufe: cufeFor('bulk-mix-inv') })), 'nd.xml')
+        .attach('files', Buffer.from(creditNoteXml({ cude: ncCude, refCufe: invCufe })), 'repetida.xml')
+        .attach('files', Buffer.from(creditNoteXml({ typeCode: '95' })), 'mala.xml')
+        .expect(200);
+      expect(r.body).toMatchObject({ total: 5, created: 3, existing: 1, failed: 1 });
+      expect(r.body.results.map((x: { document?: { kind: string } }) => x.document?.kind ?? null)).toEqual(['INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE', 'CREDIT_NOTE', null]);
+      // Las notas de la misma carga quedan relacionadas con la factura que venía en ella.
+      expect(r.body.results[1].document.reference).toMatchObject({ found: true, receivedDocumentId: r.body.results[0].document.id });
+      expect(r.body.results[4].error.code).toBe('UNSUPPORTED_DOCUMENT');
+    });
+
+    it('lista: filtro y etiqueta por tipo; aislamiento entre comercios', async () => {
+      let r = await http.get('/api/einvoicing/received').set(auth(a.token)).query({ kind: 'DEBIT_NOTE', pageSize: 100 }).expect(200);
+      expect(r.body.total).toBe(2);
+      expect(r.body.items.every((x: { kind: string; kindLabel: string }) => x.kind === 'DEBIT_NOTE' && x.kindLabel === 'Nota débito del proveedor')).toBe(true);
+      r = await http.get('/api/einvoicing/received').set(auth(a.token)).query({ kind: 'INVOICE', from: '2026-11-25' }).expect(200);
+      expect(r.body.total).toBe(0);
+      r = await http.get('/api/einvoicing/received').set(auth(a.token)).query({ kind: 'CREDIT_NOTE', linked: 'false' }).expect(200);
+      expect(r.body.items.map((x: { id: string }) => x.id)).not.toContain(ncId);
+      await http.get('/api/einvoicing/received').set(auth(a.token)).query({ kind: 'RARO' }).expect(400);
+      await http.get(`/api/einvoicing/received/${ncId}`).set(auth(b.token)).expect(404);
+      await event(b, ndId, { code: '030' }).expect(404);
     });
   });
 });

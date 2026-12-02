@@ -2,6 +2,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ACCOUNTING_DEFAULTS_VERSION, PURCHASE_MESSAGES } from '@vendeya/shared';
 import request from 'supertest';
 import { AccountingPostingService, type SourceRef } from '../src/accounting/accounting-posting.service';
+import { AiGatewayService } from '../src/ai/ai-gateway.service';
 import { runAsMerchant } from '../src/common/context';
 import { RedisService } from '../src/common/redis.service';
 import { MailService } from '../src/mail/mail.service';
@@ -102,7 +103,7 @@ describe('Fase 19 — Compras y gastos', () => {
       await http
         .post('/api/accounting/third-parties')
         .set(auth(a.token))
-        .send({ docType: 'NIT', docNumber: '900123456', personType: 'JURIDICA', name: 'Distribuidora El Sol SAS', roles: ['SUPPLIER'], regime: 'RESPONSABLE_IVA', responsibilities: ['O-13'] })
+        .send({ docType: 'NIT', docNumber: '900123456', personType: 'JURIDICA', name: 'Distribuidora El Sol SAS', roles: ['SUPPLIER'], regime: 'RESPONSABLE_IVA', responsibilities: [] })
         .expect(201)
     ).body.id;
     // El comercio es agente de retención, practica ReteIVA y ReteICA al 9,66 por mil.
@@ -240,7 +241,9 @@ describe('Fase 19 — Compras y gastos', () => {
   it('nota crédito del proveedor: devuelve mercancía y reversa inventario, IVA, retenciones y lo que debes', async () => {
     const inv = (await http.get(`/api/purchases/invoices/${inv1}`).set(auth(a.token)).expect(200)).body;
     const line = inv.lines.find((l: { variantId: string }) => l.variantId === pIva);
-    const before = (await stock(pIva)).onHand;
+    const lvl0 = await stock(pIva);
+    const before = lvl0.onHand;
+    const costValue = Math.round(10 * Number(lvl0.avgCost)); // sale del kardex al costo promedio
     const cn = await http
       .post('/api/purchases/credit-notes')
       .set(auth(a.token))
@@ -254,9 +257,11 @@ describe('Fase 19 — Compras y gastos', () => {
       '23654001': { debit: 5_000, credit: 0 },
       '23670101': { debit: 5_700, credit: 0 },
       '23680101': { debit: 1_932, credit: 0 },
-      '14350501': { debit: 0, credit: 200_000 },
+      '14350501': { debit: 0, credit: costValue },
+      '61359501': { debit: 0, credit: 200_000 - costValue },
       '24080201': { debit: 0, credit: 38_000 },
     });
+    expect(costValue).toBeLessThan(200_000);
     const after = (await http.get(`/api/purchases/invoices/${inv1}`).set(auth(a.token)).expect(200)).body;
     expect(after.balance).toBe(2_736_350 - 225_368);
     // No se devuelven más unidades de las compradas.
@@ -446,5 +451,156 @@ describe('Fase 19 — Compras y gastos', () => {
     expect(await prisma.system.accountingAccount.count({ where: { merchantId: m, code: { in: ['23670101', '51359501'] } } })).toBe(2);
     expect(await prisma.system.accountingRule.count({ where: { merchantId: m, event: 'EXPENSE', scope: '*|*' } })).toBe(11);
     expect(await prisma.system.auditLog.count({ where: { merchantId: m, action: 'accounting.defaults_upgrade' } })).toBe(1);
+  });
+  // ───────────── Correcciones de la fase 2 ─────────────
+
+  it('unidades de compra: 12,5 kg entran como 12.500 g con costo por gramo; cantidades que no cuadran → 400; devolución en kg', async () => {
+    const prod = (await http.post('/api/products').set(auth(a.token)).send({ name: 'Queso campesino', basePrice: 30, taxCode: 'IVA_19', saleUnits: [{ name: 'Kilo', factor: 1000 }] }).expect(201)).body;
+    const v = prod.variants[0].id;
+    const units = (await http.get(`/api/purchases/units?variantIds=${v},${pIva}`).set(auth(a.token)).expect(200)).body;
+    const kg = units.find((u: { variantId: string }) => u.variantId === v).units.find((u: { name: string }) => u.name === 'Kilo');
+    expect(kg).toMatchObject({ factor: 1000 });
+    expect(units.find((u: { variantId: string }) => u.variantId === pIva)).toMatchObject({ units: [] });
+    const body = { thirdPartyId: supplier, supplierInvoiceNumber: 'KG-1', issueDate: today, locationId: loc, withholdings: [], lines: [{ variantId: v, saleUnitId: kg.id, quantity: 12.5, unitCost: 8_999, taxCode: 'IVA_19' }] };
+    const pv = (await http.post('/api/purchases/invoices/preview').set(auth(a.token)).send(body).expect(200)).body;
+    expect(pv.totals).toMatchObject({ subtotal: 112_488, tax: 21_373, total: 133_861 });
+    // Sin unidad, 12,5 no son unidades enteras de inventario; la unidad de otro producto tampoco sirve.
+    const frac = await http.post('/api/purchases/invoices').set(auth(a.token)).send({ ...body, supplierInvoiceNumber: 'KG-X', lines: [{ variantId: v, quantity: 12.5, unitCost: 8_999 }] }).expect(400);
+    expect(frac.body).toMatchObject({ code: 'FRACTIONAL_QUANTITY' });
+    expect(frac.body.message).toMatch(/12,5 unidades no es una cantidad entera/);
+    expect((await http.post('/api/purchases/invoices').set(auth(a.token)).send({ ...body, supplierInvoiceNumber: 'KG-Y', lines: [{ variantId: pIva, saleUnitId: kg.id, quantity: 1, unitCost: 1 }] }).expect(400)).body.code).toBe('SALE_UNIT_NOT_FOUND');
+    await http.post('/api/purchases/invoices').set(auth(a.token)).send({ ...body, lines: [{ ...body.lines[0], quantity: 1.2345 }] }).expect(400);
+    const res = await http.post('/api/purchases/invoices').set(auth(a.token)).send(body).expect(201);
+    expect(res.body.lines[0]).toMatchObject({ quantity: 12.5, baseQuantity: 12_500, unitQuantity: 12.5, unitName: 'Kilo', unitFactor: 1000, unitCost: 8_999, base: 112_488, unit: { saleUnitId: kg.id, name: 'Kilo', factor: 1000 } });
+    const lvl = await stock(v);
+    expect(lvl.onHand).toBe(12_500);
+    expect(Number(lvl.avgCost)).toBe(8.99904); // 112.488 / 12.500 g, sin perder pesos
+    const mv = await prisma.system.inventoryMovement.findFirstOrThrow({ where: { merchantId: a.merchantId, variantId: v, type: 'PURCHASE' } });
+    expect(mv.quantity).toBe(12_500);
+    expect(Math.round(mv.quantity * Number(mv.unitCost))).toBe(112_488);
+    const pvch = await posted(a, { sourceType: 'PURCHASE_INVOICE', sourceId: res.body.id, kind: 'PURCHASE' });
+    expect(pvch.lines['14350501']).toEqual({ debit: 112_488, credit: 0 });
+    // El bodeguero ve la cantidad en kilos.
+    expect((await http.get(`/api/purchases/invoices/${res.body.id}`).set(auth(warehouse)).expect(200)).body.lines[0]).toMatchObject({ quantity: 12.5, unitName: 'Kilo', baseQuantity: 12_500 });
+    // Devolución de 2,25 kg (2.250 g): valor proporcional y kardex en gramos.
+    const lineId = res.body.lines[0].id;
+    await http.post('/api/purchases/credit-notes').set(auth(a.token)).send({ invoiceId: res.body.id, supplierNoteNumber: 'NC-KG0', issueDate: today, reason: 'Más de lo comprado', lines: [{ invoiceLineId: lineId, quantity: 13 }] }).expect(400);
+    const cn = await http.post('/api/purchases/credit-notes').set(auth(a.token)).send({ invoiceId: res.body.id, supplierNoteNumber: 'NC-KG1', issueDate: today, reason: 'Queso en mal estado', lines: [{ invoiceLineId: lineId, quantity: 2.25 }] }).expect(201);
+    expect(cn.body).toMatchObject({ subtotal: 20_248 });
+    expect(cn.body.lines[0]).toMatchObject({ quantity: 2_250, unitQuantity: 2.25, costValue: 20_248 });
+    expect((await stock(v)).onHand).toBe(10_250);
+    const after = (await http.get(`/api/purchases/invoices/${res.body.id}`).set(auth(a.token)).expect(200)).body;
+    expect(after.lines[0]).toMatchObject({ returnedQty: 2.25, returnedBaseQty: 2_250 });
+    const cv = await posted(a, { sourceType: 'PURCHASE_CREDIT_NOTE', sourceId: cn.body.id, kind: 'CREDIT_NOTE' });
+    expect(cv.lines['14350501']).toEqual({ debit: 0, credit: 20_248 });
+    expect(cv.lines['61359501']).toBeUndefined();
+  });
+
+  it('devolución al proveedor con cambio de precio: sale al costo promedio y la diferencia va a 61359501; inventario cuadra con el kardex', async () => {
+    const v = (await http.post('/api/products').set(auth(a.token)).send({ name: 'Linterna', basePrice: 5_000, taxCode: 'EXCLUIDO' }).expect(201)).body.variants[0].id;
+    const buy = (n: string, unitCost: number) => http.post('/api/purchases/invoices').set(auth(a.token)).send({ thirdPartyId: supplier, supplierInvoiceNumber: n, issueDate: today, locationId: loc, withholdings: [], lines: [{ variantId: v, quantity: 10, unitCost, taxCode: 'EXCLUIDO' }] }).expect(201);
+    const i1 = (await buy('LIN-1', 1_000)).body;
+    const i2 = (await buy('LIN-2', 1_200)).body;
+    expect(Number((await stock(v)).avgCost)).toBe(1_100);
+    const inv = async (id: string) => (await posted(a, { sourceType: 'PURCHASE_INVOICE', sourceId: id, kind: 'PURCHASE' })).lines['14350501']!.debit;
+    const bought = (await inv(i1.id)) + (await inv(i2.id));
+    // Devuelve 5 de la primera compra (a $1.000): el kardex las saca a $1.100.
+    const cn = await http.post('/api/purchases/credit-notes').set(auth(a.token)).send({ invoiceId: i1.id, supplierNoteNumber: 'NC-LIN', issueDate: today, reason: 'Llegaron dañadas', lines: [{ invoiceLineId: i1.lines[0].id, quantity: 5 }] }).expect(201);
+    expect(cn.body).toMatchObject({ subtotal: 5_000, payableReduction: 5_000 });
+    expect(cn.body.lines[0]).toMatchObject({ quantity: 5, costValue: 5_500 });
+    const v1 = await posted(a, { sourceType: 'PURCHASE_CREDIT_NOTE', sourceId: cn.body.id, kind: 'CREDIT_NOTE' });
+    expect(v1.lines).toEqual({ '22050501': { debit: 5_000, credit: 0 }, '61359501': { debit: 500, credit: 0 }, '14350501': { debit: 0, credit: 5_500 } });
+    const lvl = await stock(v);
+    expect(bought - 5_500).toBe(Math.round(lvl.onHand * Number(lvl.avgCost))); // 16.500 en libros = 15 × 1.100 en el kardex
+    // Al revés: devolver de la compra cara (a $1.200) deja la diferencia a favor (crédito al costo).
+    const cn2 = await http.post('/api/purchases/credit-notes').set(auth(a.token)).send({ invoiceId: i2.id, supplierNoteNumber: 'NC-LIN2', issueDate: today, reason: 'Sobrantes', lines: [{ invoiceLineId: i2.lines[0].id, quantity: 2 }] }).expect(201);
+    const v2 = await posted(a, { sourceType: 'PURCHASE_CREDIT_NOTE', sourceId: cn2.body.id, kind: 'CREDIT_NOTE' });
+    expect(v2.lines).toEqual({ '22050501': { debit: 2_400, credit: 0 }, '61359501': { debit: 0, credit: 200 }, '14350501': { debit: 0, credit: 2_200 } });
+    // Solo descuento en precio (sin devolver mercancía): todo al inventario, sin diferencia.
+    const cn3 = await http.post('/api/purchases/credit-notes').set(auth(a.token)).send({ invoiceId: i2.id, supplierNoteNumber: 'NC-LIN3', issueDate: today, reason: 'Descuento', returnStock: false, lines: [{ invoiceLineId: i2.lines[0].id, amount: 1_000 }] }).expect(201);
+    expect((await posted(a, { sourceType: 'PURCHASE_CREDIT_NOTE', sourceId: cn3.body.id, kind: 'CREDIT_NOTE' })).lines).toEqual({ '22050501': { debit: 1_000, credit: 0 }, '14350501': { debit: 0, credit: 1_000 } });
+  });
+
+  it('proveedor con un NIT que ya existe: 409 con el tercero para usarlo', async () => {
+    const r = await http.post('/api/accounting/third-parties').set(auth(a.token)).send({ docType: 'NIT', docNumber: '900123456', personType: 'JURIDICA', name: 'Otro nombre', roles: ['SUPPLIER'] }).expect(409);
+    expect(r.body).toMatchObject({ code: 'THIRD_PARTY_EXISTS', details: { thirdPartyId: supplier, name: 'Distribuidora El Sol SAS', active: true } });
+    expect(r.body.details.roles).toContain('SUPPLIER');
+    expect(r.body.message).toMatch(/Ya tienes a Distribuidora El Sol SAS/);
+  });
+
+  it('caja menor: el contador elige el responsable con GET /purchases/team (sin correos ni teléfonos)', async () => {
+    await http.get('/api/purchases/team').set(auth(seller)).expect(403);
+    // El plan no admite más usuarios: el vendedor pasa a ser contador.
+    const m = await prisma.system.membership.findFirstOrThrow({ where: { merchantId: a.merchantId, role: 'SELLER' } });
+    await prisma.system.membership.update({ where: { id: m.id }, data: { role: 'ACCOUNTANT' } });
+    await app.get(RedisService).delPrefix('principal:');
+    const accountant = { token: seller, userId: m.userId };
+    const team = (await http.get('/api/purchases/team').set(auth(accountant.token)).expect(200)).body;
+    expect(team).toEqual(expect.arrayContaining([expect.objectContaining({ id: cashier.userId, name: 'Usuario CASHIER', role: 'CASHIER' }), expect.objectContaining({ id: accountant.userId, role: 'ACCOUNTANT' })]));
+    expect(JSON.stringify(team)).not.toMatch(/@|email|phone/);
+    expect(Object.keys(team[0]).sort()).toEqual(['id', 'name', 'role']);
+    await http.get('/api/purchases/team').set(auth(readonly)).expect(403);
+    expect((await http.get('/api/purchases/team').set(auth(b.token)).expect(200)).body.map((m: { id: string }) => m.id)).not.toContain(cashier.userId);
+    await http.post('/api/purchases/petty-cash/funds').set(auth(accountant.token)).send({ locationId: loc, name: 'Caja del contador', custodianUserId: cashier.userId, amount: 50_000 }).expect(201);
+  });
+
+  it('ReteIVA por reglas: no al gran contribuyente, sí al Régimen Simple; declarantes y no declarantes; aviso de declarante desconocido', async () => {
+    const mk = async (docNumber: string, extra: Record<string, unknown>) => (await http.post('/api/accounting/third-parties').set(auth(a.token)).send({ docType: 'NIT', docNumber, personType: 'JURIDICA', name: `Proveedor ${docNumber}`, roles: ['SUPPLIER'], ...extra }).expect(201)).body.id;
+    const gc = await mk('800100200', { regime: 'RESPONSABLE_IVA', responsibilities: ['O-13'] });
+    const simple = await mk('800100300', { regime: 'SIMPLE', responsibilities: ['O-47'] });
+    const line = { variantId: pIva, quantity: 100, unitCost: 20_000, taxCode: 'IVA_19' };
+    const pv = (id: string, lines: unknown[] = [line]) => http.post('/api/purchases/invoices/preview').set(auth(a.token)).send({ thirdPartyId: id, supplierInvoiceNumber: 'P-1', issueDate: today, locationId: loc, lines }).expect(200).then((r) => r.body);
+    const g = await pv(gc);
+    expect(g.withholdings.map((w: { kind: string }) => w.kind)).toEqual(['RETEFUENTE', 'RETEICA']);
+    expect(g.reteIva).toMatchObject({ retains: false, ruleId: 'ENTRE_AGENTES', supplierClass: 'GRAN_CONTRIBUYENTE' });
+    expect(g.period).toMatchObject({ label: expect.any(String) });
+    const s = await pv(simple);
+    expect(s.withholdings.map((w: { kind: string; amount: number }) => [w.kind, w.amount])).toEqual([['RETEIVA', 57_000], ['RETEICA', 19_320]]); // sin retefuente al Simple
+    expect(s.reteIva.ruleId).toBe('SIMPLE');
+    // La persona siempre puede cambiarlas: retenciones a mano.
+    expect((await http.post('/api/purchases/invoices/preview').set(auth(a.token)).send({ thirdPartyId: gc, supplierInvoiceNumber: 'P-1', issueDate: today, locationId: loc, lines: [line], withholdings: [{ kind: 'RETEIVA', base: 380_000, rate: 15 }] }).expect(200)).body.totals.withholding).toBe(57_000);
+    // Servicios a persona natural: 4 % si declara (o no sabemos, con aviso), 6 % si no declara.
+    const nat = async (doc: string, declarant: boolean | null) => (await http.post('/api/accounting/third-parties').set(auth(a.token)).send({ docType: 'CC', docNumber: doc, personType: 'NATURAL', name: `Técnico ${doc}`, roles: ['SUPPLIER'], regime: 'NO_RESPONSABLE_IVA', declarant }).expect(201)).body.id;
+    const svc = [{ description: 'Mantenimiento', expenseCategory: 'MAINTENANCE', quantity: 1, unitCost: 1_000_000 }];
+    const rf = (body: { withholdings: Array<{ kind: string; rate: number }> }) => body.withholdings.find((w) => w.kind === 'RETEFUENTE')?.rate;
+    expect(rf(await pv(await nat('10203040', false), svc))).toBe(6);
+    expect(rf(await pv(await nat('10203041', true), svc))).toBe(4);
+    const unknown = await pv(await nat('10203042', null), svc);
+    expect(rf(unknown)).toBe(4);
+    expect(unknown.notes.join(' ')).toMatch(/declara renta/);
+    // Configuración: tipo de agente de ReteIVA y bases mínimas de ReteICA.
+    const st = (await http.put('/api/purchases/settings').set(auth(a.token)).send({ reteIvaAgentType: 'GRAN_CONTRIBUYENTE', reteIcaMinGoodsUvt: 27, reteIcaMinServicesUvt: 4 }).expect(200)).body;
+    expect(st).toMatchObject({ reteIvaAgentType: 'GRAN_CONTRIBUYENTE', effectiveReteIvaAgentType: 'GRAN_CONTRIBUYENTE', reteIcaMinGoodsUvt: 27, reteIcaMinServicesUvt: 4 });
+    expect(st.withholdingYear.period).toMatchObject({ from: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+    const small = await pv(simple, [{ variantId: pIva, quantity: 10, unitCost: 100_000, taxCode: 'IVA_19' }]); // 1.000.000 < 27 UVT: sin ReteICA
+    expect(small.withholdings.map((w: { kind: string }) => w.kind)).toEqual(['RETEIVA']);
+    await http.put('/api/purchases/settings').set(auth(a.token)).send({ reteIvaAgentType: null, reteIcaMinGoodsUvt: 0, reteIcaMinServicesUvt: 0 }).expect(200);
+  });
+
+  it('borrador de gasto con IA (plan con IA, proveedor simulado): datos, créditos y nada registrado', async () => {
+    const d = await registerMerchant(app, 'Compras IA');
+    await setPlan(app, d.merchantId, 'DISTRIBUTOR');
+    await prisma.system.user.updateMany({ where: { email: d.email }, data: { emailVerifiedAt: new Date() } });
+    await app.get(RedisService).delPrefix('principal:');
+    const gateway = app.get(AiGatewayService);
+    await gateway.grant(d.merchantId, 20, 'MONTHLY_GRANT', 'test');
+    const before = (await http.get('/api/ai/status').set(auth(d.token)).expect(200)).body.balance;
+    const draft = { amount: 119_000, iva: 19_000, date: '2026-11-28', supplierName: 'Ferretería La 14 SAS', supplierDocument: '900555444', invoiceNumber: 'FV-889', category: 'MAINTENANCE', description: 'Repuestos para la puerta', confidence: 0.92 };
+    const spy = jest.spyOn(gateway.provider, 'complete').mockResolvedValueOnce({ text: JSON.stringify(draft), toolCalls: [], stopReason: 'end_turn', content: [], usage: { input: 900, output: 120, cacheRead: 0, cacheWrite: 0 } } as never);
+    const r = await http.post('/api/purchases/expenses/ai-draft').set(auth(d.token)).attach('file', Buffer.from('%PDF-1.4 recibo de ferretería'), 'recibo.pdf').expect(200);
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+    expect(r.body).toEqual({
+      draft: { date: '2026-11-28', amount: 119_000, iva: 19_000, category: 'MAINTENANCE', description: 'Repuestos para la puerta', supplierName: 'Ferretería La 14 SAS', supplierDocument: '900555444', supplierInvoiceNumber: 'FV-889' },
+      confidence: 0.92,
+      note: expect.stringMatching(/No se registró nada/),
+    });
+    const after = (await http.get('/api/ai/status').set(auth(d.token)).expect(200)).body.balance;
+    expect(before - after).toBe(3); // visión = 3 créditos
+    // Nada se registró ni se contabilizó.
+    expect(await prisma.system.purchaseInvoice.count({ where: { merchantId: d.merchantId } })).toBe(0);
+    expect(await prisma.system.accountingVoucher.count({ where: { merchantId: d.merchantId } })).toBe(0);
+    expect(await prisma.system.accountingThirdParty.count({ where: { merchantId: d.merchantId, docNumber: '900555444' } })).toBe(0);
+    expect(await prisma.system.auditLog.count({ where: { merchantId: d.merchantId, action: 'purchases.expense.ai_draft' } })).toBe(1);
   });
 });

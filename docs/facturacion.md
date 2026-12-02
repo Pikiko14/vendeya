@@ -282,6 +282,7 @@ con el **AttachedDocument** de la DIAN y el PDF). En **Compras** el comercio sub
    (cantidad, precio sin impuestos, descuento, IVA/INC, código del proveedor, código de barras GTIN),
    impuestos, retenciones informadas y totales. Montos exactos en centavos; la API los entrega también
    en pesos enteros para prellenar la compra.
+   También recibe **notas crédito y débito** del proveedor (ver §8.1).
 4. **Sugiere el producto** de cada línea: equivalencias del proveedor (`SupplierProductCode`, las aprende
    Compras), código de barras único o SKU igual al código del proveedor.
 5. **Guarda** el original en el almacenamiento privado (descarga por URL firmada de 5 minutos) y la
@@ -311,6 +312,43 @@ pueda negociar la factura (factoring).
 **Simulado**: la respuesta de la DIAN (acepta de inmediato si el CUFE tiene forma válida; con
 `[SIMULAR-CAIDA]` en la nota simula caída del proveedor). **Real**: orden, plazos, CUDE y XML.
 El proveedor real debe implementar `sendReceptionEvent` (ver §5).
+
+### 8.1 Notas crédito y débito del proveedor
+
+El proveedor corrige su factura con una **nota crédito** (devolución, descuento, ajuste de precio,
+anulación) o una **nota débito** (intereses, gastos por cobrar, cambio del valor). Se cargan igual que las
+facturas: XML UBL 2.1 `CreditNote` / `DebitNote`, dentro del AttachedDocument o en un ZIP, y se pueden
+mezclar con facturas en la carga masiva. **Mismas defensas** que la factura (sin DTD/entidades, límites,
+ZIP seguro, DV del proveedor, NIT del comprador = comercio, CUDE del contenedor = el de la nota).
+
+- **Qué se lee**: CUDE (`cbc:UUID`, SHA-384), número, fechas, `CreditNoteTypeCode` (solo **91**; otro tipo,
+  p. ej. 95, → `UNSUPPORTED_DOCUMENT`), factura que corrige (`BillingReference/InvoiceDocumentReference`:
+  número, CUFE, fecha), concepto (`DiscrepancyResponse`: código y descripción, con su nombre según el anexo
+  técnico: crédito 1–6, débito 1–4), líneas (`CreditedQuantity` / `DebitedQuantity`), impuestos y totales
+  (`LegalMonetaryTotal`; en la nota débito `RequestedMonetaryTotal`). Si falta la referencia o el concepto
+  queda como advertencia.
+- **Cómo se guarda**: `ReceivedDocument` con `kind` = `INVOICE | CREDIT_NOTE | DEBIT_NOTE`; el CUDE va en
+  `cufe`, así la unicidad **comercio + CUFE/CUDE** también hace idempotente la nota. Se relaciona con la
+  factura recibida que corrige (`referencedDocumentId`) por CUFE o, si la nota no lo trae, por número del
+  mismo proveedor; si la nota llega **antes** que la factura, se relaciona cuando la factura se carga.
+  Migración `20261214120000_einvoice_reception_notes` (aditiva; la tabla ya tiene RLS forzada).
+- **RADIAN no aplica a notas**: los eventos 030/032/033/031 son de la factura (título valor). La nota no
+  muestra botones; el API responde `409 RADIAN_NOT_FOR_NOTES`. Su estado visible es «Recibida».
+- **Registro en Compras (sin cambiar la API de Compras)**:
+  - **Nota crédito** → `POST /api/purchases/credit-notes` sobre la **compra que registró la factura
+    original**. El detalle trae `creditNoteDraft` con el cuerpo listo: cada línea de la nota se empareja
+    con una línea de la compra (código del proveedor, código de barras, descripción o única línea);
+    conceptos 1 (devolución) y 2 (anulación) → unidades (`quantity`, sale del inventario); los demás →
+    valor sin IVA (`amount`, con tope en lo que queda por acreditar). El panel envía el **CUDE** como `cufe`
+    y así la nota queda vinculada (`purchaseCreditNoteId`). Requisitos: la factura original cargada y
+    registrada como compra, no anulada ni pendiente de recepción.
+  - **Nota débito** → **compra nueva** del mismo proveedor con `POST /api/purchases/invoices`
+    (`supplierInvoiceNumber` = número de la nota, `cufe` = CUDE, `receivedDocumentId` = la nota y `notes`
+    que la relaciona con la factura original). Sus líneas se prellenan como gasto/cargo (no mueven
+    inventario). Compras emite `einvoice.received.linked` y la nota queda vinculada a esa compra.
+  - Compras no tiene hoy «compra complementaria» ni ajuste de costo de inventario por nota débito: si la
+    nota débito cambia el costo de mercancía, el contador debe reclasificarlo (pendiente). Tampoco hay un campo de Compras que guarde el vínculo
+    nota débito → compra original: queda en el texto de `notes` y en `reference` de la nota recibida.
 
 ## 9. Documento soporte en adquisiciones a no obligados a facturar
 

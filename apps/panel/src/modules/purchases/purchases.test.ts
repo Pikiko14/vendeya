@@ -21,7 +21,14 @@ import type { MonthSummary } from '@/modules/accounting/api';
 import PurchasesLayout from './PurchasesLayout.vue';
 import {
   allocationCheck,
+  applyUnit,
   draftFromReceived,
+  emptyPurchaseLine,
+  existingThirdParty,
+  lineError,
+  lineTotals,
+  toLineInput,
+  unitOptions,
   expenseErrors,
   expensePayload,
   friendlyError,
@@ -352,7 +359,7 @@ describe('cargar factura electrónica y registrarla como compra', () => {
     await flushPromises();
     expect(http.post).not.toHaveBeenCalledWith('/purchases/invoices', expect.anything());
     expect(w.text()).toContain('Elige el producto del catálogo o cámbialo a gasto');
-    expect(w.text()).toContain('La cantidad 2,5 no es entera');
+    expect(w.text()).toContain('La factura trae 2,5: elige la unidad de compra');
 
     // El flete va como gasto; el queso (2,5 kg) como gasto por el total.
     Object.assign(vm.form.lines[1]!, { kind: 'expense', expenseCategory: 'TRANSPORT' });
@@ -684,5 +691,112 @@ describe('resumen contable: gastos y cuentas por pagar', () => {
     const w = mount(MonthSummaryView, { props: { summary: old, month: '2026-12' }, global: { stubs } });
     expect(w.find('[data-testid="acc-card-spent"]').exists()).toBe(false);
     expect(w.find('[data-testid="acc-card-payables"]').exists()).toBe(false);
+  });
+});
+
+// ───────────────────────── Correcciones de la fase 2 ─────────────────────────
+
+const KILO_UNITS = [{ variantId: 'v2', productId: 'p2', baseUnitName: 'Gramo', units: [{ id: 'su0', name: 'Gramo', factor: 1, isDefault: true }, { id: 'su1', name: 'Kilo', factor: 1000, isDefault: false }] }];
+
+describe('unidades de compra y cantidades decimales', () => {
+  it('helpers: la cantidad × factor debe dar unidades enteras; la unidad viaja en el payload', () => {
+    const l = { ...emptyPurchaseLine('product'), variantId: 'v2', variantLabel: 'Queso', quantity: 12.5, unitCost: 9_000, units: KILO_UNITS[0]! };
+    expect(unitOptions(l)).toEqual([{ value: '', label: 'Gramo' }, { value: 'su1', label: 'Kilo (1.000 Gramo)' }]);
+    expect(lineError(l)).toMatch(/12,5 Gramo no es una cantidad entera/);
+    applyUnit(l, 'su1');
+    expect(l).toMatchObject({ saleUnitId: 'su1', unitName: 'Kilo', unitFactor: 1000 });
+    expect(lineError(l)).toBeNull();
+    expect(lineTotals(l)).toMatchObject({ base: 112_500 });
+    expect(toLineInput(l)).toMatchObject({ variantId: 'v2', saleUnitId: 'su1', quantity: 12.5, unitCost: 9_000 });
+    expect(lineError({ ...l, quantity: 1.2345 })).toMatch(/máximo 3 decimales/);
+    applyUnit(l, null);
+    expect(toLineInput(l).saleUnitId).toBeUndefined();
+    // Gastos: cantidad entera.
+    expect(lineError({ ...emptyPurchaseLine('expense'), description: 'Gasolina', quantity: 2.5, unitCost: 15_000 })).toMatch(/cantidad va entera/);
+  });
+
+  it('factura electrónica con 12,5: se elige «Kilo» y se registra con saleUnitId; muestra lo que entra al inventario', async () => {
+    login('OWNER');
+    const doc: ReceivedDocument = { ...RECEIVED, lines: [{ lineNumber: 1, description: 'Queso costeño', quantity: 12.5, unitCode: 'KGM', unitPrice: 9_000, discount: 0, subtotal: 112_500, taxCode: 'EXCLUIDO', ivaRate: null, iva: 0, supplierCode: 'QSO', barcode: null, variantId: 'v2', matchedBy: 'EQUIVALENCE', variant: { id: 'v2', sku: 'QSO', name: 'Queso' } }] };
+    getRoutes({ '/einvoicing/received/r1': doc, '/purchases/settings': SETTINGS, '/purchases/units': KILO_UNITS });
+    vi.mocked(http.post).mockImplementation(async (url: string) => (url.endsWith('/preview') ? null : { id: 'inv9', supplier: { id: 'tnew', name: 'Granos' }, balance: 1 }) as never);
+    const router = await makeRouter('/compras/nueva?recibida=r1');
+    const w = mount(PurchaseFormPage, { attachTo: document.body, global: { plugins: [router] } });
+    await flushPromises();
+    const vm = w.vm as unknown as { form: PurchaseFormState; submit: () => Promise<void> };
+    expect(vm.form.lines[0]).toMatchObject({ variantId: 'v2', quantity: 12.5, sourceQuantity: 12.5 });
+    expect(http.get).toHaveBeenCalledWith('/purchases/units', expect.objectContaining({ params: { variantIds: 'v2' } }));
+    await vm.submit();
+    await flushPromises();
+    expect(http.post).not.toHaveBeenCalledWith('/purchases/invoices', expect.anything());
+    expect(w.text()).toContain('La factura trae 12,5: elige la unidad de compra');
+    const sel = w.get('[data-testid="pur-line-0-unit"]').element as HTMLSelectElement;
+    sel.selectedIndex = [...sel.options].findIndex((o) => o.text.startsWith('Kilo'));
+    sel.dispatchEvent(new Event('change'));
+    await flushPromises();
+    expect(w.get('[data-testid="pur-line-0-base-qty"]').text()).toContain('12.500 Gramo');
+    expect(w.text()).toContain('Costo por Kilo sin IVA');
+    await vm.submit();
+    await flushPromises();
+    expect(http.post).toHaveBeenCalledWith('/purchases/invoices', expect.objectContaining({ lines: [expect.objectContaining({ variantId: 'v2', saleUnitId: 'su1', quantity: 12.5, unitCost: 9_000 })] }));
+    w.unmount();
+  });
+});
+
+describe('proveedor con un NIT que ya existe', () => {
+  it('ofrece «Usar» el existente, le agrega el rol Proveedor y lo elige', async () => {
+    login('ACCOUNTANT');
+    const conflict = Object.assign(new Error('x'), { isAxiosError: true, response: { status: 409, data: { statusCode: 409, code: 'THIRD_PARTY_EXISTS', message: 'Ya tienes a Lácteos del Sur SAS con ese documento.', details: { thirdPartyId: 't9', name: 'Lácteos del Sur SAS', roles: ['CUSTOMER'], active: true, displayDocument: '900123456-8' } } } });
+    vi.mocked(http.post).mockRejectedValueOnce(conflict as never);
+    vi.mocked(http.patch).mockResolvedValueOnce({ id: 't9', name: 'Lácteos del Sur SAS' } as never);
+    const w = mount(QuickSupplierDialog, { props: { open: true }, attachTo: document.body });
+    await flushPromises();
+    const body = document.body;
+    const set = async (sel: string, v: string) => {
+      const el = body.querySelector<HTMLInputElement>(sel)!;
+      el.value = v;
+      el.dispatchEvent(new Event('input'));
+      await flushPromises();
+    };
+    await set('#pur-sup-docnumber', '900123456');
+    await set('#pur-sup-name', 'Lacteos del sur');
+    const decl = body.querySelector<HTMLSelectElement>('#pur-sup-declarant')!;
+    decl.selectedIndex = [...decl.options].findIndex((o) => o.text === 'No declara renta');
+    decl.dispatchEvent(new Event('change'));
+    await flushPromises();
+    body.querySelector<HTMLFormElement>('#pur-supplier-form')!.dispatchEvent(new Event('submit'));
+    await flushPromises();
+    expect(http.post).toHaveBeenCalledWith('/accounting/third-parties', expect.objectContaining({ docNumber: '900123456', declarant: false }));
+    const box = body.querySelector('[data-testid="pur-sup-existing"]')!;
+    expect(box.textContent).toContain('Ya tienes este proveedor');
+    expect(box.textContent).toContain('Usar «Lácteos del Sur SAS»');
+    (body.querySelector('[data-testid="pur-sup-use-existing"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(http.patch).toHaveBeenCalledWith('/accounting/third-parties/t9', { roles: ['CUSTOMER', 'SUPPLIER'] });
+    expect(w.emitted('saved')?.[0]?.[0]).toEqual({ id: 't9', name: 'Lácteos del Sur SAS' });
+    w.unmount();
+  });
+
+  it('solo un 409 con el tercero se convierte en la oferta', () => {
+    expect(existingThirdParty(new Error('x'))).toBeNull();
+  });
+});
+
+describe('caja menor: responsable', () => {
+  it('el contador elige al responsable con /purchases/team (nombre y rol, sin correo)', async () => {
+    login('ACCOUNTANT');
+    getRoutes({ '/purchases/petty-cash/funds': [], '/purchases/team': [{ id: 'u2', name: 'Luis', role: 'CASHIER' }, { id: 'u1', name: 'Ana', role: 'ACCOUNTANT' }] });
+    const router = await makeRouter('/compras/caja-menor');
+    const w = mount(PettyCashPage, { attachTo: document.body, global: { plugins: [router] } });
+    await flushPromises();
+    const btn = w.findAll('button').find((b) => b.text().includes('Nuevo fondo'))!;
+    await btn.trigger('click');
+    await flushPromises();
+    expect(http.get).toHaveBeenCalledWith('/purchases/team');
+    expect(http.get).not.toHaveBeenCalledWith('/users', expect.anything());
+    const opts = [...document.body.querySelectorAll<HTMLOptionElement>('#pc-cust option')].map((o) => o.text);
+    expect(opts).toEqual(expect.arrayContaining(['Luis · Cajero', 'Ana (tú) · Contador']));
+    expect(document.body.textContent).not.toContain('Solo el propietario o un administrador');
+    w.unmount();
   });
 });

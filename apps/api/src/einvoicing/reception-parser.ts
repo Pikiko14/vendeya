@@ -41,6 +41,8 @@ const NS = {
   ext: 'urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2',
   sts: 'dian:gov:co:facturaelectronica:Structures-2-1',
   invoice: 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2',
+  creditNote: 'urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2',
+  debitNote: 'urn:oasis:names:specification:ubl:schema:xsd:DebitNote-2',
   attached: 'urn:oasis:names:specification:ubl:schema:xsd:AttachedDocument-2',
   appResponse: 'urn:oasis:names:specification:ubl:schema:xsd:ApplicationResponse-2',
 } as const;
@@ -227,7 +229,41 @@ export type ParsedLine = {
 export type ParsedWithholding = { scheme: 'RETEIVA' | 'RETEFUENTE' | 'RETEICA' | 'OTRA'; schemeCode: string; base: number; rate: number | null; amount: number };
 export type ParsedTaxSubtotal = { schemeCode: string; scheme: string; rate: number | null; base: number; tax: number };
 
+/** Clase de documento recibido: factura de venta del proveedor o nota crédito / débito sobre una factura. */
+export const RECEIVED_KINDS = ['INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE'] as const;
+export type ReceivedKind = (typeof RECEIVED_KINDS)[number];
+export const RECEIVED_KIND_LABELS: Record<ReceivedKind, string> = {
+  INVOICE: 'Factura del proveedor',
+  CREDIT_NOTE: 'Nota crédito del proveedor',
+  DEBIT_NOTE: 'Nota débito del proveedor',
+};
+
+/** Conceptos de corrección de la nota crédito (anexo técnico de factura electrónica, tabla 13.2.4). */
+export const CREDIT_NOTE_REASONS: Record<string, string> = {
+  '1': 'Devolución de parte de los bienes o no aceptación de parte del servicio',
+  '2': 'Anulación de la factura',
+  '3': 'Rebaja o descuento parcial o total',
+  '4': 'Ajuste de precio',
+  '5': 'Descuento comercial por pronto pago',
+  '6': 'Descuento comercial por volumen de ventas',
+};
+/** Conceptos de corrección de la nota débito (anexo técnico, tabla 13.2.5). */
+export const DEBIT_NOTE_REASONS: Record<string, string> = {
+  '1': 'Intereses',
+  '2': 'Gastos por cobrar',
+  '3': 'Cambio del valor',
+  '4': 'Otros',
+};
+
+/** Factura que corrige la nota (cac:BillingReference/cac:InvoiceDocumentReference). */
+export type ParsedBillingReference = { number: string; cufe: string | null; issueDate: string | null };
+/** Concepto de la corrección (cac:DiscrepancyResponse). */
+export type ParsedDiscrepancy = { referenceId: string | null; code: string | null; label: string | null; description: string | null };
+
 export type ParsedInvoice = {
+  /** INVOICE | CREDIT_NOTE | DEBIT_NOTE. */
+  kind: ReceivedKind;
+  /** CUFE de la factura o CUDE de la nota (SHA-384, 96 caracteres hexadecimales). */
   cufe: string;
   invoiceTypeCode: string | null;
   customizationId: string;
@@ -246,6 +282,10 @@ export type ParsedInvoice = {
   taxSubtotals: ParsedTaxSubtotal[];
   withholdings: ParsedWithholding[];
   totals: { lineExtension: number; taxExclusive: number; taxInclusive: number; allowance: number; charge: number; prepaid: number; payable: number; iva: number; inc: number; otherTaxes: number; taxTotal: number; withholdingTotal: number };
+  /** Notas: facturas que corrige (normalmente una). Vacío en facturas. */
+  billingReferences: ParsedBillingReference[];
+  /** Notas: concepto de la corrección. null en facturas. */
+  discrepancy: ParsedDiscrepancy | null;
   /** true si el AttachedDocument trae la validación de la DIAN (ApplicationResponse con código 02). */
   dianValidated: boolean | null;
   warnings: string[];
@@ -308,12 +348,64 @@ function lineTaxCode(ivaRate: number | null, incRate: number | null, hasIva: boo
   return found ?? 'OTHER';
 }
 
-/** Extrae la factura de un elemento raíz Invoice (UBL 2.1, anexo DIAN). */
-export function extractInvoice(root: XNode): ParsedInvoice {
-  if (root.name !== 'Invoice' || root.ns !== NS.invoice) {
-    if (root.name === 'CreditNote' || root.name === 'DebitNote') throw new ReceptionError('Por ahora solo se reciben facturas de venta. Las notas crédito o débito del proveedor regístralas en la compra.', 'UNSUPPORTED_DOCUMENT');
-    throw new ReceptionError('El archivo no es una factura electrónica UBL 2.1 (se esperaba el elemento Invoice).', 'NOT_AN_INVOICE');
+type DocSpec = {
+  kind: ReceivedKind;
+  ns: string;
+  /** Nombre en los mensajes ("la factura", "la nota crédito"). */
+  the: string;
+  key: 'CUFE' | 'CUDE';
+  line: string;
+  qty: string;
+  totals: string[];
+  typeCode: string | null;
+};
+const DOC_SPECS: Record<string, DocSpec> = {
+  Invoice: { kind: 'INVOICE', ns: NS.invoice, the: 'la factura', key: 'CUFE', line: 'cac:InvoiceLine', qty: 'cbc:InvoicedQuantity', totals: ['cac:LegalMonetaryTotal'], typeCode: 'cbc:InvoiceTypeCode' },
+  CreditNote: { kind: 'CREDIT_NOTE', ns: NS.creditNote, the: 'la nota crédito', key: 'CUDE', line: 'cac:CreditNoteLine', qty: 'cbc:CreditedQuantity', totals: ['cac:LegalMonetaryTotal'], typeCode: 'cbc:CreditNoteTypeCode' },
+  // La DIAN usa RequestedMonetaryTotal en la nota débito (UBL 2.1); se acepta también LegalMonetaryTotal.
+  DebitNote: { kind: 'DEBIT_NOTE', ns: NS.debitNote, the: 'la nota débito', key: 'CUDE', line: 'cac:DebitNoteLine', qty: 'cbc:DebitedQuantity', totals: ['cac:RequestedMonetaryTotal', 'cac:LegalMonetaryTotal'], typeCode: null },
+};
+
+const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+const cap = (s: string) => `${s[0]!.toUpperCase()}${s.slice(1)}`;
+
+/** Facturas que corrige la nota y concepto de la corrección (solo notas). */
+function noteReferences(root: XNode, spec: DocSpec, warnings: string[]) {
+  const billingReferences: ParsedBillingReference[] = [];
+  for (const br of all(root, 'cac:BillingReference').slice(0, 20)) {
+    const ref = at(br, 'cac:InvoiceDocumentReference');
+    if (!ref) continue;
+    const number = txt(ref, 'cbc:ID').replace(/[^0-9A-Za-z\-/ .]/g, '').slice(0, 40);
+    const rawCufe = txt(ref, 'cbc:UUID').toLowerCase();
+    const cufe = /^[a-f0-9]{96}$/.test(rawCufe) ? rawCufe : null;
+    if (rawCufe && !cufe) warnings.push(`El CUFE de la factura que corrige ${spec.the} no es válido: no la pudimos relacionar automáticamente.`);
+    const day = txt(ref, 'cbc:IssueDate');
+    if (number || cufe) billingReferences.push({ number, cufe, issueDate: isDay(day) ? day : null });
   }
+  if (!billingReferences.length) warnings.push(`${cap(spec.the)} no indica la factura que corrige: relaciónala tú al registrarla.`);
+  const dr = at(root, 'cac:DiscrepancyResponse');
+  if (!dr) warnings.push(`${cap(spec.the)} no trae el concepto de la corrección.`);
+  const code = txt(dr, 'cbc:ResponseCode').slice(0, 4) || null;
+  const labels = spec.kind === 'CREDIT_NOTE' ? CREDIT_NOTE_REASONS : DEBIT_NOTE_REASONS;
+  const discrepancy: ParsedDiscrepancy = {
+    referenceId: txt(dr, 'cbc:ReferenceID').slice(0, 40) || null,
+    code,
+    label: code ? (labels[code] ?? null) : null,
+    description: txt(dr, 'cbc:Description').replace(/\s+/g, ' ').slice(0, 300) || null,
+  };
+  return { billingReferences, discrepancy };
+}
+
+/**
+ * Extrae el documento de un elemento raíz Invoice, CreditNote o DebitNote (UBL 2.1, anexo DIAN).
+ * Las notas usan el CUDE (cbc:UUID) y referencian la factura que corrigen (BillingReference).
+ */
+export function extractDocument(root: XNode): ParsedInvoice {
+  const spec = Object.prototype.hasOwnProperty.call(DOC_SPECS, root.name) ? DOC_SPECS[root.name] : undefined;
+  if (!spec || root.ns !== spec.ns) {
+    throw new ReceptionError('El archivo no es una factura ni una nota crédito o débito electrónica UBL 2.1 (se esperaba Invoice, CreditNote o DebitNote).', 'NOT_AN_INVOICE');
+  }
+  const isNote = spec.kind !== 'INVOICE';
   const warnings: string[] = [];
   const ubl = txt(root, 'cbc:UBLVersionID');
   if (ubl !== 'UBL 2.1') throw new ReceptionError(`La versión UBL del documento es "${ubl.slice(0, 20) || 'sin versión'}"; se esperaba UBL 2.1.`, 'XML_UBL_VERSION');
@@ -323,16 +415,18 @@ export function extractInvoice(root: XNode): ParsedInvoice {
   if (!profileId) throw new ReceptionError('El XML no trae el ProfileID (versión del documento DIAN).', 'XML_MISSING_FIELD');
   if (!/DIAN 2\.1/i.test(profileId)) warnings.push(`El ProfileID "${profileId.slice(0, 80)}" no corresponde al formato DIAN 2.1.`);
   const cufe = txt(root, 'cbc:UUID').toLowerCase();
-  if (!/^[a-f0-9]{96}$/.test(cufe)) throw new ReceptionError('El CUFE de la factura (cbc:UUID) no es válido: debe ser un código SHA-384 de 96 caracteres.', 'XML_INVALID_CUFE');
+  if (!/^[a-f0-9]{96}$/.test(cufe)) throw new ReceptionError(`El ${spec.key} de ${spec.the} (cbc:UUID) no es válido: debe ser un código SHA-384 de 96 caracteres.`, 'XML_INVALID_CUFE');
   const number = txt(root, 'cbc:ID').slice(0, 40);
-  if (!number) throw new ReceptionError('El XML no trae el número de la factura.', 'XML_MISSING_FIELD');
+  if (!number) throw new ReceptionError(`El XML no trae el número de ${spec.the}.`, 'XML_MISSING_FIELD');
   const issueDate = txt(root, 'cbc:IssueDate');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(issueDate) || Number.isNaN(Date.parse(issueDate))) throw new ReceptionError('El XML no trae una fecha de emisión válida.', 'XML_MISSING_FIELD');
+  if (!isDay(issueDate)) throw new ReceptionError('El XML no trae una fecha de emisión válida.', 'XML_MISSING_FIELD');
   const dueRaw = txt(root, 'cbc:DueDate') || txt(root, 'cac:PaymentMeans/cbc:PaymentDueDate');
-  const typeCode = txt(root, 'cbc:InvoiceTypeCode') || null;
-  if (typeCode && !['01', '02', '03', '04'].includes(typeCode)) throw new ReceptionError(`El tipo de factura ${typeCode.slice(0, 4)} no se puede recibir como compra.`, 'UNSUPPORTED_DOCUMENT');
+  const typeCode = (spec.typeCode ? txt(root, spec.typeCode) : '').slice(0, 4) || null;
+  if (spec.kind === 'INVOICE' && typeCode && !['01', '02', '03', '04'].includes(typeCode)) throw new ReceptionError(`El tipo de factura ${typeCode} no se puede recibir como compra.`, 'UNSUPPORTED_DOCUMENT');
+  // 91 = nota crédito electrónica. Otros (p. ej. 95, nota de ajuste del documento soporte) no los emite un proveedor con factura.
+  if (spec.kind === 'CREDIT_NOTE' && typeCode && typeCode !== '91') throw new ReceptionError(`El tipo de nota crédito ${typeCode} no se puede recibir de un proveedor.`, 'UNSUPPORTED_DOCUMENT');
   const currency = (txt(root, 'cbc:DocumentCurrencyCode') || 'COP').slice(0, 3).toUpperCase();
-  if (currency !== 'COP') warnings.push(`La factura está en ${currency}: los valores se muestran en esa moneda.`);
+  if (currency !== 'COP') warnings.push(`${cap(spec.the)} está en ${currency}: los valores se muestran en esa moneda.`);
 
   const supplier = party(at(root, 'cac:AccountingSupplierParty'), 'proveedor');
   const receiver = party(at(root, 'cac:AccountingCustomerParty'), 'comprador');
@@ -343,12 +437,13 @@ export function extractInvoice(root: XNode): ParsedInvoice {
   } else warnings.push('El emisor no está identificado con NIT.');
 
   const prefix = txt(find(root, 'sts:AuthorizedInvoices') ?? undefined, 'sts:Prefix') || null;
+  const refs = isNote ? noteReferences(root, spec, warnings) : { billingReferences: [], discrepancy: null };
 
-  const lineNodes = all(root, 'cac:InvoiceLine');
-  if (!lineNodes.length) throw new ReceptionError('La factura no tiene líneas de detalle.', 'XML_MISSING_FIELD');
-  if (lineNodes.length > RECEPTION_LIMITS.maxLines) throw new ReceptionError(`La factura tiene más de ${RECEPTION_LIMITS.maxLines} líneas.`, 'XML_TOO_COMPLEX');
+  const lineNodes = all(root, spec.line);
+  if (!lineNodes.length) throw new ReceptionError(`${cap(spec.the)} no tiene líneas de detalle.`, 'XML_MISSING_FIELD');
+  if (lineNodes.length > RECEPTION_LIMITS.maxLines) throw new ReceptionError(`${cap(spec.the)} tiene más de ${RECEPTION_LIMITS.maxLines} líneas.`, 'XML_TOO_COMPLEX');
   const lines: ParsedLine[] = lineNodes.map((l, i) => {
-    const qtyNode = at(l, 'cbc:InvoicedQuantity');
+    const qtyNode = at(l, spec.qty);
     const quantity = toQuantity(txt(qtyNode) || '1');
     const base = toCents(txt(l, 'cbc:LineExtensionAmount'), 'valor de la línea');
     let discount = 0;
@@ -433,8 +528,8 @@ export function extractInvoice(root: XNode): ParsedInvoice {
       });
     }
   }
-  const lmt = at(root, 'cac:LegalMonetaryTotal');
-  if (!lmt) throw new ReceptionError('El XML no trae los totales de la factura (LegalMonetaryTotal).', 'XML_MISSING_FIELD');
+  const lmt = spec.totals.map((t) => at(root, t)).find(Boolean) ?? null;
+  if (!lmt) throw new ReceptionError(`El XML no trae los totales de ${spec.the} (${spec.totals[0]!.slice(4)}).`, 'XML_MISSING_FIELD');
   const payableRaw = txt(lmt, 'cbc:PayableAmount');
   if (!payableRaw) throw new ReceptionError('El XML no trae el valor total a pagar.', 'XML_MISSING_FIELD');
   const sumScheme = (code: string) => taxSubtotals.filter((t) => t.schemeCode === code).reduce((s, t) => s + t.tax, 0);
@@ -455,11 +550,12 @@ export function extractInvoice(root: XNode): ParsedInvoice {
     taxTotal,
     withholdingTotal: withholdings.reduce((s, w) => s + w.amount, 0),
   };
-  if (totals.payable < 0 || totals.lineExtension < 0) throw new ReceptionError('La factura tiene totales negativos.', 'XML_INVALID_AMOUNT');
+  if (totals.payable < 0 || totals.lineExtension < 0) throw new ReceptionError(`${cap(spec.the)} tiene totales negativos.`, 'XML_INVALID_AMOUNT');
   const linesBase = lines.reduce((s, l) => s + l.base, 0);
-  if (Math.abs(linesBase - totals.lineExtension) > lines.length) warnings.push('La suma de las líneas no coincide con el subtotal de la factura: revisa los valores antes de registrar la compra.');
+  if (Math.abs(linesBase - totals.lineExtension) > lines.length) warnings.push(`La suma de las líneas no coincide con el subtotal de ${spec.the}: revisa los valores antes de registrarla.`);
 
   return {
+    kind: spec.kind,
     cufe,
     invoiceTypeCode: typeCode,
     customizationId: customizationId.slice(0, 10),
@@ -481,20 +577,27 @@ export function extractInvoice(root: XNode): ParsedInvoice {
     taxSubtotals,
     withholdings,
     totals,
+    billingReferences: refs.billingReferences,
+    discrepancy: refs.discrepancy,
     dianValidated: null,
     warnings,
   };
 }
 
+/** Compatibilidad: nombre anterior (antes solo se recibían facturas). */
+export const extractInvoice = extractDocument;
+
 /** AttachedDocument (contenedor de la DIAN): saca la factura embebida (CDATA) y la validación de la DIAN. */
 function fromAttached(root: XNode): { invoice: ParsedInvoice } {
   const embedded = txt(root, 'cac:Attachment/cac:ExternalReference/cbc:Description');
-  if (!embedded) throw new ReceptionError('El AttachedDocument no trae la factura embebida.', 'XML_MISSING_FIELD');
+  if (!embedded) throw new ReceptionError('El AttachedDocument no trae la factura o nota embebida.', 'XML_MISSING_FIELD');
   const inner = parseXml(embedded);
   if (inner.name === 'AttachedDocument') throw new ReceptionError('El AttachedDocument trae otro contenedor anidado: no se permite.', 'XML_NESTED');
-  const invoice = extractInvoice(inner);
+  const invoice = extractDocument(inner);
   const parentCufe = txt(root, 'cac:ParentDocumentLineReference/cac:DocumentReference/cbc:UUID').toLowerCase();
-  if (parentCufe && parentCufe !== invoice.cufe) throw new ReceptionError('El CUFE del contenedor (AttachedDocument) no coincide con el de la factura embebida.', 'XML_CUFE_MISMATCH');
+  if (parentCufe && parentCufe !== invoice.cufe) {
+    throw new ReceptionError(`El ${invoice.kind === 'INVOICE' ? 'CUFE' : 'CUDE'} del contenedor (AttachedDocument) no coincide con el del documento embebido.`, 'XML_CUFE_MISMATCH');
+  }
   // Validación previa de la DIAN (ApplicationResponse embebido): 02 = documento validado.
   const validation = txt(root, 'cac:ParentDocumentLineReference/cac:DocumentReference/cac:Attachment/cac:ExternalReference/cbc:Description');
   if (validation) {
@@ -513,7 +616,7 @@ function fromAttached(root: XNode): { invoice: ParsedInvoice } {
 function parseDocumentXml(buf: Buffer): { innerFormat: 'INVOICE_XML' | 'ATTACHED_DOCUMENT'; invoice: ParsedInvoice } {
   const root = parseXml(decodeXml(buf));
   if (root.name === 'AttachedDocument' && root.ns === NS.attached) return { innerFormat: 'ATTACHED_DOCUMENT', ...fromAttached(root) };
-  return { innerFormat: 'INVOICE_XML', invoice: extractInvoice(root) };
+  return { innerFormat: 'INVOICE_XML', invoice: extractDocument(root) };
 }
 
 // ───────────────────────── ZIP ─────────────────────────

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { EXPENSE_CATEGORIES, formatCOP, PURCHASE_TAX_CODES, SUPPORT_DOCUMENT_INFO } from '@vendeya/shared';
+import { EXPENSE_CATEGORIES, formatCOP, formatQuantity, PURCHASE_TAX_CODES, SUPPORT_DOCUMENT_INFO } from '@vendeya/shared';
 import { Ban, FileCheck2, HandCoins, PackageCheck, Paperclip, Undo2 } from 'lucide-vue-next';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
@@ -152,9 +152,9 @@ async function onAttach(e: Event) {
                     {{ l.description ?? 'Producto' }}
                     <span v-if="l.expenseCategoryLabel" class="block text-xs text-fg-muted">{{ l.expenseCategoryLabel }}</span>
                     <span v-if="l.supplierCode" class="block text-xs text-fg-muted">Código del proveedor: {{ l.supplierCode }}</span>
-                    <span v-if="l.returnedQty" class="block text-xs text-warning">Devueltas: {{ l.returnedQty }}</span>
+                    <span v-if="l.returnedQty" class="block text-xs text-warning">Devuelto: {{ formatQuantity(l.returnedQty) }} {{ l.unitName ?? 'und.' }}</span>
                   </td>
-                  <td class="text-right tabular-nums">{{ l.quantity }}</td>
+                  <td class="text-right tabular-nums">{{ formatQuantity(l.quantity) }}<span v-if="l.unitName" class="text-fg-muted"> {{ l.unitName }}</span><span v-if="l.unitFactor && l.unitFactor > 1" class="block text-xs text-fg-muted">{{ (l.baseQuantity ?? 0).toLocaleString('es-CO') }} en inventario</span></td>
                   <template v-if="showCosts">
                     <td class="text-right tabular-nums">{{ formatCOP(l.unitCost ?? 0) }}</td>
                     <td class="whitespace-nowrap">{{ l.taxCode ? PURCHASE_TAX_CODES[l.taxCode]?.label : '' }}</td>

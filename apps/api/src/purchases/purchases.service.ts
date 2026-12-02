@@ -1,8 +1,19 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma, type PurchaseInvoice, type PurchaseInvoiceLine } from '@prisma/client';
 import {
+  baseQuantity,
+  computeSuggestedWithholdings,
   convertEntrySchema,
   creditNoteSchema,
+  effectiveReteIvaAgentType,
+  fractionalQuantityMessage,
+  formatQuantity,
+  RETEIVA_AGENT_TYPES,
+  RETEIVA_AGENT_TYPE_KEYS,
+  withholdingPeriodFor,
+  type ReteIvaAgentType,
+  type SupplierTaxProfile,
+  type WithholdingSuggestion,
   DUE_SOON_DAYS,
   EXPENSE_CATEGORIES,
   EXPENSE_CATEGORY_KEYS,
@@ -17,10 +28,8 @@ import {
   purchaseTotals,
   computePurchaseLine,
   proportional,
-  retefuenteConceptsFor,
   RETEIVA_DEFAULT_RATE,
   suggestSupportDocument,
-  suggestWithholdings,
   voidSchema,
   WITHHOLDING_CONCEPTS,
   WITHHOLDING_KINDS,
@@ -84,7 +93,13 @@ type BuiltLine = {
   description: string;
   expenseCategory: string | null;
   accountId: string | null;
+  /** Unidades del inventario (enteras) = unitQuantity × unitFactor; en gastos, la cantidad. */
   quantity: number;
+  /** Cantidad en la unidad de compra (hasta 3 decimales). */
+  unitQuantity: number;
+  saleUnitId: string | null;
+  unitName: string | null;
+  unitFactor: number;
   unitCost: number;
   discount: number;
   taxCode: PurchaseTaxCode;
@@ -96,7 +111,14 @@ type BuiltLine = {
   withholdingConcept: WithholdingConcept;
   supplierCode: string | null;
   barcode: string | null;
+  /** Base de retención sobre el AIU (no se guarda en la línea; queda en las retenciones). */
+  aiuBase: number | null;
 };
+
+/** Columnas de la línea (sin los datos que solo sirven para calcular). */
+const lineRow = ({ aiuBase: _a, ...l }: BuiltLine) => l;
+
+type MerchantSettings = MerchantWithholdingSettings & { ivaDeductible: boolean; effectiveReteIvaAgentType: ReteIvaAgentType | null };
 
 type Full = PurchaseInvoice & { lines: PurchaseInvoiceLine[] };
 
@@ -153,36 +175,58 @@ export class PurchasesService {
 
   // ───────────── Configuración y parámetros ─────────────
 
-  async settings(): Promise<MerchantWithholdingSettings & { ivaDeductible: boolean }> {
-    const s = await this.prisma.db.purchaseSettings.findFirst();
-    return { withholdingAgent: s?.withholdingAgent ?? false, reteIvaAgent: s?.reteIvaAgent ?? false, reteIcaPerMil: Number(s?.reteIcaPerMil ?? 0), ivaDeductible: s?.ivaDeductible ?? true };
+  async settings(): Promise<MerchantSettings> {
+    const [s, fp] = await Promise.all([this.prisma.db.purchaseSettings.findFirst(), this.prisma.db.fiscalProfile.findFirst({ select: { responsibilities: true, party: true } })]);
+    const partyResp = (fp?.party as { responsibilities?: unknown } | null)?.responsibilities;
+    const merchantResponsibilities = [...(fp?.responsibilities ?? []), ...(Array.isArray(partyResp) ? partyResp.filter((x): x is string => typeof x === 'string') : [])];
+    const stored = RETEIVA_AGENT_TYPE_KEYS.includes(s?.reteIvaAgentType as ReteIvaAgentType) ? (s!.reteIvaAgentType as ReteIvaAgentType) : null;
+    const base = {
+      withholdingAgent: s?.withholdingAgent ?? false,
+      reteIvaAgent: s?.reteIvaAgent ?? false,
+      reteIvaAgentType: stored,
+      reteIcaPerMil: Number(s?.reteIcaPerMil ?? 0),
+      reteIcaMinGoodsUvt: Number(s?.reteIcaMinGoodsUvt ?? 0),
+      reteIcaMinServicesUvt: Number(s?.reteIcaMinServicesUvt ?? 0),
+      ivaDeductible: s?.ivaDeductible ?? true,
+    };
+    // Responsable de IVA = su IVA de compras es descontable (configuración del comercio).
+    return { ...base, ivaResponsible: base.ivaDeductible, effectiveReteIvaAgentType: effectiveReteIvaAgentType(base, merchantResponsibilities) };
   }
 
-  /** UVT, ReteIVA y conceptos de retención del año (FiscalYearParams o la semilla). */
-  async yearParams(year: number): Promise<YearWithholdingParams & { year: number; verified: boolean }> {
-    const row = (await this.prisma.system.fiscalYearParams.findUnique({ where: { year } })) ?? (await this.prisma.system.fiscalYearParams.findFirst({ where: { year: { lte: year } }, orderBy: { year: 'desc' } }));
+  /**
+   * UVT, ReteIVA y conceptos de retención vigentes en una fecha (AAAA-MM-DD): periodos que guardó la
+   * plataforma para el año en FiscalYearParams.withholdingConcepts o la línea de tiempo del código.
+   */
+  async paramsFor(day: string): Promise<YearWithholdingParams & { year: number; verified: boolean; period: { from: string; label: string; source: string; verified: boolean } }> {
+    const year = Number(day.slice(0, 4));
+    const exact = await this.prisma.system.fiscalYearParams.findUnique({ where: { year } });
+    const row = exact ?? (await this.prisma.system.fiscalYearParams.findFirst({ where: { year: { lte: year } }, orderBy: { year: 'desc' } }));
     const seed = FISCAL_YEAR_DEFAULTS.find((y) => y.year === year) ?? FISCAL_YEAR_DEFAULTS[FISCAL_YEAR_DEFAULTS.length - 1]!;
-    const concepts = retefuenteConceptsFor(year, row?.withholdingConcepts);
+    const period = withholdingPeriodFor(day, exact?.withholdingConcepts);
     return {
       year,
       uvt: row?.uvt ?? seed.uvt,
       reteivaRate: row ? row.reteivaRateBp / 100 : RETEIVA_DEFAULT_RATE,
-      concepts,
-      verified: !!row?.verified && concepts.every((c) => c.verified),
+      concepts: period.concepts,
+      period: { from: period.from, label: period.label, source: period.source, verified: period.verified },
+      verified: !!row?.verified && period.verified && period.concepts.every((c) => c.verified),
     };
   }
 
   async settingsView() {
     const s = await this.settings();
-    const year = Number(bogotaDay(new Date()).slice(0, 4));
-    const params = await this.yearParams(year);
+    const today = bogotaDay(new Date());
+    const year = Number(today.slice(0, 4));
+    const params = await this.paramsFor(today);
     const acc = await this.prisma.db.accountingSettings.findFirst({ select: { configured: true } });
     const rules = await this.prisma.db.accountingRule.findMany({ where: { event: 'EXPENSE', scope: '*|*' } });
     const accounts = await this.prisma.db.accountingAccount.findMany({ where: { postable: true }, select: { id: true, code: true, name: true, friendlyName: true } });
     const byId = new Map(accounts.map((a) => [a.id, a]));
     const byCode = new Map(accounts.map((a) => [a.code, a]));
+    const { ivaResponsible: _ir, ...view } = s;
     return {
-      ...s,
+      ...view,
+      reteIvaAgentTypes: RETEIVA_AGENT_TYPE_KEYS.map((k) => ({ value: k, ...RETEIVA_AGENT_TYPES[k] })),
       accountingConfigured: !!acc?.configured,
       expenseCategories: EXPENSE_CATEGORY_KEYS.map((key) => {
         const c = EXPENSE_CATEGORIES[key];
@@ -192,10 +236,12 @@ export class PurchasesService {
       }),
       withholdingYear: {
         year,
+        date: today,
         uvt: params.uvt,
         reteivaRate: params.reteivaRate,
         verified: params.verified,
-        concepts: params.concepts.map((c) => ({ ...c, label: WITHHOLDING_CONCEPTS[c.concept].label, basePesos: Math.ceil(c.baseUvt * params.uvt) })),
+        period: params.period,
+        concepts: params.concepts.map((c) => ({ ...c, label: WITHHOLDING_CONCEPTS[c.concept].label, aiu: WITHHOLDING_CONCEPTS[c.concept].aiu, basePesos: Math.ceil(c.baseUvt * params.uvt) })),
       },
     };
   }
@@ -206,8 +252,8 @@ export class PurchasesService {
     const before = await this.settingsView();
     await this.prisma.tx(async (tx) => {
       const data: Record<string, unknown> = {};
-      for (const k of ['withholdingAgent', 'reteIvaAgent', 'ivaDeductible'] as const) if (dto[k] !== undefined) data[k] = dto[k];
-      if (dto.reteIcaPerMil !== undefined) data.reteIcaPerMil = new Prisma.Decimal(dto.reteIcaPerMil);
+      for (const k of ['withholdingAgent', 'reteIvaAgent', 'ivaDeductible', 'reteIvaAgentType'] as const) if (dto[k] !== undefined) data[k] = dto[k];
+      for (const k of ['reteIcaPerMil', 'reteIcaMinGoodsUvt', 'reteIcaMinServicesUvt'] as const) if (dto[k] !== undefined) data[k] = new Prisma.Decimal(dto[k]!);
       await tx.purchaseSettings.upsert({ where: { merchantId }, create: data as never, update: data });
       if (dto.expenseAccounts?.length) {
         const s = await tx.accountingSettings.findFirst({ select: { configured: true } });
@@ -233,9 +279,12 @@ export class PurchasesService {
 
   private async buildLines(lines: LineInput[], ivaDeductible: boolean): Promise<BuiltLine[]> {
     const variantIds = [...new Set(lines.map((l) => l.variantId).filter((x): x is string => !!x))];
-    const variants = variantIds.length ? await this.prisma.db.variant.findMany({ where: { id: { in: variantIds }, deletedAt: null }, select: { id: true, title: true, product: { select: { name: true } } } }) : [];
+    const variants = variantIds.length ? await this.prisma.db.variant.findMany({ where: { id: { in: variantIds }, deletedAt: null }, select: { id: true, title: true, productId: true, product: { select: { name: true } } } }) : [];
     if (variants.length !== variantIds.length) badRequest('Un producto de la compra no existe o fue eliminado', 'VARIANT_NOT_FOUND');
     const vmap = new Map(variants.map((v) => [v.id, v]));
+    const unitIds = [...new Set(lines.map((l) => l.saleUnitId).filter((x): x is string => !!x))];
+    const units = unitIds.length ? await this.prisma.db.saleUnit.findMany({ where: { id: { in: unitIds }, deletedAt: null }, select: { id: true, productId: true, name: true, factor: true } }) : [];
+    const umap = new Map(units.map((u) => [u.id, u]));
     const accountIds = [...new Set(lines.map((l) => l.accountId).filter((x): x is string => !!x))];
     if (accountIds.length) {
       const accs = await this.prisma.db.accountingAccount.findMany({ where: { id: { in: accountIds } } });
@@ -243,6 +292,12 @@ export class PurchasesService {
       if (accs.length !== accountIds.length) badRequest('Una cuenta de la compra no existe', 'ACCOUNT_NOT_FOUND');
     }
     return lines.map((l, i) => {
+      const v0 = l.variantId ? vmap.get(l.variantId) : null;
+      const unit = l.saleUnitId ? umap.get(l.saleUnitId) : null;
+      if (l.saleUnitId && (!unit || unit.productId !== v0?.productId)) badRequest(`Línea ${i + 1}: esa unidad de compra no es de este producto`, 'SALE_UNIT_NOT_FOUND');
+      const factor = unit?.factor ?? 1;
+      const invQty = baseQuantity(l.quantity, factor);
+      if (invQty === null) badRequest(`Línea ${i + 1}: ${fractionalQuantityMessage(l.quantity, unit?.name ?? (l.variantId ? 'unidades' : null), factor)}`, 'FRACTIONAL_QUANTITY');
       let r;
       try {
         r = computePurchaseLine({ quantity: l.quantity, unitCost: l.unitCost, discount: l.discount, taxCode: l.taxCode, taxOverride: l.taxOverride }, ivaDeductible);
@@ -258,7 +313,11 @@ export class PurchasesService {
         description,
         expenseCategory: category,
         accountId: l.variantId ? null : (l.accountId ?? null),
-        quantity: l.quantity,
+        quantity: invQty!,
+        unitQuantity: l.quantity,
+        saleUnitId: unit?.id ?? null,
+        unitName: unit?.name ?? null,
+        unitFactor: factor,
         unitCost: l.unitCost,
         discount: l.discount ?? 0,
         taxCode: l.taxCode,
@@ -266,6 +325,7 @@ export class PurchasesService {
         withholdingConcept: concept,
         supplierCode: l.supplierCode ?? null,
         barcode: l.barcode ?? null,
+        aiuBase: l.aiuBase ?? null,
       };
     });
   }
@@ -281,27 +341,45 @@ export class PurchasesService {
   }
 
   /** Sin consultas a la base: los parámetros se cargan antes (dentro de `prisma.tx` solo se usa `tx`). */
-  private computeWithholdings(lines: BuiltLine[], supplier: { personType?: string | null; regime?: string | null; responsibilities?: string[] | null }, s: MerchantWithholdingSettings, params: YearWithholdingParams, overrides?: WithholdingOverride[]) {
-    if (overrides) return this.withholdingsFrom(overrides);
-    return suggestWithholdings(
-      lines.map((l) => ({ concept: l.withholdingConcept, base: l.base, iva: PURCHASE_TAX_CODES[l.taxCode].scheme === 'IVA' ? l.tax : 0 })),
+  private computeWithholdings(lines: BuiltLine[], supplier: SupplierTaxProfile, s: MerchantSettings, params: YearWithholdingParams, overrides?: WithholdingOverride[], yearToDate?: Partial<Record<WithholdingConcept, number>>): WithholdingSuggestion {
+    const suggestion = computeSuggestedWithholdings(
+      lines.map((l) => ({ concept: l.withholdingConcept, base: l.base, iva: PURCHASE_TAX_CODES[l.taxCode].scheme === 'IVA' ? l.tax : 0, aiuBase: l.aiuBase })),
       supplier,
-      s,
+      { ...s, reteIvaAgentType: s.effectiveReteIvaAgentType },
       params,
+      { yearToDate },
     );
+    return overrides ? { ...suggestion, withholdings: this.withholdingsFrom(overrides) } : suggestion;
   }
 
-  /** Vista previa (sin guardar): totales y retenciones sugeridas. */
+  /** Base del año ya registrada al proveedor por concepto (honorarios de personas naturales > 3.300 UVT). */
+  private async yearToDate(thirdPartyId: string | undefined, day: string, supplier: SupplierTaxProfile, lines: BuiltLine[], params: YearWithholdingParams) {
+    if (!thirdPartyId || supplier.personType !== 'NATURAL') return undefined;
+    const concepts = [...new Set(lines.map((l) => l.withholdingConcept))].filter((c) => params.concepts.some((p) => p.concept === c && p.highAmountUvt));
+    if (!concepts.length) return undefined;
+    const year = day.slice(0, 4);
+    const rows = await this.prisma.db.purchaseInvoiceLine.findMany({
+      where: { withholdingConcept: { in: concepts }, invoice: { thirdPartyId, status: { not: 'VOIDED' }, issueDate: { gte: dayStart(`${year}-01-01`), lt: dayStart(`${Number(year) + 1}-01-01`) } } },
+      select: { withholdingConcept: true, base: true, creditedBase: true },
+    });
+    const out: Partial<Record<WithholdingConcept, number>> = {};
+    for (const r of rows) out[r.withholdingConcept as WithholdingConcept] = (out[r.withholdingConcept as WithholdingConcept] ?? 0) + r.base - r.creditedBase;
+    return out;
+  }
+
+  /** Vista previa (sin guardar): totales, retenciones sugeridas y por qué (ReteIVA, avisos). */
   async preview(body: unknown) {
     const dto = purchaseInvoiceSchema.parse(body);
     const s = await this.settings();
     const lines = await this.buildLines(dto.lines, s.ivaDeductible);
     const supplier = dto.thirdPartyId ? await this.prisma.db.accountingThirdParty.findFirst({ where: { id: dto.thirdPartyId } }) : null;
     if (dto.thirdPartyId && !supplier) notFound('Proveedor no encontrado', 'SUPPLIER_NOT_FOUND');
-    const profile = supplier ?? dto.supplier ?? {};
-    const withholdings = this.computeWithholdings(lines, profile, s, await this.yearParams(Number(dto.issueDate.slice(0, 4))), dto.withholdings);
-    const totals = purchaseTotals(lines, withholdings);
-    return { lines, withholdings, totals, suggestSupportDocument: suggestSupportDocument(profile, dto.cufe) };
+    const profile: SupplierTaxProfile = supplier ?? dto.supplier ?? {};
+    const params = await this.paramsFor(dto.issueDate);
+    const ytd = await this.yearToDate(dto.thirdPartyId, dto.issueDate, profile, lines, params);
+    const w = this.computeWithholdings(lines, profile, s, params, dto.withholdings, ytd);
+    const totals = purchaseTotals(lines, w.withholdings);
+    return { lines: lines.map(lineRow), withholdings: w.withholdings, totals, reteIva: w.reteIva, notes: dto.withholdings ? [] : w.notes, period: params.period, suggestSupportDocument: suggestSupportDocument(profile, dto.cufe) };
   }
 
   // ───────────── Registro ─────────────
@@ -317,7 +395,9 @@ export class PurchasesService {
     if (input.supplier) {
       const s = input.supplier;
       const id = await this.core.upsertThirdParty(tx, { docType: s.docType, docNumber: s.docNumber, name: s.name, personType: s.personType, regime: s.regime ?? null, responsibilities: s.responsibilities ?? [], email: s.email ?? null, phone: s.phone ?? null }, 'SUPPLIER');
-      return (await tx.accountingThirdParty.findFirst({ where: { id } }))!;
+      const tp = (await tx.accountingThirdParty.findFirst({ where: { id } }))!;
+      if (s.declarant !== undefined && s.declarant !== null && tp.declarant === null) return tx.accountingThirdParty.update({ where: { id }, data: { declarant: s.declarant } });
+      return tp;
     }
     const id = await this.core.genericThirdParty(tx);
     return (await tx.accountingThirdParty.findFirst({ where: { id } }))!;
@@ -347,7 +427,8 @@ export class PurchasesService {
       data: { locationId: inv.locationId, supplierId, reference: `Factura ${inv.supplierInvoiceNumber ?? ''}`.trim().slice(0, 60), notes: 'Compra registrada en Compras', total, userId: ctx().userId ?? null } as never,
     });
     for (const l of goods) {
-      const unitCost = Math.round(((l.base + l.nonDeductibleTax) / l.quantity) * 100) / 100;
+      // Costo por unidad de inventario con 6 decimales (p. ej. costo por gramo de una compra en kilos).
+      const unitCost = Math.round(((l.base + l.nonDeductibleTax) / l.quantity) * 1_000_000) / 1_000_000;
       await tx.stockEntryItem.create({ data: { merchantId, entryId: e.id, variantId: l.variantId!, quantity: l.quantity, unitCost } as never });
       await this.engine.receive(tx, { variantId: l.variantId!, locationId: inv.locationId, quantity: l.quantity, unitCost, type: 'PURCHASE', referenceType: 'StockEntry', referenceId: e.id, note: `Compra ${inv.supplierInvoiceNumber ?? ''}`.trim() });
     }
@@ -358,8 +439,10 @@ export class PurchasesService {
   async register(input: RegisterInput) {
     const merchantId = requireMerchantId();
     const s = await this.settings();
-    const params = await this.yearParams(Number(input.issueDate.slice(0, 4)));
+    const params = await this.paramsFor(input.issueDate);
     const lines = await this.buildLines(input.lines, s.ivaDeductible);
+    const knownSupplier = input.thirdPartyId ? await this.prisma.db.accountingThirdParty.findFirst({ where: { id: input.thirdPartyId }, select: { personType: true } }) : null;
+    const ytd = knownSupplier ? await this.yearToDate(input.thirdPartyId, input.issueDate, knownSupplier, lines, params) : undefined;
     const hasGoods = lines.some((l) => l.variantId);
     if (input.locationId) await this.assertLocation(input.locationId);
     if (hasGoods && !input.locationId) badRequest('Elige la sede a la que entra la mercancía', 'LOCATION_REQUIRED');
@@ -382,7 +465,7 @@ export class PurchasesService {
             const linked = await tx.purchaseInvoice.findFirst({ where: { stockEntryId: entry!.id }, select: { id: true } });
             if (linked) conflict('Esta entrada ya está vinculada a una factura de compra.', 'ENTRY_ALREADY_LINKED', { invoiceId: linked.id });
           }
-          const withholdings = this.computeWithholdings(lines, tp, s, params, input.withholdings);
+          const withholdings = this.computeWithholdings(lines, tp, s, params, input.withholdings, ytd).withholdings;
           const totals = purchaseTotals(lines, withholdings);
           if (totals.payable < 0) badRequest('Las retenciones superan el total de la compra', 'WITHHOLDINGS_EXCEED');
           const pending = !!input.pendingReception && hasGoods && !entry;
@@ -425,7 +508,7 @@ export class PurchasesService {
               createdById: ctx().userId ?? null,
             } as never,
           });
-          await tx.purchaseInvoiceLine.createMany({ data: lines.map((l, i) => ({ ...l, merchantId, invoiceId: inv.id, lineNo: i + 1 })) as never });
+          await tx.purchaseInvoiceLine.createMany({ data: lines.map((l, i) => ({ ...lineRow(l), merchantId, invoiceId: inv.id, lineNo: i + 1 })) as never });
           if (hasGoods && !pending && !entry) {
             const entryId = await this.receiveGoods(tx, { id: inv.id, supplierInvoiceNumber: inv.supplierInvoiceNumber, locationId: inv.locationId! }, lines, tp.supplierId);
             await tx.purchaseInvoice.update({ where: { id: inv.id }, data: { stockEntryId: entryId } });
@@ -585,16 +668,24 @@ export class PurchasesService {
       seen.add(l.invoiceLineId);
       let base: number;
       let quantity = 0;
+      let unitQuantity: number | null = null;
       if (l.quantity !== undefined) {
         if (!il!.variantId) badRequest(`Línea ${i + 1}: en las líneas de gasto indica el valor, no unidades`, 'INVALID_LINE');
-        if (l.quantity > il!.quantity - il!.returnedQty) badRequest(`Línea ${i + 1}: solo quedan ${il!.quantity - il!.returnedQty} unidades por devolver`, 'INVALID_LINE');
-        quantity = dto.returnStock ? l.quantity : 0;
-        base = l.quantity === il!.quantity - il!.returnedQty ? il!.base - il!.creditedBase : proportional(il!.base, l.quantity, il!.quantity);
+        // La cantidad va en la unidad de compra de la línea (12,5 kg); el inventario, en unidades enteras.
+        const factor = il!.unitFactor || 1;
+        const unitName = il!.unitName ?? 'unidades';
+        const qty = baseQuantity(l.quantity, factor);
+        if (qty === null) badRequest(`Línea ${i + 1}: ${fractionalQuantityMessage(l.quantity, unitName, factor)}`, 'FRACTIONAL_QUANTITY');
+        const left = il!.quantity - il!.returnedQty;
+        if (qty! > left) badRequest(`Línea ${i + 1}: solo quedan ${formatQuantity(left / factor)} ${unitName} por devolver`, 'INVALID_LINE');
+        quantity = dto.returnStock ? qty! : 0;
+        unitQuantity = dto.returnStock ? l.quantity : null;
+        base = qty === left ? il!.base - il!.creditedBase : proportional(il!.base, qty!, il!.quantity);
       } else base = l.amount!;
       if (base > il!.base - il!.creditedBase) badRequest(`Línea ${i + 1}: el valor supera lo que queda de la línea (${il!.base - il!.creditedBase})`, 'INVALID_LINE');
       const tax = proportional(il!.tax, base, il!.base);
       const deductibleIva = proportional(il!.deductibleIva, base, il!.base);
-      return { invoiceLineId: il!.id, variantId: il!.variantId, quantity, base, tax, deductibleIva, nonDeductibleTax: tax - deductibleIva };
+      return { invoiceLineId: il!.id, variantId: il!.variantId, quantity, unitQuantity, base, tax, deductibleIva, nonDeductibleTax: tax - deductibleIva, costValue: null as number | null };
     });
     const subtotal = lines.reduce((s, l) => s + l.base, 0);
     const taxTotal = lines.reduce((s, l) => s + l.tax, 0);
@@ -631,13 +722,15 @@ export class PurchasesService {
             createdById: ctx().userId ?? null,
           } as never,
         });
-        await tx.purchaseCreditNoteLine.createMany({ data: lines.map((l) => ({ merchantId, noteId: n.id, invoiceLineId: l.invoiceLineId, quantity: l.quantity, base: l.base, tax: l.tax, deductibleIva: l.deductibleIva, nonDeductibleTax: l.nonDeductibleTax })) as never });
         for (const l of lines) {
           await tx.purchaseInvoiceLine.update({ where: { id: l.invoiceLineId }, data: { creditedBase: { increment: l.base }, returnedQty: { increment: l.quantity } } });
           if (l.quantity > 0 && l.variantId && inv.locationId) {
-            await this.engine.issue(tx, { variantId: l.variantId, locationId: inv.locationId, quantity: l.quantity, type: 'PURCHASE_RETURN', referenceType: 'PurchaseCreditNote', referenceId: n.id, note: `Devolución al proveedor: ${dto.reason}`.slice(0, 300) });
+            const out = await this.engine.issue(tx, { variantId: l.variantId, locationId: inv.locationId, quantity: l.quantity, type: 'PURCHASE_RETURN', referenceType: 'PurchaseCreditNote', referenceId: n.id, note: `Devolución al proveedor: ${dto.reason}`.slice(0, 300) });
+            // Sale del kardex al costo promedio: el asiento lleva la diferencia contra el precio de compra.
+            l.costValue = Math.round(l.quantity * Number(out.avgCost));
           }
         }
+        await tx.purchaseCreditNoteLine.createMany({ data: lines.map((l) => ({ merchantId, noteId: n.id, invoiceLineId: l.invoiceLineId, quantity: l.quantity, unitQuantity: l.unitQuantity, costValue: l.costValue, base: l.base, tax: l.tax, deductibleIva: l.deductibleIva, nonDeductibleTax: l.nonDeductibleTax })) as never });
         await tx.purchaseInvoice.update({ where: { id: inv.id }, data: { creditedTotal: { increment: payableReduction } } });
         return n;
       },
@@ -652,7 +745,7 @@ export class PurchasesService {
     const n = await this.prisma.db.purchaseCreditNote.findFirst({ where: { id }, include: { lines: true } });
     if (!n) notFound('Nota crédito no encontrada', 'CREDIT_NOTE_NOT_FOUND');
     const log = await this.prisma.db.accountingSourceLog.findFirst({ where: { sourceType: 'PURCHASE_CREDIT_NOTE', sourceId: id }, select: { status: true, voucherId: true, reason: true } });
-    return { ...n!, issueDate: bogotaDay(n!.issueDate), accounting: log ?? null };
+    return { ...n!, lines: n!.lines.map((l) => ({ ...l, unitQuantity: l.unitQuantity === null ? null : Number(l.unitQuantity) })), issueDate: bogotaDay(n!.issueDate), accounting: log ?? null };
   }
 
   async creditNotes(q: Record<string, string | undefined>) {
@@ -748,7 +841,22 @@ export class PurchasesService {
       issueDate: bogotaDay(inv.issueDate),
       locationId: inv.locationId,
       receivedAt: inv.receivedAt,
-      lines: inv.lines.filter((l) => l.variantId).map((l) => ({ id: l.id, lineNo: l.lineNo, variantId: l.variantId, description: l.description, quantity: l.quantity, supplierCode: l.supplierCode, barcode: l.barcode })),
+      lines: inv.lines.filter((l) => l.variantId).map((l) => ({ id: l.id, lineNo: l.lineNo, variantId: l.variantId, description: l.description, ...PurchasesService.lineQuantities(l), supplierCode: l.supplierCode, barcode: l.barcode })),
+    };
+  }
+
+  /** Cantidades de una línea: en la unidad de compra (lo que dice la factura) y en unidades del inventario. */
+  static lineQuantities(l: Pick<PurchaseInvoiceLine, 'quantity' | 'unitQuantity' | 'saleUnitId' | 'unitName' | 'unitFactor' | 'returnedQty'>) {
+    const factor = l.unitFactor || 1;
+    return {
+      quantity: l.unitQuantity === null ? l.quantity / factor : Number(l.unitQuantity),
+      unitQuantity: l.unitQuantity === null ? null : Number(l.unitQuantity),
+      baseQuantity: l.quantity,
+      unit: l.saleUnitId ? { saleUnitId: l.saleUnitId, name: l.unitName, factor } : null,
+      unitName: l.unitName,
+      unitFactor: factor,
+      returnedQty: Math.round((l.returnedQty / factor) * 1000) / 1000,
+      returnedBaseQty: l.returnedQty,
     };
   }
 
@@ -801,7 +909,7 @@ export class PurchasesService {
       voidReason: inv.voidReason,
       suggestSupportDocument: inv.status !== 'VOIDED' && suggestSupportDocument(tp ?? {}, inv.cufe),
       attachments: await signAttachments(this.storage, inv.attachments),
-      lines: inv.lines.map((l) => ({ ...l, expenseCategoryLabel: l.expenseCategory ? (EXPENSE_CATEGORIES[l.expenseCategory as ExpenseCategory]?.label ?? null) : null, accountRole: l.variantId ? 'inventory' : expenseRole(l.expenseCategory) })),
+      lines: inv.lines.map((l) => ({ ...l, ...PurchasesService.lineQuantities(l), expenseCategoryLabel: l.expenseCategory ? (EXPENSE_CATEGORIES[l.expenseCategory as ExpenseCategory]?.label ?? null) : null, accountRole: l.variantId ? 'inventory' : expenseRole(l.expenseCategory) })),
       payments: allocations.map((a) => ({ paymentId: a.paymentId, date: bogotaDay(a.payment.date), amount: a.amount, status: a.payment.status, reference: a.payment.reference })),
       creditNotes: notes.map((n) => ({ ...n, issueDate: bogotaDay(n.issueDate) })),
       accounting: logs,
@@ -853,6 +961,20 @@ export class PurchasesService {
     });
     if (q.open === 'true' && !warehouse) items = items.filter((i) => 'balance' in i && i.balance > 0);
     return paged(items, total, page, pageSize);
+  }
+
+  /**
+   * Unidades de compra de los productos (para el formulario y para mapear líneas con cantidad decimal de
+   * la factura electrónica): la unidad del inventario (factor 1) y las unidades de venta con su factor.
+   */
+  async units(variantIdsCsv: string | undefined) {
+    const ids = [...new Set((variantIdsCsv ?? '').split(',').map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 300);
+    if (!ids.length) return [];
+    const variants = await this.prisma.db.variant.findMany({ where: { id: { in: ids }, deletedAt: null }, select: { id: true, productId: true, product: { select: { saleUnits: { where: { deletedAt: null }, orderBy: { factor: 'asc' }, select: { id: true, name: true, factor: true, isDefault: true } } } } } });
+    return variants.map((v) => {
+      const baseUnit = v.product.saleUnits.find((u) => u.factor === 1);
+      return { variantId: v.id, productId: v.productId, baseUnitName: baseUnit?.name ?? 'Unidad', units: v.product.saleUnits };
+    });
   }
 
   /** Gastos (compras de tipo EXPENSE). */

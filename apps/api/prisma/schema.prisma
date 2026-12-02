@@ -456,7 +456,8 @@ model StockLevel {
   onHand     Int      @default(0)
   reserved   Int      @default(0)
   minStock   Int      @default(0)
-  avgCost    Decimal  @default(0) @db.Decimal(14, 2)
+  /// Costo promedio por unidad de inventario (6 decimales: costos por gramo o mililitro sin perder pesos).
+  avgCost    Decimal  @default(0) @db.Decimal(18, 6)
   version    Int      @default(0)
   updatedAt  DateTime @updatedAt
   variant    Variant  @relation(fields: [variantId], references: [id])
@@ -472,7 +473,7 @@ model InventoryMovement {
   locationId    String    @db.Uuid
   type          String
   quantity      Int // con signo
-  unitCost      Decimal?  @db.Decimal(14, 2)
+  unitCost      Decimal?  @db.Decimal(18, 6)
   balanceAfter  Int
   referenceType String?
   referenceId   String?
@@ -549,7 +550,7 @@ model StockEntryItem {
   entryId    String     @db.Uuid
   variantId  String     @db.Uuid
   quantity   Int
-  unitCost   Decimal    @db.Decimal(14, 2)
+  unitCost   Decimal    @db.Decimal(18, 6)
   lot        String?
   expiresAt  DateTime?
   entry      StockEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
@@ -1495,6 +1496,8 @@ model AccountingThirdParty {
   address          String?
   customerId       String?  @db.Uuid
   supplierId       String?  @db.Uuid
+  /// Declara renta (retención de no declarantes). null = no sabemos (se usa la tarifa de declarantes).
+  declarant        Boolean?
   active           Boolean  @default(true)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
@@ -1644,8 +1647,13 @@ model PurchaseSettings {
   withholdingAgent Boolean  @default(false)
   /// Practica ReteIVA (gran contribuyente o agente designado).
   reteIvaAgent     Boolean  @default(false)
+  /// GRAN_CONTRIBUYENTE | DESIGNATED | STATE (null = según el RUT del comercio; ver RETEIVA_RULES).
+  reteIvaAgentType String?
   /// Tarifa de ReteICA por mil (0 = no practica).
   reteIcaPerMil    Decimal  @default(0) @db.Decimal(7, 3)
+  /// Bases mínimas municipales de ReteICA en UVT (bienes / servicios; 0 = sin base).
+  reteIcaMinGoodsUvt    Decimal @default(0) @db.Decimal(8, 2)
+  reteIcaMinServicesUvt Decimal @default(0) @db.Decimal(8, 2)
   /// El IVA de las compras es descontable (comercio responsable de IVA). Si no, suma al costo/gasto.
   ivaDeductible    Boolean  @default(true)
   updatedAt        DateTime @updatedAt
@@ -1716,7 +1724,15 @@ model PurchaseInvoiceLine {
   description        String
   expenseCategory    String?
   accountId          String?         @db.Uuid
+  /// Unidades de inventario (enteras) = unitQuantity × unitFactor. En gastos, la cantidad.
   quantity           Int
+  /// Cantidad en la unidad de compra (hasta 3 decimales, p. ej. 12,5 kg). null en líneas antiguas (= quantity).
+  unitQuantity       Decimal?        @db.Decimal(14, 3)
+  /// Unidad de compra (SaleUnit del producto); null = unidad del inventario.
+  saleUnitId         String?         @db.Uuid
+  unitName           String?
+  unitFactor         Int             @default(1)
+  /// Costo por unidad de compra, sin IVA.
   unitCost           Int
   discount           Int             @default(0)
   taxCode            String
@@ -1767,7 +1783,12 @@ model PurchaseCreditNoteLine {
   merchantId       String             @db.Uuid
   noteId           String             @db.Uuid
   invoiceLineId    String             @db.Uuid
+  /// Unidades de inventario devueltas.
   quantity         Int                @default(0)
+  /// Cantidad devuelta en la unidad de compra de la línea.
+  unitQuantity     Decimal?           @db.Decimal(14, 3)
+  /// Valor al que salió del kardex (costo promedio × unidades). null si no devolvió mercancía.
+  costValue        Int?
   base             Int
   tax              Int
   deductibleIva    Int                @default(0)
@@ -1922,12 +1943,27 @@ model ReceivedDocument {
   uploadedById      String?                 @db.Uuid
   createdAt         DateTime                @default(now())
   updatedAt         DateTime                @updatedAt
+  /// INVOICE | CREDIT_NOTE | DEBIT_NOTE. En las notas, `cufe` guarda el CUDE.
+  kind                 String               @default("INVOICE")
+  /// Notas: facturas que corrigen [{number, cufe, issueDate}] (BillingReference).
+  billingReferences    Json                 @default("[]")
+  /// Notas: concepto de la corrección {referenceId, code, label, description} (DiscrepancyResponse).
+  discrepancy          Json?
+  referencedCufe       String?
+  referencedNumber     String?
+  /// Notas: factura recibida (de este comercio) que corrige; se completa también si llega después.
+  referencedDocumentId String?              @db.Uuid
+  /// Nota crédito: nota crédito de Compras que la registró (se detecta por el CUDE).
+  purchaseCreditNoteId String?              @db.Uuid
   events            ReceivedDocumentEvent[]
 
   @@unique([merchantId, cufe])
   @@index([merchantId, status, issueDate])
   @@index([merchantId, supplierDocNumber])
   @@index([merchantId, purchaseInvoiceId])
+  @@index([merchantId, kind, issueDate])
+  @@index([merchantId, referencedCufe])
+  @@index([merchantId, referencedDocumentId])
 }
 
 /// Evento RADIAN que el comercio envió sobre una factura recibida (030, 032, 033, 031). Solo inserción.

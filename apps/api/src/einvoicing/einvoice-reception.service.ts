@@ -22,7 +22,8 @@ import { StorageService } from '../storage/storage.service';
 import { bogotaToday, EInvoicingSettingsService } from './einvoicing-settings.service';
 import { ProviderConfigError, ProviderUnavailableError } from './einvoicing.port';
 import { radianEventSchema, receivedListQuerySchema } from './einvoicing.schemas';
-import { parseReceivedUpload, ReceptionError, type ParsedInvoice, type ParsedLine, type ParsedUpload } from './reception-parser';
+import { buildCreditNoteDraft, buildDebitNoteDraft, type PurchaseLite } from './received-notes';
+import { parseReceivedUpload, RECEIVED_KIND_LABELS, ReceptionError, type ParsedBillingReference, type ParsedDiscrepancy, type ParsedInvoice, type ParsedLine, type ParsedUpload, type ReceivedKind } from './reception-parser';
 import type { RadianEventDocument } from './radian';
 import type { Environment } from './ubl';
 
@@ -77,10 +78,42 @@ export class EInvoiceReceptionService implements OnModuleInit {
 
   async onLinked(e: { merchantId: string; receivedDocumentId: string; purchaseInvoiceId: string }) {
     await runAsMerchant(e.merchantId, async () => {
-      const r = await this.prisma.db.receivedDocument.updateMany({ where: { id: e.receivedDocumentId }, data: { purchaseInvoiceId: e.purchaseInvoiceId, linkedAt: new Date() } });
+      // Una nota crédito no se registra como compra (se registra como nota crédito de Compras): no se vincula.
+      const r = await this.prisma.db.receivedDocument.updateMany({ where: { id: e.receivedDocumentId, kind: { in: ['INVOICE', 'DEBIT_NOTE'] } }, data: { purchaseInvoiceId: e.purchaseInvoiceId, linkedAt: new Date() } });
       if (r.count) await this.audit.log('einvoicing.received.linked', 'ReceivedDocument', e.receivedDocumentId, null, { purchaseInvoiceId: e.purchaseInvoiceId });
-      else this.logger.warn(`Factura recibida ${e.receivedDocumentId} no encontrada para vincular con la compra ${e.purchaseInvoiceId}`);
+      else this.logger.warn(`Factura o nota débito recibida ${e.receivedDocumentId} no encontrada para vincular con la compra ${e.purchaseInvoiceId}`);
     });
+  }
+
+  /**
+   * Notas crédito recibidas que ya se registraron en Compras: se detectan por el CUDE (el panel lo envía como
+   * `cufe` a `POST /api/purchases/credit-notes`) y quedan vinculadas. Sin cambios en la API de Compras.
+   */
+  private async syncCreditNoteLinks(ids?: string[]) {
+    const pending = await this.prisma.db.receivedDocument.findMany({ where: { kind: 'CREDIT_NOTE', purchaseCreditNoteId: null, ...(ids ? { id: { in: ids } } : {}) }, select: { id: true, cufe: true }, take: 200 });
+    if (!pending.length) return;
+    let notes: Array<{ id: string; cufe: string | null }> = [];
+    try {
+      notes = await this.prisma.db.purchaseCreditNote.findMany({ where: { cufe: { in: pending.flatMap((p) => [p.cufe, p.cufe.toUpperCase()]) } }, select: { id: true, cufe: true }, orderBy: { createdAt: 'asc' } });
+    } catch (e) {
+      return void this.logger.debug(`Notas crédito de Compras no disponibles: ${(e as Error).message}`);
+    }
+    for (const p of pending) {
+      const hit = notes.find((n) => n.cufe?.toLowerCase() === p.cufe);
+      if (!hit) continue;
+      const r = await this.prisma.db.receivedDocument.updateMany({ where: { id: p.id, purchaseCreditNoteId: null }, data: { purchaseCreditNoteId: hit.id, linkedAt: new Date() } });
+      if (r.count) await this.audit.log('einvoicing.received.linked', 'ReceivedDocument', p.id, null, { purchaseCreditNoteId: hit.id });
+    }
+  }
+
+  /** Factura recibida que corrige una nota: por CUFE; si la nota no trae CUFE, por número del mismo proveedor. */
+  private async findReferenced(supplierDocNumber: string, refs: ParsedBillingReference[]) {
+    const ref = refs[0];
+    if (!ref) return null;
+    if (ref.cufe) return this.prisma.db.receivedDocument.findFirst({ where: { cufe: ref.cufe, kind: 'INVOICE', supplierDocNumber }, select: { id: true } });
+    if (!ref.number) return null;
+    const hits = await this.prisma.db.receivedDocument.findMany({ where: { number: ref.number, kind: 'INVOICE', supplierDocNumber }, select: { id: true }, take: 2 });
+    return hits.length === 1 ? hits[0]! : null;
   }
 
   /** La recepción es parte de Compras: basta con Facturación electrónica o con Contabilidad en el plan. */
@@ -140,13 +173,18 @@ export class EInvoiceReceptionService implements OnModuleInit {
     const me = await this.merchantParty();
     const digits = (s: string) => s.replace(/\D/g, '');
     if (digits(inv.receiver.docNumber) !== digits(me.idNumber)) {
+      const what = inv.kind === 'INVOICE' ? 'Esta factura no está' : inv.kind === 'CREDIT_NOTE' ? 'Esta nota crédito no está' : 'Esta nota débito no está';
       throw new BadRequestException({
-        message: `Esta factura no está a nombre de tu negocio: el comprador es ${inv.receiver.name} (${inv.receiver.docNumber}) y tu NIT es ${me.idNumber}. Pide al proveedor que la corrija.`,
+        message: `${what} a nombre de tu negocio: el comprador es ${inv.receiver.name} (${inv.receiver.docNumber}) y tu NIT es ${me.idNumber}. Pide al proveedor que la corrija.`,
         code: 'RECEIVER_MISMATCH',
       });
     }
+    // Idempotente por CUFE (facturas) o CUDE (notas).
     const existing = await this.prisma.db.receivedDocument.findFirst({ where: { cufe: inv.cufe } });
     if (existing) return { ...(await this.detail(existing.id)), duplicate: true };
+    const isNote = inv.kind !== 'INVOICE';
+    const referenced = isNote ? await this.findReferenced(inv.supplier.docNumber, inv.billingReferences) : null;
+    if (isNote && inv.billingReferences.length && !referenced) inv.warnings.push('Aún no has cargado la factura que corrige esta nota. Cuando la cargues, quedarán relacionadas.');
 
     const thirdParty = await this.prisma.db.accountingThirdParty.findFirst({ where: { docNumber: inv.supplier.docNumber, ...(inv.supplier.docType === 'NIT' ? { docType: 'NIT' } : {}) }, select: { id: true } });
     const id = randomUUID();
@@ -193,6 +231,12 @@ export class EInvoiceReceptionService implements OnModuleInit {
           status: 'RECEIVED',
           thirdPartyId: thirdParty?.id ?? null,
           uploadedById: ctx().userId ?? null,
+          kind: inv.kind,
+          billingReferences: inv.billingReferences as never,
+          discrepancy: (inv.discrepancy ?? Prisma.DbNull) as never,
+          referencedCufe: isNote ? (inv.billingReferences[0]?.cufe ?? null) : null,
+          referencedNumber: isNote ? inv.billingReferences[0]?.number || null : null,
+          referencedDocumentId: referenced?.id ?? null,
         } as never,
       });
     } catch (e) {
@@ -203,7 +247,14 @@ export class EInvoiceReceptionService implements OnModuleInit {
       }
       throw e;
     }
-    await this.audit.log('einvoicing.received.upload', 'ReceivedDocument', id, null, { cufe: inv.cufe, number: inv.number, supplier: inv.supplier.docNumber, payable: t.payable, format: parsed.format });
+    if (!isNote) {
+      // Notas que llegaron antes que esta factura: quedan relacionadas ahora (por CUFE, o por número si no lo traían).
+      await this.prisma.db.receivedDocument.updateMany({
+        where: { kind: { in: ['CREDIT_NOTE', 'DEBIT_NOTE'] }, referencedDocumentId: null, supplierDocNumber: inv.supplier.docNumber, OR: [{ referencedCufe: inv.cufe }, { referencedCufe: null, referencedNumber: inv.number }] },
+        data: { referencedDocumentId: id },
+      });
+    }
+    await this.audit.log('einvoicing.received.upload', 'ReceivedDocument', id, null, { kind: inv.kind, cufe: inv.cufe, number: inv.number, supplier: inv.supplier.docNumber, payable: t.payable, format: parsed.format, referencedDocumentId: referenced?.id ?? null });
     const view = await this.detail(id, inv);
     return { ...view, duplicate: false };
   }
@@ -295,8 +346,13 @@ export class EInvoiceReceptionService implements OnModuleInit {
   }
 
   private listItem(d: ReceivedDocument) {
+    const kind = (d.kind ?? 'INVOICE') as ReceivedKind;
     return {
       id: d.id,
+      kind,
+      kindLabel: RECEIVED_KIND_LABELS[kind] ?? kind,
+      /** CUFE en facturas, CUDE en notas (el valor va en `cufe`). */
+      keyName: kind === 'INVOICE' ? 'CUFE' : 'CUDE',
       cufe: d.cufe,
       number: d.number,
       prefix: d.prefix,
@@ -306,12 +362,78 @@ export class EInvoiceReceptionService implements OnModuleInit {
       supplier: { docType: d.supplierDocType, docNumber: d.supplierDocNumber, dv: d.supplierDv, name: d.supplierName },
       totals: { subtotal: pesos(n(d.lineExtension)), iva: pesos(n(d.ivaTotal)), inc: pesos(n(d.incTotal)), total: pesos(n(d.payable)), subtotalCents: n(d.lineExtension), ivaCents: n(d.ivaTotal), incCents: n(d.incTotal), totalCents: n(d.payable) },
       status: d.status as ReceivedStatus,
-      statusLabel: RECEIVED_STATUS_LABELS[d.status as ReceivedStatus] ?? d.status,
+      // Las notas no tienen eventos RADIAN: solo "Recibida".
+      statusLabel: kind !== 'INVOICE' ? 'Recibida' : (RECEIVED_STATUS_LABELS[d.status as ReceivedStatus] ?? d.status),
       purchaseInvoiceId: d.purchaseInvoiceId,
-      linked: !!d.purchaseInvoiceId,
+      purchaseCreditNoteId: d.purchaseCreditNoteId,
+      /** Registrada en Compras: factura o nota débito → compra; nota crédito → nota crédito de la compra. */
+      linked: !!(d.purchaseInvoiceId || d.purchaseCreditNoteId),
+      referencedNumber: d.referencedNumber,
+      referencedDocumentId: d.referencedDocumentId,
       sourceFormat: d.sourceFormat,
       createdAt: d.createdAt,
     };
+  }
+
+  /** Factura que corrige la nota y, si ya se registró, su compra. null en facturas. */
+  private async reference(d: ReceivedDocument) {
+    if (d.kind === 'INVOICE') return null;
+    const refs = (d.billingReferences ?? []) as unknown as ParsedBillingReference[];
+    let refId = d.referencedDocumentId;
+    if (!refId) {
+      // Por si la factura llegó por otro camino (carrera entre cargas): se intenta de nuevo y se guarda.
+      const found = await this.findReferenced(d.supplierDocNumber, refs);
+      if (found) {
+        refId = found.id;
+        await this.prisma.db.receivedDocument.updateMany({ where: { id: d.id, referencedDocumentId: null }, data: { referencedDocumentId: found.id } });
+      }
+    }
+    const inv = refId ? await this.prisma.db.receivedDocument.findFirst({ where: { id: refId }, select: { id: true, number: true, cufe: true, issueDate: true, payable: true, purchaseInvoiceId: true, status: true } }) : null;
+    return {
+      number: inv?.number ?? d.referencedNumber ?? refs[0]?.number ?? null,
+      cufe: inv?.cufe ?? d.referencedCufe ?? null,
+      issueDate: inv ? dateOnly(inv.issueDate) : (refs[0]?.issueDate ?? null),
+      found: !!inv,
+      receivedDocumentId: inv?.id ?? null,
+      purchaseInvoiceId: inv?.purchaseInvoiceId ?? null,
+      total: inv ? pesos(n(inv.payable)) : null,
+      status: inv?.status ?? null,
+      others: refs.slice(1),
+    };
+  }
+
+  private async purchaseLite(id: string | null): Promise<PurchaseLite | null> {
+    if (!id) return null;
+    try {
+      const p = await this.prisma.db.purchaseInvoice.findFirst({ where: { id }, include: { lines: { orderBy: { lineNo: 'asc' } } } });
+      if (!p) return null;
+      return {
+        id: p.id,
+        status: p.status,
+        supplierInvoiceNumber: p.supplierInvoiceNumber,
+        // Compras guarda unidades de inventario; la nota crédito se pide en la unidad de compra de la línea.
+        lines: p.lines.map((l) => {
+          const factor = Math.max(1, l.unitFactor ?? 1);
+          const toUnit = (n: number) => Math.round((n / factor) * 1000) / 1000;
+          return {
+            id: l.id,
+            lineNo: l.lineNo,
+            variantId: l.variantId,
+            description: l.description,
+            quantity: l.unitQuantity != null ? Number(l.unitQuantity) : toUnit(l.quantity),
+            base: l.base,
+            returnedQty: toUnit(l.returnedQty),
+            unitFactor: factor,
+            creditedBase: l.creditedBase,
+            supplierCode: l.supplierCode,
+            barcode: l.barcode,
+          };
+        }),
+      };
+    } catch (e) {
+      this.logger.debug(`Compra ${id} no disponible para el borrador de la nota: ${(e as Error).message}`);
+      return null;
+    }
   }
 
   private async find(id: string) {
@@ -322,7 +444,13 @@ export class EInvoiceReceptionService implements OnModuleInit {
 
   async detail(id: string, parsed?: ParsedInvoice) {
     await this.assertAccess();
-    const d = await this.find(id);
+    let d = await this.find(id);
+    if (d.kind === 'CREDIT_NOTE' && !d.purchaseCreditNoteId) {
+      await this.syncCreditNoteLinks([d.id]);
+      d = await this.find(id);
+    }
+    const isNote = d.kind !== 'INVOICE';
+    const reference = await this.reference(d);
     const events = await this.prisma.db.receivedDocumentEvent.findMany({ where: { receivedDocumentId: id }, orderBy: { createdAt: 'asc' } });
     const lines = d.lines as unknown as StoredLine[];
     // El tercero puede haberse creado después de la carga (al registrar la primera compra): se busca de nuevo.
@@ -332,7 +460,38 @@ export class EInvoiceReceptionService implements OnModuleInit {
     const supplier = d.supplier as unknown as ParsedInvoice['supplier'];
     const done = events.map((e) => e.code);
     const deadline = this.decision(events);
-    const allowed = allowedRadianEvents(done).filter((c) => !(c === '031' && deadline && bogotaToday() > deadline));
+    // Los eventos RADIAN aplican a facturas (título valor), no a notas crédito ni débito.
+    const allowed = isNote ? [] : allowedRadianEvents(done).filter((c) => !(c === '031' && deadline && bogotaToday() > deadline));
+    const discrepancy = (d.discrepancy ?? null) as ParsedDiscrepancy | null;
+    const issueDay = dateOnly(d.issueDate)!;
+    const creditNoteDraft =
+      d.kind === 'CREDIT_NOTE'
+        ? buildCreditNoteDraft({
+            number: d.number,
+            issueDate: issueDay,
+            cude: d.cufe,
+            discrepancy,
+            lines,
+            referenceNumber: reference?.number ?? null,
+            referenceFound: !!reference?.found,
+            purchase: await this.purchaseLite(reference?.purchaseInvoiceId ?? null),
+            alreadyRegistered: !!d.purchaseCreditNoteId,
+          })
+        : null;
+    const debitNoteDraft =
+      d.kind === 'DEBIT_NOTE'
+        ? buildDebitNoteDraft({
+            id: d.id,
+            number: d.number,
+            issueDate: issueDay,
+            cude: d.cufe,
+            discrepancy,
+            referenceNumber: reference?.number ?? null,
+            referenceCufe: reference?.cufe ?? null,
+            originalPurchaseInvoiceId: reference?.purchaseInvoiceId ?? null,
+            alreadyRegistered: !!d.purchaseInvoiceId,
+          })
+        : null;
     return {
       ...this.listItem(d),
       invoiceTypeCode: d.invoiceTypeCode,
@@ -397,8 +556,17 @@ export class EInvoiceReceptionService implements OnModuleInit {
       taxSubtotals: (d.taxSubtotals as unknown as Array<{ schemeCode: string; scheme: string; rate: number | null; base: number; tax: number }>).map((t) => ({ ...t, base: pesos(t.base), tax: pesos(t.tax), baseCents: t.base, taxCents: t.tax })),
       withholdings: (d.withholdings as unknown as Array<{ scheme: string; schemeCode: string; base: number; rate: number | null; amount: number }>).map((w) => ({ ...w, base: pesos(w.base), amount: pesos(w.amount), baseCents: w.base, amountCents: w.amount })),
       events: events.map((e) => this.eventView(e)),
+      /** false en notas: los eventos RADIAN (acuse, recibo, aceptación, reclamo) son solo para facturas. */
+      radianApplies: !isNote,
       allowedEvents: allowed.map((c) => ({ code: c, name: RADIAN_EVENTS[c].name, short: RADIAN_EVENTS[c].short, explanation: RADIAN_EVENTS[c].explanation })),
-      decisionDeadline: deadline,
+      decisionDeadline: isNote ? null : deadline,
+      /** Notas: factura que corrigen (y su compra, si ya se registró). null en facturas. */
+      reference,
+      /** Notas: concepto de la corrección (código DIAN, nombre y descripción del proveedor). */
+      discrepancy,
+      billingReferences: d.billingReferences,
+      creditNoteDraft,
+      debitNoteDraft,
       linkedAt: d.linkedAt,
       file: { name: d.fileName, size: d.fileSize, format: d.sourceFormat, sha256: d.fileSha256 },
       dianValidated: parsed?.dianValidated ?? null,
@@ -409,9 +577,12 @@ export class EInvoiceReceptionService implements OnModuleInit {
   async list(query: unknown) {
     await this.assertAccess();
     const q = receivedListQuerySchema.parse(query ?? {});
+    await this.syncCreditNoteLinks();
     const where: Prisma.ReceivedDocumentWhereInput = {
       ...(q.status ? { status: q.status } : {}),
-      ...(q.linked ? { purchaseInvoiceId: q.linked === 'true' ? { not: null } : null } : {}),
+      ...(q.kind ? { kind: q.kind } : {}),
+      ...(q.linked === 'true' ? { AND: [{ OR: [{ purchaseInvoiceId: { not: null } }, { purchaseCreditNoteId: { not: null } }] }] } : {}),
+      ...(q.linked === 'false' ? { purchaseInvoiceId: null, purchaseCreditNoteId: null } : {}),
       ...(q.from || q.to ? { issueDate: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00Z`) } : {}), ...(q.to ? { lte: new Date(`${q.to}T00:00:00Z`) } : {}) } } : {}),
       ...(q.supplier ? { OR: [{ supplierDocNumber: { contains: q.supplier.replace(/\D/g, '') || q.supplier } }, { supplierName: { contains: q.supplier, mode: 'insensitive' } }] } : {}),
     };
@@ -462,6 +633,9 @@ export class EInvoiceReceptionService implements OnModuleInit {
           await tx.$queryRaw`SELECT id FROM "ReceivedDocument" WHERE id = ${id}::uuid FOR UPDATE`;
           const d = await tx.receivedDocument.findFirst({ where: { id } });
           if (!d) throw new NotFoundException({ message: 'Factura recibida no encontrada', code: 'NOT_FOUND' });
+          if (d.kind !== 'INVOICE') {
+            throw new ConflictException({ message: 'Los eventos RADIAN (acuse, recibo de mercancía, aceptación o reclamo) son solo para facturas. Esta es una nota del proveedor: regístrala en Compras.', code: 'RADIAN_NOT_FOR_NOTES' });
+          }
           before = d.status;
           const events = await tx.receivedDocumentEvent.findMany({ where: { receivedDocumentId: id }, orderBy: { createdAt: 'asc' } });
           const done = events.map((e) => e.code);

@@ -71,7 +71,7 @@ export class StockEngine {
           RETURNING "onHand", "avgCost"`
       : await tx.$queryRaw<Array<{ onHand: number; avgCost: Prisma.Decimal }>>`
           UPDATE "StockLevel" SET
-            "avgCost" = ROUND((("onHand" * "avgCost") + (${p.quantity}::numeric * ${p.unitCost}::numeric)) / ("onHand" + ${p.quantity}), 2),
+            "avgCost" = ROUND((("onHand" * "avgCost") + (${p.quantity}::numeric * ${p.unitCost}::numeric)) / ("onHand" + ${p.quantity}), 6),
             "onHand" = "onHand" + ${p.quantity}, version = version + 1, "updatedAt" = now()
           WHERE "merchantId" = ${merchantId}::uuid AND "variantId" = ${p.variantId}::uuid AND "locationId" = ${p.locationId}::uuid
           RETURNING "onHand", "avgCost"`;

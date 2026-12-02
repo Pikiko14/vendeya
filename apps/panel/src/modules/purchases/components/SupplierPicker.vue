@@ -25,7 +25,7 @@ function onSelect(o: PickOption | null) {
   label.value = o?.label ?? null;
   emit('picked', o ? { id: o.value, name: o.label } : null);
 }
-function onCreated(t: ThirdParty) {
+function onCreated(t: Pick<ThirdParty, 'id' | 'name'>) {
   label.value = t.name;
   model.value = t.id;
   emit('picked', { id: t.id, name: t.name });

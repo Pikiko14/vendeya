@@ -40,6 +40,20 @@ export class PurchasesController {
     return this.purchases.patchSettings(body);
   }
 
+  /** Unidades de compra de los productos: `?variantIds=uuid,uuid` → [{variantId, productId, baseUnitName, units:[{id,name,factor,isDefault}]}]. */
+  @Roles(...WRITE_ROLES)
+  @Get('units')
+  units(@Query('variantIds') variantIds?: string) {
+    return this.purchases.units(variantIds);
+  }
+
+  /** Personas activas del equipo (para elegir el responsable de una caja menor): {id, name, role}, sin correos ni teléfonos. */
+  @Roles(...WRITE_ROLES)
+  @Get('team')
+  team() {
+    return this.petty.team();
+  }
+
   // ───── Facturas de compra ─────
   @Roles(...VIEW_ROLES)
   @Get('invoices')

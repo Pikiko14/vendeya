@@ -211,7 +211,19 @@ export class PurchasePostingPlans {
       const amount = l.base + l.nonDeductibleTax;
       if (!il || amount <= 0) continue;
       const accountId = il.variantId ? inventory : await this.freeLineAccount(tx, il);
-      lines.push({ accountId, debit: 0, credit: amount, description: `${cn.returnStock && il.variantId ? 'Devolución' : 'Descuento'}: ${il.description}`.slice(0, 200), ...extra });
+      const desc = `${cn.returnStock && il.variantId ? 'Devolución' : 'Descuento'}: ${il.description}`.slice(0, 200);
+      if (il.variantId && l.quantity > 0 && l.costValue !== null) {
+        // La mercancía salió del kardex al costo promedio (costValue): el inventario se acredita por ese
+        // valor y la diferencia con el precio de compra va a la regla «Diferencia en devoluciones».
+        if (l.costValue > 0) lines.push({ accountId: inventory, debit: 0, credit: l.costValue, description: desc, ...extra });
+        const diff = amount - l.costValue;
+        if (diff !== 0) {
+          const acc = (await this.core.ruleAccount(tx, 'PURCHASE', 'returnDifference')).id;
+          lines.push({ accountId: acc, debit: diff < 0 ? -diff : 0, credit: diff > 0 ? diff : 0, description: `Diferencia costo promedio vs. precio de compra: ${il.description}`.slice(0, 200), ...extra });
+        }
+        continue;
+      }
+      lines.push({ accountId, debit: 0, credit: amount, description: desc, ...extra });
     }
     if (cn.deductibleIva > 0) lines.push({ accountId: (await this.core.ruleAccount(tx, 'PURCHASE', 'iva')).id, debit: 0, credit: cn.deductibleIva, description: 'Reverso IVA descontable', ...extra });
     for (const w of (cn.withholdings ?? []) as PurchaseWithholding[]) {
