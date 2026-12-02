@@ -402,6 +402,7 @@ const faqs = computed(() => [
           <p>Créala gratis en minutos. Sin tarjeta de crédito y sin saber de tecnología.</p>
           <div class="lp-cta-row">
             <a :href="links.register" class="lp-btn lp-btn-primary">Crear mi tienda gratis</a>
+            <a v-if="links.whatsapp" :href="links.whatsapp" target="_blank" rel="noopener noreferrer" class="lp-btn lp-btn-ghost">Escríbenos por WhatsApp</a>
             <a :href="`mailto:${links.email}`" class="lp-btn lp-btn-ghost">Hablar con ventas</a>
           </div>
         </div>

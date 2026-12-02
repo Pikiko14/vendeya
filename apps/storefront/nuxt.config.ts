@@ -64,6 +64,13 @@ export default defineNuxtConfig({
        * (NUXT_PUBLIC_DEMO_STORE_SLUG). Vacío o inexistente = el botón lleva a "Cómo funciona".
        */
       demoStoreSlug: '',
+      /**
+       * Contacto comercial de la página promocional (NUXT_PUBLIC_CONTACT_EMAIL y
+       * NUXT_PUBLIC_CONTACT_WHATSAPP). Se configuran en el servidor, no en el código. Sin correo se usa
+       * ventas@DOMINIO; sin WhatsApp no se muestra el botón.
+       */
+      contactEmail: '',
+      contactWhatsapp: '',
     },
   },
 

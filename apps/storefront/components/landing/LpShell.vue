@@ -111,6 +111,7 @@ onBeforeUnmount(() => {
               <li><NuxtLink to="/terminos">Términos y condiciones</NuxtLink></li>
               <li><NuxtLink to="/privacidad">Política de datos (Ley 1581)</NuxtLink></li>
               <li><a :href="`mailto:${links.email}`">{{ links.email }}</a></li>
+              <li v-if="links.whatsapp"><a :href="links.whatsapp" target="_blank" rel="noopener noreferrer">WhatsApp {{ links.whatsappLabel }}</a></li>
             </ul>
           </div>
         </div>
