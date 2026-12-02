@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatCOP, formatDate } from '@vendeya/shared';
+import { formatCOP } from '@vendeya/shared';
 import { FilePlus2, ReceiptText, Search } from 'lucide-vue-next';
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -15,7 +15,7 @@ import Skeleton from '@/components/ui/Skeleton.vue';
 import Table from '@/components/ui/Table.vue';
 import { usePaged } from '@/composables/usePaged';
 import { cn } from '@/lib/utils';
-import { accountingApi, sourceLabel, voucherNumber, type Voucher } from '../api';
+import { accountingApi, accountingDay, sourceLabel, voucherNumber, type Voucher } from '../api';
 import { VOUCHER_STATUS, VOUCHER_TYPE_KEYS, voucherStatusLabel, voucherTypeLabel, type VoucherStatus } from '../labels';
 import { useAccountingStore } from '../store';
 
@@ -103,7 +103,7 @@ const origin = (v: Voucher) => (v.source ? v.source.label || sourceLabel(v.sourc
                 <RouterLink :to="{ name: 'accounting-voucher', params: { id: v.id } }" class="font-semibold text-fg hover:underline" @click.stop>{{ voucherNumber(v) }}</RouterLink>
                 <p class="text-xs text-fg-muted">{{ voucherTypeLabel(v.type, store.accountantMode) }}</p>
               </td>
-              <td class="whitespace-nowrap text-fg-muted">{{ formatDate(v.date) }}</td>
+              <td class="whitespace-nowrap text-fg-muted">{{ accountingDay(v.date) }}</td>
               <td class="max-w-xs truncate">{{ v.description || '—' }}</td>
               <td class="hidden text-fg-muted lg:table-cell">{{ origin(v) }}</td>
               <td><Badge :variant="variant(v.status)" dot>{{ voucherStatusLabel(v.status) }}</Badge></td>
@@ -117,7 +117,7 @@ const origin = (v: Voucher) => (v.source ? v.source.label || sourceLabel(v.sourc
               <div class="min-w-0 flex-1">
                 <p class="font-semibold text-fg">{{ voucherNumber(v) }} <span class="font-normal text-fg-muted">· {{ voucherTypeLabel(v.type, store.accountantMode) }}</span></p>
                 <p class="truncate text-sm">{{ v.description || '—' }}</p>
-                <p class="text-xs text-fg-muted">{{ formatDate(v.date) }} · {{ origin(v) }}</p>
+                <p class="text-xs text-fg-muted">{{ accountingDay(v.date) }} · {{ origin(v) }}</p>
               </div>
               <div class="text-right">
                 <p class="font-medium tabular-nums">{{ formatCOP(total(v)) }}</p>

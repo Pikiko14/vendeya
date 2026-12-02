@@ -18,6 +18,7 @@ vi.mock('@/lib/api', () => ({
 
 import { http } from '@/lib/api';
 import AccountingLayout from './AccountingLayout.vue';
+import AccountsPage from './pages/AccountsPage.vue';
 import {
   accountantModeKey,
   accountingAccess,
@@ -369,11 +370,12 @@ describe('inicio: resumen del mes', () => {
   it('muestra las cifras y cada pendiente con su botón para resolverlo', () => {
     login('OWNER');
     const w = mount(MonthSummaryView, { props: { summary, month: '2026-11' }, global: { stubs: { RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' } } } });
-    expect(w.get('[data-testid="acc-card-sales"]').text()).toContain('$10.000.000');
-    expect(w.get('[data-testid="acc-card-costs"]').text()).toContain('$7.500.000');
+    // Sin datos de IVA (API anterior): las ventas con impuestos son las de sin IVA.
+    expect(w.get('[data-testid="acc-card-salesWithTax"]').text()).toContain('$10.000.000');
+    expect(w.get('[data-testid="acc-card-salesWithTax"]').text()).toContain('Cuánto vendiste');
+    expect(w.get('[data-testid="acc-card-salesProfit"]').text()).toContain('$4.000.000');
     expect(w.get('[data-testid="acc-card-profit"]').text()).toContain('$2.500.000');
     expect(w.get('[data-testid="acc-card-money"]').text()).toContain('$4.000.000');
-    expect(w.get('[data-testid="acc-card-sales"]').text()).toContain('Cuánto vendiste');
     const pending = w.get('[data-testid="acc-pending"]');
     expect(pending.text()).toContain('falta la cuenta de Daviplata');
     const links = pending.findAll('a');
@@ -381,6 +383,45 @@ describe('inicio: resumen del mes', () => {
     expect(links[0]!.text()).toContain('Revisar pendientes');
     expect(links[0]!.attributes('data-to')).toBe('"/contabilidad/pendientes"');
     expect(pending.text()).toContain('2');
+  });
+
+  it('ventas con IVA que cuadran con los pedidos, ganancia de las ventas separada de otros ingresos y gastos', () => {
+    login('OWNER');
+    const full: MonthSummary = {
+      ...summary,
+      sales: 1_000_000,
+      salesWithTax: 1_190_000,
+      salesTaxes: { iva: 190_000, inc: 0 },
+      salesBreakdown: { orders: 1_309_000, invoices: 0, returns: -119_000, other: 0 },
+      costOfSales: 400_000,
+      costBreakdown: { merchandise: 600_000, inventoryAdjustments: -200_000 },
+      salesProfit: 600_000,
+      grossProfit: 600_000,
+      expenses: 50_000,
+      otherIncome: 10_000,
+      profit: 560_000,
+      otherLines: [
+        { accountId: 'a1', code: '42505001', name: 'Sobrantes de caja', friendlyName: 'Dinero de más en la caja', kind: 'INCOME', amount: 10_000, to: '/contabilidad/informes?vista=mayor&cuenta=42505001' },
+        { accountId: 'a2', code: '53159501', name: 'Faltantes de caja', friendlyName: 'Dinero que faltó en la caja', kind: 'EXPENSE', amount: 50_000, to: '/contabilidad/informes?vista=mayor&cuenta=53159501' },
+      ],
+      links: { sales: '/contabilidad/movimientos?type=SALE', adjustments: '/contabilidad/movimientos?type=ADJUSTMENT' },
+    };
+    const w = mount(MonthSummaryView, { props: { summary: full, month: '2026-12' }, global: { stubs: { RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' } } } });
+    const sales = w.get('[data-testid="acc-card-salesWithTax"]').text();
+    expect(sales).toContain('$1.190.000');
+    expect(w.get('[data-testid="acc-sales-taxes"]').text()).toContain('$190.000 es IVA para la DIAN');
+    expect(w.get('[data-testid="acc-sales-taxes"]').text()).toContain('ventas sin IVA: $1.000.000');
+    expect(w.get('[data-testid="acc-sales-breakdown"]').text()).toContain('Devoluciones y anulaciones');
+    expect(w.get('[data-testid="acc-sales-breakdown"]').text()).toContain('−$119.000');
+    expect(w.get('[data-testid="acc-sales-breakdown"]').text()).not.toContain('Facturas sin pedido');
+    expect(w.get('[data-testid="acc-sales-profit"]').text()).toContain('$600.000');
+    // El sobrante del conteo baja el costo: no aparece como «otro ingreso».
+    expect(w.get('[data-testid="acc-adjustments"]').text()).toContain('+$200.000');
+    expect(w.get('[data-testid="acc-other-42505001"]').text()).toContain('+$10.000');
+    expect(w.get('[data-testid="acc-other-53159501"]').text()).toContain('−$50.000');
+    expect(w.get('[data-testid="acc-other-53159501"] a').attributes('data-to')).toContain('53159501');
+    expect(w.get('[data-testid="acc-card-profit"]').text()).toContain('$560.000');
+    expect(w.get('[data-testid="acc-card-profit"]').text()).toContain('−$40.000');
   });
 
   it('sin pendientes dice que todo está al día', () => {
@@ -530,5 +571,89 @@ describe('utilidades', () => {
       { event: 'RECEIPT', role: 'fee', categoryId: null, method: 'CARD', accountId: 'a4' },
       { event: 'SALE', role: 'income', categoryId: 'c1', method: null, accountId: null },
     ]);
+  });
+});
+
+// ───────────────────────── Plan de cuentas: «Nueva cuenta» ─────────────────────────
+
+describe('plan de cuentas: nueva cuenta desde el botón principal', () => {
+  const plan = (): Account[] => [
+    acc({ id: 'c1', code: '1', name: 'Activo' }),
+    acc({ id: 'c11', code: '11', name: 'Disponible' }),
+    acc({ id: 'c1110', code: '1110', name: 'Bancos' }),
+    acc({ id: 'c111005', code: '111005', name: 'Moneda nacional', friendlyName: 'Cuentas en bancos' }),
+    acc({ id: 'c11100501', code: '11100501', name: 'Bancolombia' }),
+    acc({ id: 'c1120', code: '1120', name: 'Cuentas de ahorro' }),
+    acc({ id: 'c112005', code: '112005', name: 'Bancos', friendlyName: 'Ahorros y billeteras digitales' }),
+    acc({ id: 'c5', code: '5', name: 'Gastos' }),
+    acc({ id: 'c51', code: '51', name: 'Operacionales de administración' }),
+    acc({ id: 'c5195', code: '5195', name: 'Diversos' }),
+    acc({ id: 'c519595', code: '519595', name: 'Otros', friendlyName: 'Otros gastos', requiresCostCenter: true }),
+    acc({ id: 'c51959501', code: '51959501', name: 'Gastos pagados desde la caja' }),
+    acc({ id: 'c51959502', code: '51959502', name: 'Faltantes y mermas anormales de inventario' }),
+  ];
+  const mountPage = async (role: Role) => {
+    login(role);
+    vi.mocked(http.get).mockImplementation(async (url: string) => (url.endsWith('/accounts') ? plan() : url.endsWith('/settings') ? { configured: true, paymentAccounts: [], fees: [] } : []) as never);
+    const store = useAccountingStore();
+    store.accounts = plan();
+    store.accountsLoaded = true;
+    const router = makeRouter();
+    await router.push('/contabilidad/plan-de-cuentas');
+    const w = mount(AccountsPage, { attachTo: document.body, global: { plugins: [router] } });
+    await flushPromises();
+    return w;
+  };
+  const q = <T extends Element = HTMLElement>(sel: string) => document.body.querySelector<T>(sel);
+
+  it('el botón está arriba; sugiere la subcuenta, el siguiente código libre y crea la cuenta', async () => {
+    vi.mocked(http.post).mockResolvedValue(acc({ id: 'n1', code: '11200501', name: 'Nequi del negocio' }) as never);
+    const w = await mountPage('OWNER');
+    const btn = w.get('[data-testid="acc-new-account"]');
+    expect(btn.text()).toContain('Nueva cuenta');
+    expect(btn.attributes('disabled')).toBeUndefined();
+    await btn.trigger('click');
+    await flushPromises();
+    expect(q('[data-testid="acc-new-account-help"]')?.textContent).toMatch(/cajita/);
+    // Guardar sin elegir dónde va: error claro.
+    (q<HTMLFormElement>('#acc-account-form')!).dispatchEvent(new Event('submit'));
+    await flushPromises();
+    expect(document.body.textContent).toContain('Elige dentro de qué cuenta va la nueva');
+    // Sugerencia común «Ahorros y billeteras» (112005): sin auxiliares → código 01.
+    const chip = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes('Ahorros y billeteras'))!;
+    chip.click();
+    await flushPromises();
+    expect(q<HTMLInputElement>('#acc-aux-code')!.value).toBe('01');
+    // Gastos diversos (519595) ya tiene 01 y 02 → sugiere 03 y hereda «exige centro de costo».
+    [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes('Gastos diversos'))!.click();
+    await flushPromises();
+    expect(q<HTMLInputElement>('#acc-aux-code')!.value).toBe('03');
+    expect(q('#acc-aux-cc')!.getAttribute('aria-checked')).toBe('true');
+    chip.click();
+    await flushPromises();
+    const name = q<HTMLInputElement>('#acc-aux-name')!;
+    name.value = 'Nequi del negocio';
+    name.dispatchEvent(new Event('input'));
+    (q<HTMLFormElement>('#acc-account-form')!).dispatchEvent(new Event('submit'));
+    await flushPromises();
+    expect(http.post).toHaveBeenCalledWith('/accounting/accounts', { parentCode: '112005', code: '11200501', name: 'Nequi del negocio', requiresThirdParty: false, requiresCostCenter: false });
+    w.unmount();
+  });
+
+  it('solo lectura: el botón se ve deshabilitado con el motivo', async () => {
+    const w = await mountPage('READONLY');
+    const btn = w.get('[data-testid="acc-new-account"]');
+    expect(btn.attributes('disabled')).toBeDefined();
+    expect(w.text()).toContain('Solo el propietario, un administrador o el contador pueden crear cuentas');
+    w.unmount();
+  });
+});
+
+describe('fechas contables', () => {
+  it('un día AAAA-MM-DD se muestra el mismo día en Colombia (no el anterior)', async () => {
+    const { accountingDay } = await import('./api');
+    expect(accountingDay('2026-12-01')).toBe('01/12/2026');
+    expect(accountingDay('2026-12-01T05:00:00.000Z')).toBe('01/12/2026');
+    expect(accountingDay(null)).toBe('');
   });
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatCOP, formatDate } from '@vendeya/shared';
+import { formatCOP } from '@vendeya/shared';
 import { BookOpen, Download, FileSpreadsheet, FileText, Scale, UserRound, Wallet } from 'lucide-vue-next';
 import { computed, reactive, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -15,7 +15,7 @@ import Table from '@/components/ui/Table.vue';
 import Tabs from '@/components/ui/Tabs.vue';
 import { toApiError } from '@/lib/errors';
 import { notifyError } from '@/lib/notify';
-import { accountingApi, currentMonth, monthBounds, type ReportResult, type TrialBalance } from '../api';
+import { accountingApi, accountingDay, currentMonth, monthBounds, type ReportResult, type TrialBalance } from '../api';
 import AccountPicker from '../components/AccountPicker.vue';
 import CostCenterPicker from '../components/CostCenterPicker.vue';
 import HelpTip from '../components/HelpTip.vue';
@@ -44,7 +44,9 @@ const tabs = computed(() => [
 ]);
 
 const month = monthBounds(currentMonth());
-const f = reactive({ period: currentMonth(), costCenterId: null as string | null, from: month.from, to: month.to, accountId: null as string | null, thirdPartyId: null as string | null });
+/** `?desde=AAAA-MM-DD&hasta=AAAA-MM-DD` (enlaces del resumen del mes). */
+const qday = (k: string) => (typeof route.query[k] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(route.query[k] as string) ? (route.query[k] as string) : '');
+const f = reactive({ period: (qday('desde') || currentMonth()).slice(0, 7), costCenterId: null as string | null, from: qday('desde') || month.from, to: qday('hasta') || month.to, accountId: null as string | null, thirdPartyId: null as string | null });
 /** `?cuenta=1105` (código PUC) abre el mayor de esa cuenta en cuanto cargue el plan de cuentas. */
 const cuenta = typeof route.query.cuenta === 'string' ? route.query.cuenta : '';
 if (cuenta)
@@ -205,7 +207,7 @@ async function csv() {
             </thead>
             <tbody>
               <tr v-for="(r, i) in report.rows" :key="i">
-                <td class="whitespace-nowrap">{{ r.date ? formatDate(r.date) : '' }}</td>
+                <td class="whitespace-nowrap">{{ r.date ? accountingDay(r.date) : '' }}</td>
                 <td class="whitespace-nowrap">
                   <RouterLink v-if="r.voucherId" :to="{ name: 'accounting-voucher', params: { id: r.voucherId } }" class="text-primary hover:underline">{{ r.voucherNumber ? `#${r.voucherNumber}` : 'Ver' }}</RouterLink>
                   <span v-else>{{ r.voucherNumber ?? '' }}</span>

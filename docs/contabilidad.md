@@ -80,10 +80,12 @@ Cada cuenta trae `friendlyName` (lenguaje sencillo); el panel muestra código y 
 | **Ingreso a la caja** | 11050502 Caja POS | 11050501 Caja general |
 | **Egreso de caja** (gasto) | 51959501 Gastos pagados desde la caja | 11050502 Caja POS |
 | **Retiro a caja fuerte** | 11050501 Caja general | 11050502 Caja POS |
-| **Cierre de caja (arqueo)** | 11050501 Caja general (contado); 53159501 Faltantes de caja | 11050502 Caja POS (esperado); 42505001 Sobrantes de caja |
+| **Cierre de caja (arqueo)** | 11050501 Caja general (contado); faltante a **53159501 Faltantes de caja** (gasto, por defecto) o a **13659501 Faltantes de caja por cobrar a cajeros** (1365 cuentas por cobrar a trabajadores) si en Avanzado se elige «Lo debe reponer el cajero» | 11050502 Caja POS (esperado); 42505001 Sobrantes de caja (4250 recuperaciones) |
 | **Compra / entrada de mercancía** | 14350501 Inventario | 22050501 Proveedores nacionales (**provisional** hasta la fase 2), tercero del proveedor (NIT) o "terceros varios" |
-| **Merma o ajuste negativo** | 53159502 Mermas y pérdidas de inventario | 14350501 Inventario |
-| **Ajuste positivo** | 14350501 Inventario | 42505002 Sobrantes de inventario |
+| **Faltante de inventario** (conteo o ajuste negativo) | 61359501 Costo de mercancías vendidas (regla *loss*) | 14350501 Inventario |
+| **Merma** (mercancía dañada o vencida) | 61359501 Costo de mercancías vendidas (regla *waste*) | 14350501 Inventario |
+| **Sobrante de inventario** (conteo o ajuste positivo) | 14350501 Inventario | 61359501 Costo de mercancías vendidas (regla *gain*) |
+| **Inventario inicial** (ajuste tipo «Inventario inicial», comprobante de **apertura** `AP`) | 14350501 Inventario (cantidad × costo por unidad) | 37050502 Saldos iniciales (patrimonio) |
 
 Medios de pago (regla *Recaudo → Dónde entra el dinero*, por medio): efectivo y contraentrega →
 11050501 Caja general (en el POS el efectivo va a 11050502); datáfono, transferencia, Bre-B y pago en
@@ -94,14 +96,59 @@ Decisiones que el contador debe revisar:
 - **INC** en 249505 / 24950501 (grupo 2495 "Otros" de impuestos por pagar). Se eligió 2495 y no 2436
   porque 2436 es "Retención en la fuente"; muchos comercios usan 2464 o una subcuenta propia.
 - **Comisiones** en 530515 "Comisiones" (en el PUC 530520 es "Intereses").
-- **Faltantes de caja y mermas** en 531595 "Otros" (gastos extraordinarios); hay quien prefiere 5195
-  o costo de ventas para mermas normales.
-- **Sobrantes** en 425050 "Reintegro de otros costos y gastos".
+- **Ajustes de inventario contra el costo de ventas** (práctica más común con NIIF para Pymes): el
+  ajuste corrige lo que costó la mercancía. El sobrante disminuye el costo y el faltante o la merma
+  normal lo aumentan. Si el contador prefiere el tratamiento anterior, se cambia en *Avanzado →
+  Reglas* (evento «Ajustes y mermas de inventario»): sobrantes → 42505002 (4250 Recuperaciones);
+  faltantes o mermas anormales → 51959502 (5195 Diversos) o 53159502 (5315 Gastos extraordinarios).
+- **Faltantes de caja** en 531595 "Otros" (53159501) por defecto; alternativa común: cuenta por cobrar
+  al cajero en 136595 (13659501), con el nombre del cajero en el detalle de la línea (sin tercero: los
+  usuarios no tienen documento registrado; el contador puede asignarlo).
+- **Sobrantes de caja** en 425050 "Reintegro de otros costos y gastos" (42505001).
+- **Saldos iniciales** en 37050502 (bajo 370505 "Utilidades acumuladas", patrimonio). Es la
+  contrapartida más usada para cargar los saldos con los que el comercio empieza; no pasa por el estado
+  de resultados. Algunos contadores prefieren 3105/3115 (capital o aportes): se cambia en la regla
+  «Inventario inicial → Saldos iniciales».
 - **Inventario** en 143505 (subcuenta de uso común; el PUC no define subcuentas para 1435).
 - **Billeteras** (Nequi, Daviplata) como cuentas de ahorro en 112005.
 - **Proveedores** en 220505 como cuenta por pagar **provisional**: la fase 2 (compras) la detallará.
 - Las retenciones que te practican se toman de la factura electrónica del pedido (si cubre un solo
   pedido). Las ventas POS no traen retenciones.
+
+### Por qué un conteo no es una «ganancia» (explicación sencilla)
+
+Si en un conteo aparecen 3 camisetas que costaron $18.000 y que el sistema no tenía, no ganaste
+$18.000: esa mercancía ya la habías pagado y su costo se había cargado de más. Por eso el sobrante
+**baja tu costo de ventas** $18.000. Al revés, si falta mercancía o se daña, **tu costo sube**. En el
+resumen se ven en la línea «Mercancía de más en conteos» o «Mercancía faltante o dañada», dentro de la
+ganancia de tus ventas, y no en «Otros ingresos y gastos».
+
+### Actualización de comercios existentes (versión de reglas)
+
+`AccountingSettings.defaultsVersion` guarda la versión de cuentas y reglas por defecto
+(`ACCOUNTING_DEFAULTS_VERSION`, hoy 2). La primera vez que se contabiliza algo después de actualizar,
+`AccountingSetupService.upgradeDefaults()` (una sola vez, auditado como `accounting.defaults_upgrade`):
+crea las cuentas nuevas de la semilla (1365…, 37050502, 51959502), agrega las reglas de papeles nuevos
+(`waste`, `shortageEmployee`, inventario inicial) y mueve las reglas base de sobrantes (42505002) y
+faltantes (53159502) a 61359501 **solo si siguen en la cuenta por defecto anterior**: si el contador
+las cambió, se respetan. **Los comprobantes ya contabilizados no cambian**; para aplicar las reglas
+nuevas a un mes abierto se usa la reclasificación.
+
+### Reclasificar ajustes de inventario (Avanzado)
+
+`POST /api/accounting/reclassify-adjustments {period: "AAAA-MM"}` (propietario o contador). Para cada
+ajuste de inventario contabilizado del mes cuyas cuentas no coinciden con las reglas actuales:
+**reversa** el comprobante original (enlazado, con el motivo «Reclasificación con las reglas
+actuales») y contabiliza uno **nuevo** con las cuentas de hoy; nunca edita. Es idempotente (los que
+ya coinciden no se tocan), queda auditado (`accounting.reclassify_adjustments`) y un mes cerrado
+responde 409 con el mensaje de mes cerrado.
+
+### Cierre de caja con diferencia
+
+El POS pide confirmar en lenguaje sencillo cualquier faltante o sobrante, exige una confirmación
+explícita si el efectivo contado es $0 y, por encima del umbral (por defecto $50.000), PIN de
+supervisor y motivo (ver `docs/pos.md`). El tratamiento contable del faltante se elige en
+*Avanzado → Reglas → Faltantes de caja* (`PATCH /settings {cashShortageTreatment: EXPENSE|EMPLOYEE}`).
 
 ## 4. Contabilización automática
 
@@ -153,6 +200,12 @@ reglas, reintentos de pendientes y retroactiva.
 
 ## 7. Informes y exportación
 
+- **Inicio (resumen del mes)**: «Cuánto vendiste» muestra el total **con IVA** (lo que recibiste,
+  cuadra con la lista de pedidos: ventas sin IVA de 41 + IVA generado 240801 + INC 249505) y debajo
+  cuánto es IVA y cuánto son las ventas sin IVA. «Ganancia de tus ventas» = ventas sin IVA − costo de
+  lo vendido (clases 6 y 7, ya con los ajustes de inventario, que se muestran aparte). «Otros ingresos
+  y gastos» lista cada cuenta de 42 y 5 con su enlace al mayor del mes. Ganancia del mes = ganancia de
+  tus ventas + otros ingresos − otros gastos.
 - Libro diario, mayor por cuenta (saldo inicial, movimientos, saldo final; una cuenta no auxiliar
   agrupa sus auxiliares), auxiliar por tercero y balance de prueba por mes (filtro por centro de costo;
   filas de auxiliares con su agregación por subcuenta, cuenta, grupo y clase; Σdébitos = Σcréditos).
@@ -173,6 +226,8 @@ reglas, reintentos de pendientes y retroactiva.
 
 ## 8. Pruebas
 
-`apps/api/test/phase16-accounting.e2e.ts` (partida doble, asientos de cada evento, idempotencia y
+`apps/api/test/phase18-accounting-niif.e2e.ts` (ajustes, mermas e inventario inicial, faltantes de
+caja a gasto y al cajero, resumen con y sin IVA, actualización de reglas y reclasificación
+idempotente), `apps/api/test/phase16-accounting.e2e.ts` (partida doble, asientos de cada evento, idempotencia y
 concurrencia, periodo cerrado y reapertura, consecutivos en paralelo, multi-tenant, plan y roles,
 balance de prueba, CSV) y `packages/shared/src/accounting.test.ts`.

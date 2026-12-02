@@ -65,7 +65,7 @@ export interface Adjustment {
   locationId: string;
   variantId: string;
   quantity: number;
-  type: 'ADJUSTMENT' | 'WASTE';
+  type: 'ADJUSTMENT' | 'WASTE' | 'INITIAL';
   reason: string;
   status: AdjustmentStatus;
   countId: string | null;
@@ -134,7 +134,7 @@ export const inventoryApi = {
   createEntry: (b: { locationId: string; supplierId?: string; reference?: string; notes?: string; items: { variantId: string; quantity: number; unitCost: number; lot?: string; expiresAt?: string }[] }) =>
     http.post<Entry>('/inventory/entries', b),
   adjustments: (status?: AdjustmentStatus) => http.get<Adjustment[]>('/inventory/adjustments', { params: status ? { status } : {} }),
-  adjust: (b: { locationId: string; variantId: string; quantity: number; type: 'ADJUSTMENT' | 'WASTE'; reason: string }) => http.post<Adjustment>('/inventory/adjustments', b),
+  adjust: (b: { locationId: string; variantId: string; quantity: number; type: 'ADJUSTMENT' | 'WASTE' | 'INITIAL'; reason: string; unitCost?: number }) => http.post<Adjustment>('/inventory/adjustments', b),
   approve: (id: string) => http.post<Adjustment>(`/inventory/adjustments/${id}/approve`),
   reject: (id: string) => http.post<Adjustment>(`/inventory/adjustments/${id}/reject`),
   transfers: (status?: TransferStatus) => http.get<Transfer[]>('/inventory/transfers', { params: status ? { status } : {}, silent: true }),

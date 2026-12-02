@@ -102,6 +102,9 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '1380', name: 'Deudores varios', friendlyName: 'Otros que te deben' },
   { code: '138095', name: 'Otros', friendlyName: 'Otros deudores' },
   { code: '13809501', name: 'Deudores varios', friendlyName: 'Otras personas que te deben', requiresThirdParty: true },
+  { code: '1365', name: 'Cuentas por cobrar a trabajadores', friendlyName: 'Lo que te deben tus empleados' },
+  { code: '136595', name: 'Otros', friendlyName: 'Otros cobros a empleados' },
+  { code: '13659501', name: 'Faltantes de caja por cobrar a cajeros', friendlyName: 'Faltantes de caja que debe reponer el cajero' },
   { code: '14', name: 'Inventarios', friendlyName: 'Inventario' },
   { code: '1435', name: 'Mercancías no fabricadas por la empresa', friendlyName: 'Mercancía para vender' },
   { code: '143505', name: 'Mercancías no fabricadas por la empresa', friendlyName: 'Mercancía para vender' },
@@ -179,6 +182,7 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '3705', name: 'Utilidades acumuladas', friendlyName: 'Ganancias acumuladas' },
   { code: '370505', name: 'Utilidades acumuladas', friendlyName: 'Ganancias acumuladas' },
   { code: '37050501', name: 'Utilidades acumuladas', friendlyName: 'Ganancias de años anteriores' },
+  { code: '37050502', name: 'Saldos iniciales', friendlyName: 'Lo que ya tenías al empezar (saldos iniciales)' },
 
   // ── Clase 4: Ingresos ──
   { code: '4', name: 'Ingresos', friendlyName: 'Lo que ganaste (ingresos)' },
@@ -219,6 +223,7 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '5195', name: 'Diversos', friendlyName: 'Otros gastos' },
   { code: '519595', name: 'Otros', friendlyName: 'Otros gastos' },
   { code: '51959501', name: 'Gastos pagados desde la caja', friendlyName: 'Gastos pagados con dinero de la caja' },
+  { code: '51959502', name: 'Faltantes y mermas anormales de inventario', friendlyName: 'Mercancía perdida o dañada fuera de lo normal' },
   { code: '52', name: 'Operacionales de ventas', friendlyName: 'Gastos de ventas' },
   { code: '5235', name: 'Servicios', friendlyName: 'Servicios para vender' },
   { code: '523550', name: 'Transporte, fletes y acarreos', friendlyName: 'Domicilios y envíos' },
@@ -384,11 +389,12 @@ export const ACCOUNTING_EVENTS = {
   CASH_CLOSE: {
     label: 'Cierre de caja (arqueo)',
     friendly: 'Lo que pasa con el efectivo al cerrar el turno',
-    help: 'El efectivo contado pasa a la caja general; si falta dinero es un gasto y si sobra es un ingreso. Ej.: esperabas $500.000 y contaste $498.000: faltante de $2.000.',
+    help: 'El efectivo contado pasa a la caja general. Si falta dinero es un gasto (o, si así lo configuras, una deuda del cajero) y si sobra es un ingreso. Ej.: esperabas $500.000 y contaste $498.000: faltante de $2.000.',
     roles: {
       cashPos: { label: 'Caja del punto de venta', help: 'Se vacía al cerrar.', default: '11050502' },
       cashGeneral: { label: 'Caja general', help: 'Recibe lo contado.', default: '11050501' },
-      shortage: { label: 'Faltantes de caja', help: 'Dinero que faltó.', default: '53159501' },
+      shortage: { label: 'Faltantes de caja (gasto)', help: 'Dinero que faltó y asume el negocio.', default: '53159501' },
+      shortageEmployee: { label: 'Faltantes de caja a cargo del cajero', help: 'Dinero que faltó y debe reponer el cajero (cuenta por cobrar a trabajadores).', default: '13659501' },
       overage: { label: 'Sobrantes de caja', help: 'Dinero de más.', default: '42505001' },
     },
   },
@@ -404,11 +410,21 @@ export const ACCOUNTING_EVENTS = {
   INVENTORY_ADJUSTMENT: {
     label: 'Ajustes y mermas de inventario',
     friendly: 'Mercancía perdida, dañada o encontrada',
-    help: 'Merma o ajuste negativo: gasto. Ajuste positivo: recuperación. Ej.: se vencieron 3 productos que costaron $15.000.',
+    help: 'Por defecto los ajustes corrigen el costo de la mercancía (práctica común con NIIF para Pymes): si sobra mercancía tu costo baja y si falta o se daña tu costo sube. Ej.: en el conteo aparecen 2 camisetas de más que costaron $30.000: tu costo de ventas baja $30.000.',
     roles: {
       inventory: { label: 'Inventario', help: 'Mercancía que sale o entra.', default: '14350501' },
-      loss: { label: 'Mermas y pérdidas', help: 'Mercancía dañada, vencida o faltante.', default: '53159502' },
-      gain: { label: 'Sobrantes de inventario', help: 'Mercancía encontrada de más.', default: '42505002' },
+      gain: { label: 'Sobrantes de inventario (conteo o ajuste)', help: 'Mercancía encontrada de más: disminuye el costo de ventas. Alternativa: 42505002 Recuperaciones.', default: '61359501' },
+      loss: { label: 'Faltantes de inventario (conteo o ajuste)', help: 'Mercancía que no apareció: aumenta el costo de ventas. Alternativa para faltantes anormales: 51959502.', default: '61359501' },
+      waste: { label: 'Mermas', help: 'Mercancía dañada o vencida: aumenta el costo de ventas. Alternativa para mermas anormales: 51959502.', default: '61359501' },
+    },
+  },
+  INITIAL_INVENTORY: {
+    label: 'Inventario inicial',
+    friendly: 'La mercancía con la que empiezas',
+    help: 'La mercancía que ya tenías cuando empezaste a usar VendeYa. Se registra como saldo inicial (patrimonio), no como ganancia. Ej.: empiezas con 100 camisetas que te costaron $1.500.000.',
+    roles: {
+      inventory: { label: 'Inventario', help: 'Mercancía que ya tenías.', default: '14350501' },
+      equity: { label: 'Saldos iniciales (patrimonio)', help: 'Contrapartida de los saldos con los que empiezas.', default: '37050502' },
     },
   },
 } as const satisfies Record<string, EventDef>;
@@ -477,6 +493,25 @@ export const SOURCE_KINDS = {
   ADJUSTMENT: 'Ajuste de inventario',
 } as const;
 export type SourceKind = keyof typeof SOURCE_KINDS;
+
+/** Qué pasa con el faltante de caja del POS al cerrar el turno. */
+export const CASH_SHORTAGE_TREATMENTS = {
+  EXPENSE: { label: 'Lo asume el negocio (gasto)', help: 'El faltante se registra como gasto del mes.' },
+  EMPLOYEE: { label: 'Lo debe reponer el cajero', help: 'El faltante queda como dinero que te debe el cajero (cuenta por cobrar a trabajadores).' },
+} as const;
+export type CashShortageTreatment = keyof typeof CASH_SHORTAGE_TREATMENTS;
+
+/** Versión de las cuentas y reglas por defecto (sube cuando cambian; los comercios existentes se actualizan una vez). */
+export const ACCOUNTING_DEFAULTS_VERSION = 2;
+
+/**
+ * Cuentas por defecto que cambiaron en cada versión: si la regla base del comercio sigue en la cuenta
+ * anterior, se mueve a la nueva (si el contador la cambió, se respeta).
+ */
+export const ACCOUNTING_DEFAULT_UPGRADES: Array<{ version: number; event: AccountingEvent; role: string; from: string; to: string }> = [
+  { version: 2, event: 'INVENTORY_ADJUSTMENT', role: 'gain', from: '42505002', to: '61359501' },
+  { version: 2, event: 'INVENTORY_ADJUSTMENT', role: 'loss', from: '53159502', to: '61359501' },
+];
 
 export const PERIOD_STATUSES = { OPEN: 'Abierto', CLOSED: 'Cerrado' } as const;
 export type PeriodStatus = keyof typeof PERIOD_STATUSES;
@@ -639,6 +674,8 @@ export const accountingSettingsPatchSchema = z
     paymentAccounts: z.array(z.object({ method: z.enum(ACCOUNTING_METHOD_KEYS), accountId: z.string().uuid() }).strict()).max(20).optional(),
     /** Preferencia del usuario actual: mostrar códigos PUC y nombres técnicos. */
     accountantMode: z.boolean().optional(),
+    /** Faltantes de caja: gasto del negocio o cuenta por cobrar al cajero. */
+    cashShortageTreatment: z.enum(['EXPENSE', 'EMPLOYEE']).optional(),
   })
   .strict();
 
@@ -741,3 +778,6 @@ export const rulesPutSchema = z
   .strict();
 
 export const backfillSchema = z.object({ from: day }).strict();
+
+/** Reclasificar los ajustes de inventario de un mes abierto con las reglas actuales. */
+export const reclassifySchema = z.object({ period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mes inválido (AAAA-MM)') }).strict();

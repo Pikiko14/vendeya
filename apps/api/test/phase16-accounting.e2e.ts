@@ -155,7 +155,8 @@ describe('Fase 16 — Contabilidad', () => {
     expect(await prisma.system.auditLog.count({ where: { merchantId: a.merchantId, action: { in: ['accounting.setup', 'accounting.settings'] } } })).toBeGreaterThanOrEqual(3);
     // Plan de cuentas: auxiliar nueva bajo una subcuenta; nunca se borra una con movimientos.
     const aux = await http.post('/api/accounting/accounts').set(auth(accountant)).send({ parentCode: '519595', name: 'Aseo y cafetería' }).expect(201);
-    expect(aux.body).toMatchObject({ code: '51959502', postable: true, custom: true, nature: 'DEBIT' });
+    // 51959502 ya viene en la semilla (faltantes y mermas anormales): la nueva toma el siguiente código.
+    expect(aux.body).toMatchObject({ code: '51959503', postable: true, custom: true, nature: 'DEBIT' });
     await http.post('/api/accounting/accounts').set(auth(accountant)).send({ parentCode: '5195', name: 'Mal' }).expect(400);
     await http.delete(`/api/accounting/accounts/${await accountId(a, '13050501')}`).set(auth(accountant)).expect(409);
   });
@@ -342,7 +343,7 @@ describe('Fase 16 — Contabilidad', () => {
     expect(ledger.movements.length).toBeGreaterThanOrEqual(7);
   });
 
-  it('compras y mermas: entrada a proveedores (provisional) y merma como gasto; cuenta inactiva → pendiente con motivo y reintento', async () => {
+  it('compras y mermas: entrada a proveedores (provisional) y merma contra el costo de ventas; cuenta inactiva → pendiente con motivo y reintento', async () => {
     const entry = await prisma.system.stockEntry.findFirstOrThrow({ where: { merchantId: a.merchantId } });
     const pur = await proc(a, { sourceType: 'STOCK_ENTRY', sourceId: entry.id, kind: 'PURCHASE' });
     const pv = await byCode(pur.voucherId!);
@@ -354,14 +355,15 @@ describe('Fase 16 — Contabilidad', () => {
     const m = await proc(a, { sourceType: 'STOCK_ADJUSTMENT', sourceId: waste.body.id, kind: 'ADJUSTMENT' });
     const mv = await byCode(m.voucherId!);
     expectBalanced(mv.v);
-    expect(mv.lines).toEqual({ '53159502': { debit: 5_000, credit: 0 }, '14350501': { debit: 0, credit: 5_000 } });
+    // Práctica común (NIIF para Pymes): la merma normal aumenta el costo de ventas.
+    expect(mv.lines).toEqual({ '61359501': { debit: 5_000, credit: 0 }, '14350501': { debit: 0, credit: 5_000 } });
 
     // Cuenta desactivada: el evento queda PENDIENTE con motivo legible (nunca se pierde) y alerta.
-    await http.patch(`/api/accounting/accounts/${await accountId(a, '53159502')}`).set(auth(accountant)).send({ active: false }).expect(200);
+    await http.patch(`/api/accounting/accounts/${await accountId(a, '61359501')}`).set(auth(accountant)).send({ active: false }).expect(200);
     const waste2 = await http.post('/api/inventory/adjustments').set(auth(a.token)).send({ locationId: loc, variantId: pEx, quantity: -1, type: 'WASTE', reason: 'Empaque roto' }).expect(201);
     const pend = await proc(a, { sourceType: 'STOCK_ADJUSTMENT', sourceId: waste2.body.id, kind: 'ADJUSTMENT' });
     expect(pend.status).toBe('PENDING');
-    expect(pend.reason).toMatch(/53159502.*desactivada/);
+    expect(pend.reason).toMatch(/61359501.*desactivada/);
     const list = (await http.get('/api/accounting/pending').set(auth(readonly)).expect(200)).body;
     const item = list.find((x: { sourceId: string }) => x.sourceId === waste2.body.id);
     expect(item).toMatchObject({ status: 'PENDING', action: { to: '/contabilidad/pendientes' } });
@@ -370,7 +372,7 @@ describe('Fase 16 — Contabilidad', () => {
     expect(summary.pending.items.find((x: { kind: string }) => x.kind === 'PENDING_POSTINGS')).toMatchObject({ action: { label: 'Revisar pendientes', to: '/contabilidad/pendientes' } });
     await http.post(`/api/accounting/pending/${item.id}/retry`).set(auth(readonly)).expect(403);
     expect((await http.post(`/api/accounting/pending/${item.id}/retry`).set(auth(accountant)).expect(200)).body.status).toBe('PENDING');
-    await http.patch(`/api/accounting/accounts/${await accountId(a, '53159502')}`).set(auth(accountant)).send({ active: true }).expect(200);
+    await http.patch(`/api/accounting/accounts/${await accountId(a, '61359501')}`).set(auth(accountant)).send({ active: true }).expect(200);
     const ok = (await http.post(`/api/accounting/pending/${item.id}/retry`).set(auth(accountant)).expect(200)).body;
     expect(ok.status).toBe('POSTED');
     expectBalanced(await voucher(ok.voucherId));
@@ -381,7 +383,7 @@ describe('Fase 16 — Contabilidad', () => {
     await http.put('/api/accounting/rules').set(auth(accountant)).send({ rules: [{ event: 'SALE', role: 'income', accountId: await accountId(a, '1105') }] }).expect(400);
     await http.put('/api/accounting/rules').set(auth(accountant)).send({ rules: [{ event: 'INVENTORY_ADJUSTMENT', role: 'loss', accountId: await accountId(a, '51959502') }] }).expect(200);
     expect(await prisma.system.auditLog.count({ where: { merchantId: a.merchantId, action: 'accounting.rules' } })).toBe(1);
-    await http.put('/api/accounting/rules').set(auth(accountant)).send({ rules: [{ event: 'INVENTORY_ADJUSTMENT', role: 'loss', accountId: await accountId(a, '53159502') }] }).expect(200);
+    await http.put('/api/accounting/rules').set(auth(accountant)).send({ rules: [{ event: 'INVENTORY_ADJUSTMENT', role: 'loss', accountId: await accountId(a, '61359501') }] }).expect(200);
   });
 
   it('nota crédito electrónica (sin anulación previa): reversa ingreso e IVA contra clientes; tercero NIT con DV', async () => {

@@ -1,4 +1,4 @@
-import { formatCOP, paymentFee, SOURCE_TYPES, thirdPartyDv, voucherDisplayNumber, type PlanFeature, type Role } from '@vendeya/shared';
+import { formatCOP, formatDate, paymentFee, SOURCE_TYPES, thirdPartyDv, voucherDisplayNumber, type PlanFeature, type Role } from '@vendeya/shared';
 import type { RouteLocationRaw } from 'vue-router';
 import { http } from '@/lib/api';
 import { downloadFile, uploadFile } from '@/lib/download';
@@ -57,6 +57,8 @@ export interface AccountingSettings {
   accountantMode?: boolean;
   paymentAccounts: PaymentAccount[];
   fees: MethodFee[];
+  /** Faltantes de caja del POS: gasto del negocio o cuenta por cobrar al cajero. */
+  cashShortageTreatment?: 'EXPENSE' | 'EMPLOYEE';
 }
 
 export interface SetupBank {
@@ -75,12 +77,32 @@ export interface PendingAction {
   message: string;
   action?: { label: string; to: string | RouteLocationRaw } | null;
 }
+export interface SummaryOtherLine {
+  accountId: string;
+  code: string;
+  name: string;
+  friendlyName: string;
+  kind: 'INCOME' | 'EXPENSE';
+  amount: number;
+  /** Enlace a los movimientos del mes de esa cuenta. */
+  to: string;
+}
 export interface MonthSummary {
+  /** Ventas sin IVA (ingresos operacionales netos de devoluciones). */
   sales: number;
+  /** Lo que recibiste: ventas sin IVA + IVA + INC (cuadra con el total de los pedidos). */
+  salesWithTax?: number;
+  salesTaxes?: { iva: number; inc: number };
+  /** Ventas con impuestos por origen (pedidos y POS, facturas directas, devoluciones, manuales). */
+  salesBreakdown?: { orders: number; invoices: number; returns: number; other: number };
   costOfSales: number;
+  costBreakdown?: { merchandise: number; inventoryAdjustments: number };
+  salesProfit?: number;
   grossProfit: number;
   expenses: number;
   otherIncome?: number;
+  otherLines?: SummaryOtherLine[];
+  links?: { sales?: string; cost?: string; adjustments?: string };
   profit: number;
   cash: number;
   banks: number;
@@ -404,7 +426,7 @@ export function asPaged<T>(r: T[] | Partial<Paged<T>>, pageSize = 20): Paged<T> 
 export const accountingApi = {
   settings: () => http.get<AccountingSettings>(`${base}/settings`, { silent: true }),
   setup: (b: SetupPayload) => http.post<AccountingSettings>(`${base}/setup`, b),
-  updateSettings: (b: Partial<Pick<AccountingSettings, 'framework' | 'fees' | 'paymentAccounts'>>) => http.patch<AccountingSettings>(`${base}/settings`, b),
+  updateSettings: (b: Partial<Pick<AccountingSettings, 'framework' | 'fees' | 'paymentAccounts' | 'cashShortageTreatment'>>) => http.patch<AccountingSettings>(`${base}/settings`, b),
   /** Preferencia del usuario actual (también se guarda en este navegador). */
   saveAccountantMode: (accountantMode: boolean) => http.patch<AccountingSettings>(`${base}/settings`, { accountantMode }, { silent: true }),
   summary: (month: string) => http.get<MonthSummary>(`${base}/summary`, { params: { month } }),
@@ -443,6 +465,8 @@ export const accountingApi = {
   pending: () => http.get<PendingItem[] | Paged<PendingItem>>(`${base}/pending`).then(asList),
   retry: (id: string) => http.post<{ id?: string; status?: string; voucherId?: string | null; reason?: string | null }>(`${base}/pending/${id}/retry`),
   backfill: (from: string) => http.post<{ queued: number }>(`${base}/backfill`, { from }),
+  /** Avanzado: reclasifica los ajustes de inventario de un mes abierto (reverso + nuevo asiento). */
+  reclassifyAdjustments: (period: string) => http.post<{ period: string; reclassified: number; unchanged: number }>(`${base}/reclassify-adjustments`, { period }),
 
   journal: (p: { from: string; to: string; costCenterId?: string }) => http.get<unknown>(`${base}/reports/journal`, { params: clean(p) }).then(normalizeReport),
   ledger: (p: { accountId: string; from: string; to: string }) => http.get<unknown>(`${base}/reports/ledger`, { params: clean(p) }).then(normalizeReport),
@@ -535,6 +559,15 @@ export function monthName(month: string): string {
   const [y, m] = periodKey(month).split('-').map(Number) as [number, number];
   return `${MONTHS[m - 1] ?? ''} de ${y}`;
 }
+/**
+ * Fecha contable para mostrar (DD/MM/AAAA). El API envía los días como «AAAA-MM-DD» (día en Colombia):
+ * se leen al mediodía UTC para que el formateo en hora de Bogotá no los corra al día anterior.
+ */
+export function accountingDay(value: string | null | undefined): string {
+  if (!value) return '';
+  return formatDate(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T12:00:00Z` : value);
+}
+
 export const monthNameCap = (month: string) => monthName(month).replace(/^\w/, (c) => c.toUpperCase());
 
 // ───────────────────────── Asistente de configuración ─────────────────────────
@@ -700,19 +733,34 @@ export function actionTarget(to: string | RouteLocationRaw | null | undefined): 
 
 export function summaryCards(s: MonthSummary) {
   const costs = (s.costOfSales ?? 0) + (s.expenses ?? 0);
+  const iva = s.salesTaxes?.iva ?? 0;
+  const inc = s.salesTaxes?.inc ?? 0;
+  const salesProfit = s.salesProfit ?? (s.sales ?? 0) - (s.costOfSales ?? 0);
+  const profit = s.profit ?? (s.sales ?? 0) - costs;
   return {
     sales: s.sales ?? 0,
+    /** Lo que recibiste con impuestos (cuadra con la lista de pedidos). */
+    salesWithTax: s.salesWithTax ?? (s.sales ?? 0) + iva + inc,
+    iva,
+    inc,
+    /** Costo de la mercancía vendida sin los ajustes de inventario. */
+    merchandiseCost: s.costBreakdown?.merchandise ?? s.costOfSales ?? 0,
+    /** Ajustes de inventario dentro del costo (negativo = sobrantes que lo bajaron). */
+    adjustments: s.costBreakdown?.inventoryAdjustments ?? 0,
+    salesProfit,
+    /** Otros ingresos − otros gastos. */
+    othersNet: profit - salesProfit,
     costs,
     costOfSales: s.costOfSales ?? 0,
     expenses: s.expenses ?? 0,
     /** Sobrantes de caja, ajustes a favor y otros ingresos que no son ventas (suman a la ganancia). */
     otherIncome: s.otherIncome ?? 0,
-    profit: s.profit ?? (s.sales ?? 0) - costs,
+    profit,
     money: (s.cash ?? 0) + (s.banks ?? 0),
     cash: s.cash ?? 0,
     banks: s.banks ?? 0,
     /** Margen sobre ventas en % entero (null si no vendiste). */
-    margin: s.sales ? Math.round((((s.profit ?? s.sales - costs) as number) / s.sales) * 100) : null,
+    margin: s.sales ? Math.round((profit / s.sales) * 100) : null,
   };
 }
 

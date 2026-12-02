@@ -313,6 +313,35 @@ describe('equipo y canal de pedidos', () => {
   });
 });
 
+describe('configuración: diferencia máxima al cerrar caja', () => {
+  it('muestra $50.000 por defecto, valida enteros y envía el valor al guardar', async () => {
+    const base = { discountSupervisorPct: 10, defaultDocument: 'POS', receiptFooter: 'Gracias' };
+    vi.mocked(http.get).mockResolvedValue(base as never);
+    vi.mocked(http.patch).mockClear();
+    vi.mocked(http.patch).mockImplementation(async (_u: string, b: unknown) => ({ ...base, ...(b as object) }) as never);
+    const w = mount(PosSettingsPage, { attachTo: document.body, global: { stubs: { RouterLink: true, PageHeader: true } } });
+    await flushPromises();
+    const input = w.get('#pos-cash-diff');
+    expect((input.element as HTMLInputElement).value).toBe('50000');
+    expect(w.text()).toMatch(/más de \$50\.000 en efectivo/);
+    const form = w.findAll('form').find((f) => f.find('#pos-cash-diff').exists())!;
+    // Decimales: no se envía.
+    await input.setValue('1500.5');
+    await form.trigger('submit');
+    await flushPromises();
+    expect(w.text()).toMatch(/sin decimales/);
+    expect(http.patch).not.toHaveBeenCalled();
+    // 0 = siempre pide supervisor.
+    await input.setValue('0');
+    expect(w.text()).toMatch(/cualquier faltante o sobrante/);
+    await input.setValue('80000');
+    await form.trigger('submit');
+    await flushPromises();
+    expect(http.patch).toHaveBeenCalledWith('/pos/settings', expect.objectContaining({ cashDiffSupervisorThreshold: 80000 }));
+    w.unmount();
+  });
+});
+
 describe('configuración: vender sin stock', () => {
   it('apagado por defecto; al encenderlo advierte y se envía al guardar', async () => {
     const base = { discountSupervisorPct: 10, defaultDocument: 'POS', receiptFooter: 'Gracias' };

@@ -14,9 +14,13 @@ import Skeleton from '@/components/ui/Skeleton.vue';
 import { notifyError } from '@/lib/notify';
 import { categoriesApi, flattenCategories } from '@/modules/products/api';
 import { toast } from '@/stores/toast';
-import { accountingApi, feeErrors, feeFor, MAX_FEE_PCT, ruleChanges, type MethodFee, type PaymentAccount, type RuleOverride, type RulesView } from '../api';
+import { CASH_SHORTAGE_TREATMENTS, type CashShortageTreatment } from '@vendeya/shared';
+import { confirm } from '@/composables/useConfirm';
+import { useAuthStore } from '@/stores/auth';
+import { accountingApi, currentMonth, feeErrors, feeFor, MAX_FEE_PCT, monthNameCap, ruleChanges, type MethodFee, type PaymentAccount, type RuleOverride, type RulesView } from '../api';
 import AccountPicker from '../components/AccountPicker.vue';
 import HelpTip from '../components/HelpTip.vue';
+import MonthPicker from '../components/MonthPicker.vue';
 import { ACCOUNTING_METHODS, methodName } from '../labels';
 import { useAccountingStore } from '../store';
 
@@ -100,6 +104,49 @@ async function saveRules() {
   }
 }
 
+// ── Faltantes de caja del POS ──
+const shortage = ref<CashShortageTreatment>('EXPENSE');
+const savingShortage = ref(false);
+const shortageOptions = Object.entries(CASH_SHORTAGE_TREATMENTS).map(([value, v]) => ({ value: value as CashShortageTreatment, ...v }));
+async function saveShortage() {
+  savingShortage.value = true;
+  try {
+    store.setSettings(await accountingApi.updateSettings({ cashShortageTreatment: shortage.value }));
+    toast.success('Guardado', shortage.value === 'EMPLOYEE' ? 'Los próximos faltantes de caja quedarán como dinero que te debe el cajero.' : 'Los próximos faltantes de caja se registrarán como gasto.');
+  } catch (e) {
+    notifyError(e, 'No se pudo guardar');
+  } finally {
+    savingShortage.value = false;
+  }
+}
+
+// ── Reclasificar ajustes de inventario de un mes abierto (solo propietario y contador) ──
+const auth = useAuthStore();
+const canReclassify = computed(() => ['OWNER', 'ACCOUNTANT'].includes(auth.role ?? ''));
+const reclassMonth = ref(currentMonth());
+const reclassifying = ref(false);
+async function reclassify() {
+  const ok = await confirm({
+    title: `¿Reclasificar los ajustes de ${monthNameCap(reclassMonth.value)}?`,
+    description:
+      'Los ajustes de inventario de ese mes que usen cuentas distintas a las reglas actuales se reversan y se vuelven a registrar con las cuentas de hoy. No se edita ni se borra nada: todo queda en los movimientos y en la auditoría. El mes debe estar abierto.',
+    confirmLabel: 'Reclasificar',
+  });
+  if (!ok) return;
+  reclassifying.value = true;
+  try {
+    const r = await accountingApi.reclassifyAdjustments(reclassMonth.value);
+    toast.success(
+      r.reclassified ? `${r.reclassified} ajuste(s) reclasificado(s)` : 'No había nada por reclasificar',
+      r.unchanged ? `${r.unchanged} ajuste(s) ya usaban las cuentas actuales.` : undefined,
+    );
+  } catch (e) {
+    notifyError(e, 'No se pudo reclasificar');
+  } finally {
+    reclassifying.value = false;
+  }
+}
+
 // ── Medios de pago: cuenta de destino y comisiones ──
 const methods = Object.keys(ACCOUNTING_METHODS);
 const payAccounts = ref<PaymentAccount[]>([]);
@@ -108,6 +155,7 @@ const savingSettings = ref(false);
 const feeErr = computed(() => feeErrors(fees.value));
 function initSettings() {
   const s = store.settings;
+  shortage.value = s?.cashShortageTreatment === 'EMPLOYEE' ? 'EMPLOYEE' : 'EXPENSE';
   payAccounts.value = methods.map((m) => ({ method: m, accountId: s?.paymentAccounts?.find((p) => p.method === m)?.accountId ?? null }));
   fees.value = methods.map((m) => {
     const f = s?.fees?.find((x) => x.method === m);
@@ -165,6 +213,23 @@ async function saveSettings() {
       </form>
     </Card>
 
+    <Card title="Faltantes de caja" description="Qué pasa cuando al cerrar el turno del punto de venta falta dinero. Aplica a los cierres desde ahora.">
+      <form class="space-y-3" novalidate @submit.prevent="saveShortage">
+        <fieldset :disabled="readonly" class="grid gap-3 sm:grid-cols-2">
+          <legend class="sr-only">Tratamiento de los faltantes de caja</legend>
+          <label v-for="o in shortageOptions" :key="o.value" class="flex cursor-pointer gap-3 rounded-lg border border-border p-3 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+            <input v-model="shortage" type="radio" name="acc-shortage" :value="o.value" class="mt-1 h-4 w-4 accent-[rgb(var(--primary))]" />
+            <span>
+              <span class="block text-sm font-medium text-fg">{{ o.label }}</span>
+              <span class="block text-xs text-fg-muted">{{ o.help }}</span>
+            </span>
+          </label>
+        </fieldset>
+        <p class="text-xs text-fg-muted">Los sobrantes de caja siempre se registran como otro ingreso. Pregúntale a tu contador cuál opción usar.</p>
+        <Button v-if="!readonly" type="submit" variant="outline" :loading="savingShortage"><Save class="h-4 w-4" /> Guardar</Button>
+      </form>
+    </Card>
+
     <Card title="Reglas por operación" description="La cuenta de cada parte del registro automático.">
       <div v-if="loading" class="space-y-2"><Skeleton v-for="i in 4" :key="i" class="h-16" /></div>
       <p v-else-if="failed" class="text-sm text-fg-muted">No pudimos cargar las reglas. <Button variant="link" size="sm" @click="load">Reintentar</Button></p>
@@ -209,5 +274,12 @@ async function saveSettings() {
       <span class="text-sm text-fg-muted" aria-live="polite">{{ changes.length ? `${changes.length} cambio(s) sin guardar` : 'Sin cambios' }}</span>
       <Button :loading="savingRules" :disabled="!changes.length" @click="saveRules"><Save class="h-4 w-4" /> Guardar reglas</Button>
     </div>
+
+    <Card v-if="canReclassify" title="Reclasificar ajustes de inventario" description="Si cambiaste las cuentas de «Ajustes y mermas de inventario», aplica las nuevas a los ajustes de un mes que siga abierto. Los movimientos ya registrados no se editan: se reversan y se registran de nuevo.">
+      <div class="flex flex-wrap items-end gap-3" data-testid="acc-reclassify">
+        <MonthPicker v-model="reclassMonth" label="Mes a reclasificar" />
+        <Button variant="outline" :loading="reclassifying" @click="reclassify">Reclasificar ajustes de {{ monthNameCap(reclassMonth) }}</Button>
+      </div>
+    </Card>
   </div>
 </template>

@@ -3,6 +3,7 @@ import {
   cashSessionCloseSchema,
   cashSessionOpenSchema,
   countCash,
+  POS_CASH_DIFF_SUPERVISOR_THRESHOLD,
   posSaleSchema,
   settlePayments,
   type CashMovementType,
@@ -21,6 +22,7 @@ import { uuid } from '@/lib/uuid';
 import { posApi, type PosVoidResult } from '@/pos/api';
 import { applyStockDelta, baseQtyByVariant, checkStock, PosStockError, setAvailable, type InsufficientStockDetails } from '@/pos/stock';
 import { mergeShiftSales, receiptToRecord, type ServerShiftItem, type ShiftItem } from '@/pos/shift';
+import { isCloseApprovalError } from '@/pos/close';
 import { cartTotals, closeSummary, computeExpected, provisionalNumber, registerShortCode, taxSummary } from '@/pos/logic';
 import { enqueuePosOp, listPosOps, processPosQueue, recordMovement, recordOpenSession, recordSale, resetPosSending, retryAllFailed, retryPosOp, type PosSyncSender } from '@/pos/queue';
 import type {
@@ -112,6 +114,7 @@ export const usePosStore = defineStore('pos', () => {
     receiptFooter: null as string | null,
     ...(catalog.value?.settings ?? {}),
     allowOversell: !!catalog.value?.settings?.allowOversell,
+    cashDiffSupervisorThreshold: catalog.value?.settings?.cashDiffSupervisorThreshold ?? POS_CASH_DIFF_SUPERVISOR_THRESHOLD,
   }));
   const stockRules = computed(() => ({ allowOversell: settings.value.allowOversell }));
   const expected = computed(() => computeExpected(session.value?.openingFloat ?? 0, sales.value, movements.value));
@@ -368,7 +371,7 @@ export const usePosStore = defineStore('pos', () => {
     return c;
   }
 
-  async function requestApproval(input: { userEmail: string; pin: string; action: 'discount' | 'void'; amount: number; saleClientId?: string }) {
+  async function requestApproval(input: { userEmail: string; pin: string; action: 'discount' | 'void' | 'cash_close_diff'; amount: number; saleClientId?: string }) {
     if (!isOnline.value) throw new Error('La aprobación del supervisor necesita conexión');
     return (await posApi.approve(input)).token;
   }
@@ -550,8 +553,18 @@ export const usePosStore = defineStore('pos', () => {
   /**
    * Cierra la caja. Con operaciones sin sincronizar exige `forceWithPending`. El esperado local se
    * calcula con `expectedCash`; el del servidor (si hay red) lo confirma y trae el informe Z.
+   * Una diferencia sobre el umbral viaja con el token del supervisor y el motivo; sin conexión se
+   * marca `offline` (el servidor la acepta, la marca y avisa al dueño). Si en línea el servidor la
+   * rechaza por falta de aprobación, la caja vuelve a quedar abierta en el equipo para corregir.
    */
-  async function closeSession(input: { counted: DenominationCount; countedOther: Partial<Record<PosPaymentMethod, number>>; notes?: string; forceWithPending: boolean }) {
+  async function closeSession(input: {
+    counted: DenominationCount;
+    countedOther: Partial<Record<PosPaymentMethod, number>>;
+    notes?: string;
+    forceWithPending: boolean;
+    reason?: string;
+    supervisorApproval?: string | null;
+  }) {
     const s = session.value;
     if (!s) throw new Error('No hay caja abierta');
     // Primero se intenta vaciar la cola para cerrar con todo sincronizado.
@@ -565,18 +578,32 @@ export const usePosStore = defineStore('pos', () => {
       ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
       closedAt: new Date().toISOString(),
       forceWithPending: input.forceWithPending && pendingOfSession > 0,
+      ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
+      ...(input.supervisorApproval ? { supervisorApproval: input.supervisorApproval } : {}),
+      offline: !isOnline.value,
     });
     const local = closeSummary(expected.value, countCash(input.counted), input.countedOther);
     const closed = plain<PosSessionRecord>({ ...s, status: 'CLOSED', closedAt: payload.closedAt, closeLocal: local });
     const db = await getDb();
     await db.put('posSessions', closed);
-    await enqueuePosOp({ kind: 'closeSession', refId: s.clientId, sessionClientId: s.clientId, payload, label: `Cierre ${s.registerName}` });
+    const op = await enqueuePosOp({ kind: 'closeSession', refId: s.clientId, sessionClientId: s.clientId, payload, label: `Cierre ${s.registerName}` });
     session.value = null;
     lastClosed.value = closed;
     sales.value = [];
     movements.value = [];
     await reloadOps();
     if (isOnline.value) await sync();
+    const rejected = ops.value.find((o) => o.seq === op.seq && o.status === 'failed');
+    if (rejected && isCloseApprovalError(rejected.errorCode)) {
+      // El servidor exige aprobación/motivo: se descarta este intento y la caja sigue abierta aquí.
+      await db.delete('posOps', op.seq);
+      await db.put('posSessions', plain<PosSessionRecord>({ ...s }));
+      session.value = s;
+      lastClosed.value = null;
+      await loadSessionData(s);
+      await reloadOps();
+      throw new Error(rejected.lastError || 'El servidor no aceptó el cierre: falta la aprobación del supervisor.');
+    }
     return lastClosed.value;
   }
 

@@ -94,6 +94,11 @@ async function template() {
         Creamos {{ result.created }} producto(s).
         <RouterLink :to="{ name: 'products' }" class="font-medium text-primary hover:underline">Ver productos</RouterLink>
       </Alert>
+      <Alert v-if="!result.dryRun && result.valid" variant="info" data-testid="import-initial-tip">
+        ¿Ya tienes esta mercancía en tu local? Cárgala como
+        <RouterLink :to="{ name: 'inventory-adjustments', query: { tipo: 'inicial' } }" class="font-medium text-primary hover:underline">inventario inicial</RouterLink>
+        con su costo: así tu inventario y tu contabilidad empiezan con lo que de verdad tienes.
+      </Alert>
       <Alert v-else-if="result.valid" variant="success" :icon="CheckCircle2" title="El archivo está listo">
         Encontramos {{ result.products }} producto(s) sin errores.
         <template #action><Button @click="run(false)"><Upload class="h-4 w-4" /> Importar {{ result.products }} producto(s)</Button></template>

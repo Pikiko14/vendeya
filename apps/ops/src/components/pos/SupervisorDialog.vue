@@ -8,7 +8,7 @@ import { usePosStore } from '@/stores/pos';
 import PosModal from './PosModal.vue';
 
 /** Aprobación del supervisor (correo + PIN → token firmado por el API). Solo en línea. */
-const props = defineProps<{ action: 'discount' | 'void'; amount: number; saleClientId?: string; reason?: string }>();
+const props = defineProps<{ action: 'discount' | 'void' | 'cash_close_diff'; amount: number; saleClientId?: string; reason?: string }>();
 const emit = defineEmits<{ close: []; approved: [token: string] }>();
 const pos = usePosStore();
 const email = ref('');
@@ -43,7 +43,7 @@ async function submit() {
   <PosModal title="Aprobación del supervisor" size="sm" @close="emit('close')">
     <form class="space-y-4" @submit.prevent="submit">
       <p class="text-sm text-fg-muted">
-        {{ action === 'discount' ? `Descuento de ${formatCOP(amount)}` : `Anulación por ${formatCOP(amount)}` }}<template v-if="reason">: {{ reason }}</template>. Un supervisor debe autorizar con su correo y PIN.
+        {{ action === 'discount' ? `Descuento de ${formatCOP(amount)}` : action === 'void' ? `Anulación por ${formatCOP(amount)}` : `Cierre de caja con diferencia de ${formatCOP(amount)}` }}<template v-if="reason">: {{ reason }}</template>. Un supervisor debe autorizar con su correo y PIN.
       </p>
       <p v-if="!isOnline" class="flex items-center gap-2 rounded-xl bg-warning/15 p-3 text-sm font-medium text-warning"><WifiOff class="h-4 w-4" /> Sin conexión no se puede aprobar.</p>
       <div>

@@ -68,8 +68,11 @@ export class AdjustmentDto {
   @IsUUID() variantId: string;
   /** Delta con signo (+ entra, − sale). */
   @IsInt() @NotEquals(0) @Min(-MAX_QTY) @Max(MAX_QTY) quantity: number;
-  @IsIn(['ADJUSTMENT', 'WASTE']) type: string;
+  /** ADJUSTMENT (conteo o corrección) | WASTE (merma) | INITIAL (inventario inicial: saldos con los que empiezas). */
+  @IsIn(['ADJUSTMENT', 'WASTE', 'INITIAL']) type: string;
   @Transform(trim) @IsString() @Length(3, 200) reason: string;
+  /** Costo por unidad de lo que entra (inventario inicial o sobrante). Si no viene, el del producto. */
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) unitCost?: number;
 }
 
 export class TransferItemDto {

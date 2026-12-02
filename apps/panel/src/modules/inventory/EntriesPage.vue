@@ -2,6 +2,7 @@
 import { formatCOP, formatDate, formatDateTime } from '@vendeya/shared';
 import { PackagePlus, Plus, Trash2 } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
+import Alert from '@/components/ui/Alert.vue';
 import PageHeader from '@/components/PageHeader.vue';
 import VariantPicker, { type PickedVariant } from '@/components/VariantPicker.vue';
 import Button from '@/components/ui/Button.vue';
@@ -105,6 +106,11 @@ async function show(e: Entry) {
     <PageHeader title="Entradas de mercancía" description="Compras a proveedores: suman stock y actualizan el costo promedio.">
       <template v-if="canEdit" #actions><Button @click="openNew"><Plus class="h-4 w-4" /> Nueva entrada</Button></template>
     </PageHeader>
+    <Alert v-if="canEdit && list.loaded.value && list.items.value.length < 3" variant="info" class="mb-4" data-testid="entries-initial-tip">
+      ¿Estás cargando la mercancía que ya tenías al empezar a usar VendeYa? Regístrala como
+      <RouterLink :to="{ name: 'inventory-adjustments', query: { tipo: 'inicial' } }" class="font-medium text-primary hover:underline">inventario inicial</RouterLink>:
+      así no queda como una deuda con un proveedor ni como ganancia en tu contabilidad. Las entradas son para las compras nuevas.
+    </Alert>
     <Card :padded="false">
       <div v-if="!list.loaded.value" class="space-y-2 p-4"><Skeleton v-for="i in 5" :key="i" class="h-10" /></div>
       <EmptyState v-else-if="!list.items.value.length" :icon="PackagePlus" title="Sin entradas registradas" description="Registra la mercancía que te llega para llevar el stock al día.">

@@ -84,6 +84,8 @@ export function termLabel(friendly: string, technical: string, accountantMode: b
 /** Tarjetas del resumen del mes. */
 export const SUMMARY_TERMS = {
   sales: { friendly: 'Cuánto vendiste', technical: 'Ingresos operacionales' },
+  salesWithTax: { friendly: 'Cuánto vendiste', technical: 'Ventas con impuestos' },
+  salesProfit: { friendly: 'Ganancia de tus ventas', technical: 'Utilidad bruta' },
   costs: { friendly: 'Cuánto te cuesta', technical: 'Costos y gastos' },
   costOfSales: { friendly: 'Lo que cuesta lo que vendiste', technical: 'Costo de ventas' },
   expenses: { friendly: 'Otros gastos', technical: 'Gastos operacionales' },
@@ -163,9 +165,34 @@ export const DOC_TYPES: Record<string, string> = THIRD_PARTY_DOC_TYPES;
 /** Ayudas "?" con explicación corta y un ejemplo en pesos. */
 export const HELP: Record<string, { title: string; text: string; example?: string }> = {
   sales: {
-    title: 'Cuánto vendiste',
-    text: 'La suma de tus ventas del mes, sin IVA. Las devoluciones ya están restadas.',
+    title: 'Tus ventas sin IVA',
+    text: 'Lo que vendiste sin el IVA ni el impuesto al consumo, que son de la DIAN. Las devoluciones ya están restadas.',
     example: 'Vendiste una camisa en $119.000 con IVA: aquí cuentan $100.000; los $19.000 son de la DIAN.',
+  },
+  salesWithTax: {
+    title: 'Cuánto vendiste',
+    text: 'Todo lo que te pagaron o te deben por tus ventas del mes, con IVA. Un pedido cuenta el día en que se paga o se entrega; también suman las facturas sin pedido y restan las devoluciones y anulaciones. Debajo ves qué parte es IVA y de dónde sale cada valor.',
+    example: 'Vendiste 2 camisas de $119.000: aquí ves $238.000, de los que $38.000 son IVA para la DIAN y $200.000 son tus ventas.',
+  },
+  salesProfit: {
+    title: 'Ganancia de tus ventas',
+    text: 'Tus ventas sin IVA menos lo que te costó la mercancía que vendiste, ya con los ajustes de inventario de los conteos y las mermas.',
+    example: 'Vendiste $200.000 sin IVA de camisas que te costaron $120.000: ganaste $80.000 con tus ventas.',
+  },
+  costOfSales: {
+    title: 'Lo que cuesta lo que vendiste',
+    text: 'Lo que pagaste por la mercancía que salió con tus ventas, al costo promedio de tu inventario.',
+    example: 'Vendiste una camisa que te costó $60.000: aquí suman $60.000.',
+  },
+  inventoryAdjustments: {
+    title: 'Ajustes de inventario',
+    text: 'Cuando un conteo encuentra mercancía de más, tu costo baja; cuando falta o se daña (mermas), tu costo sube. No es una ganancia ni un gasto aparte: corrige lo que te costó la mercancía.',
+    example: 'En el conteo aparecen 3 camisas de más que costaron $90.000: tu costo de ventas baja $90.000.',
+  },
+  otherLines: {
+    title: 'Otros ingresos y gastos',
+    text: 'Lo que no viene de vender mercancía: faltantes y sobrantes de caja, comisiones de datáfono o pasarela, gastos pagados con la caja, intereses… Toca «Ver movimientos» para ver de dónde sale cada uno.',
+    example: 'Al cerrar la caja faltaron $20.000 y el datáfono cobró $5.000: aquí ves −$20.000 y −$5.000.',
   },
   costs: {
     title: 'Cuánto te cuesta',
@@ -174,8 +201,8 @@ export const HELP: Record<string, { title: string; text: string; example?: strin
   },
   profit: {
     title: 'Ganancia del mes',
-    text: 'Lo que vendiste menos lo que te cuesta. Si es negativa, el mes dio pérdida.',
-    example: '$100.000 vendidos − $63.000 de costos = $37.000 de ganancia.',
+    text: 'La ganancia de tus ventas más los otros ingresos y menos los otros gastos. Si es negativa, el mes dio pérdida.',
+    example: '$80.000 de ganancia en ventas − $5.000 de comisiones del datáfono = $75.000 de ganancia del mes.',
   },
   money: {
     title: 'Dinero en caja y bancos',

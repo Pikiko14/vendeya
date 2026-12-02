@@ -47,6 +47,8 @@ export interface PosCatalogSettings {
   receiptFooter: string | null;
   /** "Permitir vender sin stock": advierte en vez de bloquear. */
   allowOversell?: boolean;
+  /** Diferencia de efectivo (pesos) desde la cual cerrar caja exige PIN de supervisor y motivo. */
+  cashDiffSupervisorThreshold?: number;
 }
 
 export interface PosLocationInfo {
@@ -111,6 +113,10 @@ export interface PosCloseResult {
   cashCounted: number;
   cashDifference: number;
   zReportUrl: string | null;
+  closeReason?: string | null;
+  closeApprovedById?: string | null;
+  /** Diferencia sobre el umbral cerrada sin aprobación (sin conexión): marcada para revisión. */
+  closeUnapproved?: boolean;
 }
 
 export interface PosServerSession {

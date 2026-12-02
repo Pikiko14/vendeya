@@ -1,7 +1,10 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
+  ACCOUNTING_DEFAULTS_VERSION,
+  ACCOUNTING_MESSAGES,
   ACCOUNTING_METHODS,
   backfillSchema,
+  reclassifySchema,
   computeInvoice,
   formatCOP,
   normalizeAccountingMethod,
@@ -26,7 +29,7 @@ import { PlansService } from '../plans/plans.service';
 import { PrismaService, type Tx } from '../prisma/prisma.service';
 import { AccountingCoreService, type LineSpec, type VoucherSpec } from './accounting-core.service';
 import { AccountingSetupService } from './accounting-setup.service';
-import { AccountingPendingError, accountingDate, bogotaDay, dayStart, distribute, isPeriodClosedError } from './accounting.util';
+import { AccountingPendingError, accountingConflict, accountingDate, bogotaDay, dayStart, distribute, isPeriodClosedError } from './accounting.util';
 
 export type SourceRef = { sourceType: SourceType; sourceId: string; kind: SourceKind };
 export type ProcessResult = { status: SourceStatus | 'NOT_READY'; voucherId?: string | null; reason?: string | null; replayed?: boolean };
@@ -128,8 +131,12 @@ export class AccountingPostingService {
   /** Contabiliza un documento de origen (idempotente). Requiere contexto de comercio. */
   async processSource(src: SourceRef): Promise<ProcessResult> {
     const merchantId = requireMerchantId();
-    const settings = await this.setup.settingsRow();
+    let settings = await this.setup.settingsRow();
     if (!settings?.configured) return { status: 'NOT_READY', reason: 'La contabilidad no está configurada' };
+    if ((settings.defaultsVersion ?? 1) < ACCOUNTING_DEFAULTS_VERSION) {
+      await this.setup.upgradeDefaults();
+      settings = (await this.setup.settingsRow()) ?? settings;
+    }
     const startDate = settings.startDate;
     let result: ProcessResult;
     try {
@@ -506,7 +513,10 @@ export class AccountingPostingService {
     };
   }
 
-  /** Cierre (arqueo): lo contado pasa a la caja general; el faltante es gasto y el sobrante ingreso. */
+  /**
+   * Cierre (arqueo): lo contado pasa a la caja general. El faltante es gasto del negocio o, si así se
+   * configuró, una cuenta por cobrar al cajero; el sobrante es otro ingreso.
+   */
   private async cashClose(tx: Tx, sessionId: string): Promise<Plan> {
     const s = await tx.cashSession.findFirst({ where: { id: sessionId } });
     if (!s || s.status !== 'CLOSED') return NOT_READY;
@@ -516,11 +526,19 @@ export class AccountingPostingService {
     if (!expected && !counted) return { state: 'SKIP', reason: 'Turno sin efectivo', date };
     const cc = await this.core.costCenterForLocation(tx, s.locationId);
     const name = await this.registerName(tx, s.registerId);
+    const settings = await tx.accountingSettings.findFirst({ select: { cashShortageTreatment: true } });
+    const toCashier = settings?.cashShortageTreatment === 'EMPLOYEE';
+    const cashierId = s.userId ?? s.closedById ?? null;
+    const cashier = cashierId ? ((await tx.user.findFirst({ where: { id: cashierId }, select: { name: true } }))?.name ?? null) : null;
     const lines: LineSpec[] = [
       { accountId: (await this.core.ruleAccount(tx, 'CASH_CLOSE', 'cashGeneral')).id, debit: counted, credit: 0, description: 'Efectivo contado al cierre', costCenterId: cc },
       { accountId: (await this.core.ruleAccount(tx, 'CASH_CLOSE', 'cashPos')).id, debit: 0, credit: expected, description: 'Efectivo esperado en la caja', costCenterId: cc },
     ];
-    if (expected > counted) lines.push({ accountId: (await this.core.ruleAccount(tx, 'CASH_CLOSE', 'shortage')).id, debit: expected - counted, credit: 0, description: `Faltante de caja ${formatCOP(expected - counted)}`, costCenterId: cc });
+    if (expected > counted) {
+      const role = toCashier ? 'shortageEmployee' : 'shortage';
+      const who = cashier ? ` (cajero: ${cashier.slice(0, 60)})` : '';
+      lines.push({ accountId: (await this.core.ruleAccount(tx, 'CASH_CLOSE', role)).id, debit: expected - counted, credit: 0, description: `${toCashier ? 'Faltante de caja a cargo del cajero' : 'Faltante de caja'} ${formatCOP(expected - counted)}${who}`, costCenterId: cc });
+    }
     if (counted > expected) lines.push({ accountId: (await this.core.ruleAccount(tx, 'CASH_CLOSE', 'overage')).id, debit: 0, credit: counted - expected, description: `Sobrante de caja ${formatCOP(counted - expected)}`, costCenterId: cc });
     return { state: 'POST', voucher: { type: 'ADJUSTMENT', date, description: `Cierre de ${name}${expected !== counted ? (expected > counted ? ' (con faltante)' : ' (con sobrante)') : ''}`, lines } };
   }
@@ -575,7 +593,13 @@ export class AccountingPostingService {
     };
   }
 
-  /** Ajuste o merma: negativo → Db pérdidas, Cr inventario; positivo → Db inventario, Cr recuperaciones. */
+  /**
+   * Ajustes de inventario. Por defecto (práctica común con NIIF para Pymes) corrigen el COSTO DE VENTAS:
+   *  - sobrante (conteo o ajuste positivo): Db inventario, Cr costo de ventas (el costo baja);
+   *  - faltante o merma: Db costo de ventas, Cr inventario (el costo sube).
+   * Las cuentas salen de las reglas (gain / loss / waste), configurables por el contador.
+   * Inventario inicial: comprobante de APERTURA, Db inventario, Cr saldos iniciales (patrimonio).
+   */
   private async inventoryAdjustment(tx: Tx, adjustmentId: string): Promise<Plan> {
     const a = await tx.stockAdjustment.findFirst({ where: { id: adjustmentId } });
     if (!a || a.status !== 'APPROVED') return NOT_READY;
@@ -583,29 +607,98 @@ export class AccountingPostingService {
     if (!k.moves) return NOT_READY;
     const date = a.decidedAt ?? a.createdAt;
     if (k.total <= 0) return { state: 'SKIP', reason: 'El producto no tiene costo registrado', date };
+    return { state: 'POST', voucher: await this.adjustmentVoucher(tx, a, k.total, date) };
+  }
+
+  /** Comprobante de un ajuste de inventario con las reglas vigentes (también para reclasificar). */
+  async adjustmentVoucher(tx: Tx, a: { id: string; locationId: string; quantity: number; type: string; reason: string }, total: number, date: Date): Promise<VoucherSpec> {
     const cc = await this.core.costCenterForLocation(tx, a.locationId);
+    const reason = a.reason.slice(0, 150);
+    if (a.type === 'INITIAL' && a.quantity > 0) {
+      const inv = (await this.core.ruleAccount(tx, 'INITIAL_INVENTORY', 'inventory')).id;
+      const equity = (await this.core.ruleAccount(tx, 'INITIAL_INVENTORY', 'equity')).id;
+      return {
+        type: 'OPENING',
+        date,
+        description: `Inventario inicial: ${reason}`,
+        lines: [
+          { accountId: inv, debit: total, credit: 0, description: 'Mercancía con la que empiezas', costCenterId: cc },
+          { accountId: equity, debit: 0, credit: total, description: 'Saldo inicial', costCenterId: cc },
+        ],
+      };
+    }
     const inv = (await this.core.ruleAccount(tx, 'INVENTORY_ADJUSTMENT', 'inventory')).id;
     const loss = a.quantity < 0;
-    const other = (await this.core.ruleAccount(tx, 'INVENTORY_ADJUSTMENT', loss ? 'loss' : 'gain')).id;
+    const role = a.type === 'WASTE' && loss ? 'waste' : loss ? 'loss' : 'gain';
+    const other = (await this.core.ruleAccount(tx, 'INVENTORY_ADJUSTMENT', role)).id;
     const label = a.type === 'WASTE' ? 'Merma' : loss ? 'Faltante de inventario' : 'Sobrante de inventario';
-    const reason = a.reason.slice(0, 150);
     return {
-      state: 'POST',
-      voucher: {
-        type: 'ADJUSTMENT',
-        date,
-        description: `${label}: ${reason}`,
-        lines: loss
-          ? [
-              { accountId: other, debit: k.total, credit: 0, description: reason, costCenterId: cc },
-              { accountId: inv, debit: 0, credit: k.total, description: 'Sale del inventario', costCenterId: cc },
-            ]
-          : [
-              { accountId: inv, debit: k.total, credit: 0, description: 'Entra al inventario', costCenterId: cc },
-              { accountId: other, debit: 0, credit: k.total, description: reason, costCenterId: cc },
-            ],
-      },
+      type: 'ADJUSTMENT',
+      date,
+      description: `${label}: ${reason}`,
+      lines: loss
+        ? [
+            { accountId: other, debit: total, credit: 0, description: reason, costCenterId: cc },
+            { accountId: inv, debit: 0, credit: total, description: 'Sale del inventario', costCenterId: cc },
+          ]
+        : [
+            { accountId: inv, debit: total, credit: 0, description: 'Entra al inventario', costCenterId: cc },
+            { accountId: other, debit: 0, credit: total, description: reason, costCenterId: cc },
+          ],
     };
+  }
+
+  // ───────────── Reclasificación (Avanzado) ─────────────
+
+  /**
+   * Reclasifica los ajustes de inventario de un mes ABIERTO con las reglas vigentes. Nunca edita un
+   * comprobante: reversa el original y contabiliza uno nuevo con las cuentas actuales (enlazados).
+   * Idempotente: los ajustes que ya usan las cuentas actuales no se tocan. Queda en la auditoría.
+   */
+  async reclassifyAdjustments(body: unknown) {
+    const { period } = reclassifySchema.parse(body);
+    await this.setup.assertConfigured();
+    await this.setup.upgradeDefaults();
+    const closed = await this.prisma.db.accountingPeriod.findFirst({ where: { period, status: 'CLOSED' }, select: { id: true } });
+    if (closed) accountingConflict(ACCOUNTING_MESSAGES.PERIOD_CLOSED, 'PERIOD_CLOSED');
+    const originals = await this.prisma.db.accountingVoucher.findMany({
+      where: { period, status: 'POSTED', sourceType: 'STOCK_ADJUSTMENT', sourceKind: 'ADJUSTMENT', reversedById: null, reversalOfId: null },
+      select: { id: true, sourceId: true },
+      orderBy: { date: 'asc' },
+    });
+    const done: Array<{ adjustmentId: string; from: string; to: string }> = [];
+    let unchanged = 0;
+    for (const o of originals) {
+      if (!o.sourceId) continue;
+      const out = await this.prisma.tx(
+        async (tx) => {
+          // Candado: el mismo comprobante no se reclasifica dos veces en paralelo.
+          await tx.$queryRaw`SELECT id FROM "AccountingVoucher" WHERE id = ${o.id}::uuid FOR UPDATE`;
+          const v = await tx.accountingVoucher.findFirst({ where: { id: o.id }, include: { entries: true } });
+          if (!v || v.reversedById) return null;
+          const a = await tx.stockAdjustment.findFirst({ where: { id: o.sourceId! } });
+          if (!a) return null;
+          const total = v.entries.reduce((sum, e) => sum + e.debit, 0);
+          const spec = await this.adjustmentVoucher(tx, a, total, v.date);
+          const key = (lines: Array<{ accountId: string; debit: number; credit: number }>) =>
+            lines
+              .map((l) => `${l.accountId}:${l.debit}:${l.credit}`)
+              .sort()
+              .join('|');
+          if (spec.type === v.type && key(spec.lines) === key(v.entries)) return 'same' as const;
+          const source = { type: 'STOCK_ADJUSTMENT', id: a.id, kind: 'ADJUSTMENT' };
+          const { reversal } = await this.core.reverse(tx, v.id, 'Reclasificación con las reglas actuales', { date: v.date, mode: 'manual', source });
+          const fresh = await this.core.createAndPost(tx, { ...spec, description: `${spec.description} (reclasificado)`.slice(0, 300), source }, 'manual');
+          await tx.accountingSourceLog.updateMany({ where: { sourceType: 'STOCK_ADJUSTMENT', sourceId: a.id, kind: 'ADJUSTMENT' }, data: { voucherId: fresh.id, status: 'POSTED', reason: null } });
+          return { adjustmentId: a.id, from: v.id, to: fresh.id, reversal: reversal.id };
+        },
+        { timeout: 30_000, maxWait: 20_000 },
+      );
+      if (out === 'same') unchanged++;
+      else if (out) done.push({ adjustmentId: out.adjustmentId, from: out.from, to: out.to });
+    }
+    await this.audit.log('accounting.reclassify_adjustments', 'AccountingVoucher', null, { period }, { reclassified: done.length, unchanged, vouchers: done });
+    return { period, reclassified: done.length, unchanged };
   }
 
   // ───────────── Barrido, retroactiva y pendientes ─────────────

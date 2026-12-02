@@ -225,6 +225,13 @@ export class InventoryService {
   async createAdjustment(dto: AdjustmentDto) {
     await this.assertLocation(dto.locationId);
     await this.assertVariants([dto.variantId]);
+    if (dto.type === 'INITIAL' && dto.quantity <= 0) throw new BadRequestException('El inventario inicial suma mercancía: escribe una cantidad positiva');
+    if (dto.unitCost !== undefined && dto.quantity < 0) throw new BadRequestException('El costo por unidad solo aplica cuando entra mercancía');
+    if (dto.type === 'INITIAL' && dto.unitCost === undefined) {
+      // Sin costo, el inventario inicial no tendría valor en la contabilidad: se toma el del producto.
+      const v = await this.prisma.db.variant.findFirst({ where: { id: dto.variantId }, select: { cost: true } });
+      if (v?.cost != null) dto.unitCost = Math.round(Number(v.cost));
+    }
     const merchant = await this.prisma.db.merchant.findFirstOrThrow({ select: { settings: true } });
     const threshold = Number((merchant.settings as { adjustmentApprovalThreshold?: number }).adjustmentApprovalThreshold ?? 20);
     const role = ctx().role;
@@ -248,10 +255,11 @@ export class InventoryService {
     await this.invalidate();
   }
 
-  private async applyInTx(tx: Tx, adj: { id: string; variantId: string; locationId: string; quantity: number; type: string; reason: string }) {
+  private async applyInTx(tx: Tx, adj: { id: string; variantId: string; locationId: string; quantity: number; type: string; reason: string; unitCost?: Prisma.Decimal | number | null }) {
     const ref = { referenceType: 'StockAdjustment', referenceId: adj.id, note: adj.reason };
     if (adj.quantity > 0) {
-      await this.engine.receive(tx, { variantId: adj.variantId, locationId: adj.locationId, quantity: adj.quantity, type: adj.type, ...ref });
+      const unitCost = adj.unitCost === null || adj.unitCost === undefined ? undefined : Number(adj.unitCost);
+      await this.engine.receive(tx, { variantId: adj.variantId, locationId: adj.locationId, quantity: adj.quantity, type: adj.type, unitCost, ...ref });
     } else {
       await this.engine.issue(tx, { variantId: adj.variantId, locationId: adj.locationId, quantity: -adj.quantity, type: adj.type, ...ref });
     }

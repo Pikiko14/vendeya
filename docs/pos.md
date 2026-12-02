@@ -134,6 +134,32 @@ número, cliente, total, medios, estado, documento DIAN y nota crédito; `totals
 Anular exige PIN de supervisor y motivo, y **solo** ventas de un turno abierto (`409 SESSION_CLOSED`);
 emite nota crédito, devuelve stock con kardex y registra la devolución de efectivo en ese turno.
 
+### Cierre de caja con diferencia (confirmación, umbral y PIN)
+
+Caso real que lo motivó: una cajera cerró dos turnos contando $0 con efectivo esperado y quedó un
+"faltante" de $1.520.500. Ahora el cierre protege contra errores de conteo:
+
+- **Confirmación en palabras**: si lo contado no coincide con lo esperado, la app de caja muestra
+  "Vas a registrar un faltante (o sobrante) de $X… ¿Contaste bien los billetes y monedas?" con dos
+  botones grandes: **Volver a contar** y **Sí, cerrar con faltante/sobrante**.
+- **Caja en $0**: contar $0 cuando se esperaba efectivo exige además marcar "Confirmo que la caja quedó
+  sin efectivo"; sin esa casilla el botón de cierre no se activa.
+- **Umbral** (`cashDiffSupervisorThreshold`, Configuración del POS en el panel; pesos enteros, **$50.000
+  por defecto**, 0 = cualquier diferencia; solo propietario/administrador, auditado en `pos.settings`):
+  si |diferencia de efectivo| lo supera, el cierre necesita **motivo** (mínimo 5 caracteres) y el **PIN
+  de un supervisor** (acción `cash_close_diff`, monto = diferencia absoluta, ligado al turno). El
+  umbral llega a la caja en `settings` del catálogo.
+- **Validado en el servidor** (`POST /api/pos/sessions/:clientId/close` y `closeSession` de `/sync`):
+  en línea, sin aprobación válida → `403 CLOSE_APPROVAL_REQUIRED`; sin motivo → `400
+  CLOSE_REASON_REQUIRED`; token ya usado → `403 APPROVAL_USED`. Si la caja recibe ese rechazo al
+  sincronizar el cierre, el turno vuelve a quedar abierto en el equipo para pedir la aprobación.
+- **Sin conexión** (`offline: true` en el cierre): no se puede pedir el PIN, pero el cierre **nunca se
+  pierde**: se acepta, queda marcado `closeUnapproved = true` y se levanta la alerta HIGH
+  `pos.close_diff_unapproved`.
+- Se guarda en el turno: `closeReason`, `closeApprovedById` (supervisor), `closeApprovalId`
+  (`PosApproval` consumida) y `closeUnapproved` (migración `20261210120000_pos_close_approval`).
+  Aparecen en el informe Z y en la auditoría `pos.session.close`. `closedById` sigue siendo quien cerró.
+
 ### Contingencia DIAN
 
 Las ventas offline emiten su documento al sincronizar con `contingency = true`, **fecha/hora de emisión
@@ -152,13 +178,13 @@ contingencia en el XML y el PDF. Detalle y puntos a validar con el proveedor en 
   **sus** turnos; dueño y administrador pueden cerrar el turno de otro.
 - **Supervisor**: PIN propio (argon2id) de dueños/administradores, bloqueo tras 5 intentos, límite por
   comercio+correo y throttler HTTP; token HMAC-SHA256 de **10 minutos, un solo uso** (fila `PosApproval`
-  consumida dentro de la transacción), limitado a la acción (`discount`/`void`), al monto máximo y
+  consumida dentro de la transacción), limitado a la acción (`discount`/`void`/`cash_close_diff`), al monto máximo y
   opcionalmente a la venta. Requerido cuando el descuento total supera `discountSupervisorPct` (10 %
-  por defecto) y siempre para anular. Offline: el token debía estar vigente a la hora de la venta (y
+  por defecto), siempre para anular y al cerrar caja con una diferencia sobre `cashDiffSupervisorThreshold`. Offline: el token debía estar vigente a la hora de la venta (y
   tener menos de 72 h); si no, la venta se acepta con advertencia y alerta HIGH `pos.discount_unapproved`.
 - Auditoría: apertura, movimientos, cierre (con diferencias), cada venta, anulación, aprobaciones y
   rechazos de supervisor, PIN, configuración y exportaciones. Alertas: faltante, diferencia de arqueo ≥
-  $50.000, cierre con pendientes, descuentos sin aprobación, PIN bloqueado, POS sin documento.
+  $50.000, cierre con pendientes, cierre con diferencia sobre el umbral sin aprobación, descuentos sin aprobación, PIN bloqueado, POS sin documento.
 - Multi-tenant: inyección de `merchantId` + RLS en todas las tablas nuevas; claves de comprobantes de
   movimientos deben empezar por `m/<merchantId>/`.
 

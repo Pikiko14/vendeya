@@ -563,8 +563,10 @@ model StockAdjustment {
   locationId    String    @db.Uuid
   variantId     String    @db.Uuid
   quantity      Int
-  type          String    @default("ADJUSTMENT") // ADJUSTMENT | WASTE
+  type          String    @default("ADJUSTMENT") // ADJUSTMENT | WASTE | INITIAL (inventario inicial)
   reason        String
+  /// Costo por unidad de lo que entra (inventario inicial o sobrante); null = costo promedio actual.
+  unitCost      Decimal?  @db.Decimal(14, 2)
   status        String    @default("PENDING") // PENDING | APPROVED | REJECTED
   countId       String?   @db.Uuid
   requestedById String?   @db.Uuid
@@ -1314,6 +1316,14 @@ model CashSession {
   closedWithPending  Boolean   @default(false)
   zReportKey         String?
   notes              String?
+  /// Motivo de la diferencia de efectivo informado al cerrar (obligatorio sobre el umbral del comercio).
+  closeReason        String?
+  /// Supervisor (dueño/administrador) que aprobó con PIN cerrar con una diferencia sobre el umbral.
+  closeApprovedById  String?   @db.Uuid
+  /// Aprobación (PosApproval) consumida por el cierre.
+  closeApprovalId    String?   @db.Uuid
+  /// Cierre sin conexión que superó el umbral sin aprobación válida: aceptado, marcado y alertado.
+  closeUnapproved    Boolean   @default(false)
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
@@ -1407,7 +1417,7 @@ model PosApproval {
   merchantId    String    @db.Uuid
   supervisorId  String    @db.Uuid
   requestedById String?   @db.Uuid
-  action        String // discount | void
+  action        String // discount | void | cash_close_diff
   amount        Int
   saleClientId  String?   @db.Uuid
   expiresAt     DateTime
@@ -1433,6 +1443,10 @@ model AccountingSettings {
   fees         Json      @default("[]")
   /// {userId: boolean} preferencia "Modo contador".
   userPrefs    Json      @default("{}")
+  /// Faltantes de caja del POS: EXPENSE (gasto) | EMPLOYEE (cuenta por cobrar al cajero).
+  cashShortageTreatment String @default("EXPENSE")
+  /// Versión de cuentas y reglas por defecto aplicada (ACCOUNTING_DEFAULTS_VERSION).
+  defaultsVersion Int @default(1)
   configuredAt DateTime?
   updatedAt    DateTime  @updatedAt
 }

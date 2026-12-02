@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { normalizeColombianPhone, POS_DISCOUNT_SUPERVISOR_PCT } from '@vendeya/shared';
+import { normalizeColombianPhone, POS_CASH_DIFF_SUPERVISOR_THRESHOLD, POS_DISCOUNT_SUPERVISOR_PCT } from '@vendeya/shared';
 import { createHash, randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
 import { ctx, requireMerchantId } from '../common/context';
@@ -14,7 +14,7 @@ import { processImage } from '../storage/images';
 import { StorageService } from '../storage/storage.service';
 import { customerCreateSchema, isSupervisorRole, posConflict, posSettingsSchema, registerCreateSchema, registerUpdateSchema } from './pos.schemas';
 
-export type PosSettings = { discountSupervisorPct: number; defaultDocument: 'POS' | 'NONE'; receiptFooter: string; allowOversell: boolean };
+export type PosSettings = { discountSupervisorPct: number; defaultDocument: 'POS' | 'NONE'; receiptFooter: string; allowOversell: boolean; cashDiffSupervisorThreshold: number };
 
 /** Cajas, configuración y catálogo offline del punto de venta. */
 @Injectable()
@@ -52,6 +52,7 @@ export class PosService {
       defaultDocument: pos.defaultDocument ?? 'POS',
       receiptFooter: pos.receiptFooter ?? 'Gracias por tu compra',
       allowOversell: pos.allowOversell ?? false,
+      cashDiffSupervisorThreshold: pos.cashDiffSupervisorThreshold ?? POS_CASH_DIFF_SUPERVISOR_THRESHOLD,
     };
   }
 
@@ -216,7 +217,7 @@ export class PosService {
         });
       }
     }
-    const posSettings = { discountSupervisorPct: settings.discountSupervisorPct, defaultDocument: settings.defaultDocument, einvoicingReady: readiness.ready, receiptFooter: settings.receiptFooter, allowOversell: settings.allowOversell };
+    const posSettings = { discountSupervisorPct: settings.discountSupervisorPct, defaultDocument: settings.defaultDocument, einvoicingReady: readiness.ready, receiptFooter: settings.receiptFooter, allowOversell: settings.allowOversell, cashDiffSupervisorThreshold: settings.cashDiffSupervisorThreshold };
     const version = createHash('sha256')
       .update(JSON.stringify({ items: items.map(({ imageUrl: _i, ...x }) => x), categories, posSettings }))
       .digest('hex')

@@ -1,6 +1,8 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type AccountingAccount } from '@prisma/client';
 import {
+  ACCOUNTING_DEFAULT_UPGRADES,
+  ACCOUNTING_DEFAULTS_VERSION,
   ACCOUNTING_EVENT_KEYS,
   ACCOUNTING_EVENTS,
   ACCOUNTING_METHOD_KEYS,
@@ -78,7 +80,42 @@ export class AccountingSetupService {
       accountantMode: typeof prefs[me] === 'boolean' ? prefs[me] : ctx().role === 'ACCOUNTANT',
       paymentAccounts: s?.configured ? await this.paymentAccounts() : [],
       fees: await this.fees(),
+      cashShortageTreatment: (s?.cashShortageTreatment === 'EMPLOYEE' ? 'EMPLOYEE' : 'EXPENSE') as 'EXPENSE' | 'EMPLOYEE',
     };
+  }
+
+  /**
+   * Actualiza una sola vez las cuentas y reglas por defecto de un comercio ya configurado cuando
+   * cambian (ACCOUNTING_DEFAULTS_VERSION): crea las cuentas nuevas de la semilla, agrega las reglas de
+   * papeles nuevos y mueve las reglas base que siguen en la cuenta por defecto anterior. Las reglas que
+   * el contador cambió no se tocan. Los comprobantes ya contabilizados no cambian.
+   */
+  async upgradeDefaults(): Promise<{ upgraded: boolean; moved: string[] }> {
+    const s = await this.settingsRow();
+    if (!s?.configured || (s.defaultsVersion ?? 1) >= ACCOUNTING_DEFAULTS_VERSION) return { upgraded: false, moved: [] };
+    const from = s.defaultsVersion ?? 1;
+    const merchantId = requireMerchantId();
+    const moved: string[] = [];
+    await this.prisma.tx(
+      async (tx) => {
+        const claimed = await tx.accountingSettings.updateMany({ where: { merchantId, defaultsVersion: from }, data: { defaultsVersion: ACCOUNTING_DEFAULTS_VERSION } });
+        if (claimed.count !== 1) return;
+        await this.seedAccounts(tx);
+        await this.seedRules(tx);
+        const accounts = await tx.accountingAccount.findMany({ where: { postable: true }, select: { id: true, code: true } });
+        const byCode = new Map(accounts.map((a) => [a.code, a.id]));
+        for (const u of ACCOUNTING_DEFAULT_UPGRADES.filter((x) => x.version > from)) {
+          const oldId = byCode.get(u.from);
+          const newId = byCode.get(u.to);
+          if (!oldId || !newId) continue;
+          const r = await tx.accountingRule.updateMany({ where: { event: u.event, role: u.role, scope: '*|*', accountId: oldId }, data: { accountId: newId } });
+          if (r.count) moved.push(`${u.event}.${u.role}: ${u.from} → ${u.to}`);
+        }
+      },
+      { timeout: 60_000, maxWait: 20_000 },
+    );
+    await this.audit.log('accounting.defaults_upgrade', 'AccountingSettings', merchantId, { defaultsVersion: from }, { defaultsVersion: ACCOUNTING_DEFAULTS_VERSION, moved });
+    return { upgraded: true, moved };
   }
 
   /** Siembra el PUC del comercio (idempotente: no toca cuentas existentes). */
@@ -207,7 +244,7 @@ export class AccountingSetupService {
           await this.setMethodRule(tx, m.method, b.account.id);
         }
         await this.core.genericThirdParty(tx);
-        const data = { configured: true, framework: dto.framework, businessType: dto.businessType, startDate: dayStart(dto.startDate) };
+        const data = { configured: true, framework: dto.framework, businessType: dto.businessType, startDate: dayStart(dto.startDate), defaultsVersion: ACCOUNTING_DEFAULTS_VERSION };
         await tx.accountingSettings.upsert({
           where: { merchantId },
           create: { ...data, configuredAt: new Date() } as never,
@@ -234,6 +271,7 @@ export class AccountingSetupService {
       if (dto.framework) data.framework = dto.framework;
       if (dto.businessType) data.businessType = dto.businessType;
       if (dto.startDate) data.startDate = dayStart(dto.startDate);
+      if (dto.cashShortageTreatment) data.cashShortageTreatment = dto.cashShortageTreatment;
       if (dto.fees) {
         const byMethod = new Map(dto.fees.map((f) => [f.method, f]));
         data.fees = [...byMethod.values()].filter((f) => f.pct > 0 || f.fixed > 0);

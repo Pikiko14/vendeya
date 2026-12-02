@@ -10,6 +10,7 @@ import {
   countCash,
   expectedCash,
   formatCOP,
+  POS_CLOSE_REASON_MIN,
   POS_PAYMENT_KEYS,
   POS_PAYMENT_METHODS,
   type DenominationCount,
@@ -23,6 +24,7 @@ import { PdfService } from '../orders/pdf.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { z } from 'zod';
+import { PosSupervisorService, type VerifiedApproval } from './pos-supervisor.service';
 import { bogota, dayStart, isSupervisorRole, posConflict, reportQuerySchema } from './pos.schemas';
 import { PosService } from './pos.service';
 
@@ -47,6 +49,7 @@ export class PosSessionsService {
     private readonly pdf: PdfService,
     private readonly storage: StorageService,
     private readonly events: EventBus,
+    private readonly supervisor: PosSupervisorService,
   ) {}
 
   async view(s: CashSession) {
@@ -256,6 +259,9 @@ export class PosSessionsService {
       cashDifference: s.cashDifference!,
       closedAt: s.closedAt,
       closedWithPending: s.closedWithPending,
+      closeReason: s.closeReason,
+      closeApprovedById: s.closeApprovedById,
+      closeUnapproved: s.closeUnapproved,
       zReportUrl,
     };
   }
@@ -292,27 +298,79 @@ export class PosSessionsService {
     const differenceByMethod = zero();
     for (const k of POS_PAYMENT_KEYS) differenceByMethod[k] = countedByMethod[k] - t.expectedByMethod[k];
     const closedAt = new Date(dto.closedAt);
-    const r = await this.prisma.db.cashSession.updateMany({
-      where: { id: s.id, status: 'OPEN' },
-      data: {
-        status: 'CLOSED',
-        closedAt,
-        serverClosedAt: new Date(),
-        closedById: ctx().userId ?? null,
-        countedDenominations: counted as never,
-        countedOther: dto.countedOther as never,
-        expectedByMethod: t.expectedByMethod as never,
-        countedByMethod: countedByMethod as never,
-        differenceByMethod: differenceByMethod as never,
-        cashExpected: t.cashExpected,
-        cashCounted: countedByMethod.CASH,
-        cashDifference: differenceByMethod.CASH,
-        closedWithPending: pending > 0,
-        notes: dto.notes ?? null,
-      },
+    const reason = dto.reason?.trim() || null;
+
+    // ── Diferencia de efectivo sobre el umbral: PIN de supervisor + motivo ──
+    const settings = await this.pos.settings();
+    const threshold = settings.cashDiffSupervisorThreshold;
+    const cashDiff = differenceByMethod.CASH;
+    const absDiff = Math.abs(cashDiff);
+    const needsApproval = absDiff > 0 && absDiff > threshold;
+    let approval: VerifiedApproval | null = null;
+    let unapprovedReason: string | null = null;
+    if (needsApproval) {
+      const need = { action: 'cash_close_diff' as const, amount: absDiff, saleClientId: s.clientId };
+      let v = this.supervisor.verify(dto.supervisorApproval, need);
+      // Reintentos de la cola: el token debía estar vigente a la hora del cierre en el dispositivo.
+      if (!v.ok && dto.supervisorApproval) {
+        const at = new Date(Math.min(closedAt.getTime(), Date.now()));
+        const late = this.supervisor.verify(dto.supervisorApproval, { ...need, offlineAt: at });
+        if (late.ok) v = late;
+      }
+      const reasonOk = (reason?.length ?? 0) >= POS_CLOSE_REASON_MIN;
+      const kind = cashDiff < 0 ? 'faltante' : 'sobrante';
+      if (!dto.offline && !v.ok) {
+        throw new ForbiddenException({
+          message: `El ${kind} de ${formatCOP(absDiff)} supera el límite de ${formatCOP(threshold)}: para cerrar la caja se necesita la aprobación de un supervisor (PIN) y el motivo. ${v.reason}.`,
+          code: 'CLOSE_APPROVAL_REQUIRED',
+          details: { cashExpected: t.cashExpected, cashCounted: countedByMethod.CASH, cashDifference: cashDiff, threshold },
+        });
+      }
+      if (!dto.offline && !reasonOk) {
+        throw new BadRequestException({ message: `Escribe el motivo del ${kind} (mínimo ${POS_CLOSE_REASON_MIN} caracteres).`, code: 'CLOSE_REASON_REQUIRED', details: { cashDifference: cashDiff, threshold } });
+      }
+      // Sin conexión no se pudo pedir el PIN: el cierre nunca se pierde, pero queda marcado y alertado.
+      if (v.ok) approval = v;
+      if (!v.ok) unapprovedReason = v.reason;
+      else if (!reasonOk) unapprovedReason = 'Sin motivo';
+    }
+
+    const closedNow = await this.prisma.tx(async (tx) => {
+      const r = await tx.cashSession.updateMany({
+        where: { id: s.id, status: 'OPEN' },
+        data: {
+          status: 'CLOSED',
+          closedAt,
+          serverClosedAt: new Date(),
+          closedById: ctx().userId ?? null,
+          countedDenominations: counted as never,
+          countedOther: dto.countedOther as never,
+          expectedByMethod: t.expectedByMethod as never,
+          countedByMethod: countedByMethod as never,
+          differenceByMethod: differenceByMethod as never,
+          cashExpected: t.cashExpected,
+          cashCounted: countedByMethod.CASH,
+          cashDifference: differenceByMethod.CASH,
+          closedWithPending: pending > 0,
+          notes: dto.notes ?? null,
+          closeReason: reason,
+          closeApprovedById: approval?.supervisorId ?? null,
+          closeApprovalId: approval?.approvalId ?? null,
+          closeUnapproved: !!unapprovedReason,
+        },
+      });
+      if (r.count !== 1 || !approval) return r.count === 1;
+      // La aprobación es de un solo uso.
+      if (!(await this.supervisor.consume(tx, approval.approvalId, s.id))) {
+        if (!dto.offline) throw new ForbiddenException({ message: 'La aprobación del supervisor ya se usó. Pide una nueva.', code: 'APPROVAL_USED' });
+        unapprovedReason = 'La aprobación del supervisor ya se había usado';
+        await tx.cashSession.update({ where: { id: s.id }, data: { closeApprovedById: null, closeApprovalId: null, closeUnapproved: true } });
+        approval = null;
+      }
+      return true;
     });
     const closed = (await this.prisma.db.cashSession.findFirst({ where: { id: s.id } }))!;
-    if (r.count !== 1) return { ...this.closeView(closed, await this.zReportUrl(closed)), replayed: true };
+    if (!closedNow) return { ...this.closeView(closed, await this.zReportUrl(closed)), replayed: true };
     await this.audit.log('pos.session.close', 'CashSession', s.id, null, {
       cashExpected: t.cashExpected,
       cashCounted: countedByMethod.CASH,
@@ -320,7 +378,16 @@ export class PosSessionsService {
       differenceByMethod,
       pending,
       forced: pending > 0,
+      threshold,
+      approvalRequired: needsApproval,
+      closeReason: reason,
+      closeApprovedById: approval?.supervisorId ?? null,
+      offline: dto.offline,
+      unapproved: unapprovedReason,
     });
+    if (unapprovedReason) {
+      await this.alerts.raise('pos.close_diff_unapproved', 'HIGH', { sessionId: s.id, cashDifference: cashDiff, threshold, reason: unapprovedReason, offline: dto.offline }, requireMerchantId());
+    }
     this.events.emit('accounting.source', { merchantId: requireMerchantId(), sourceType: 'CASH_SESSION', sourceId: s.id });
     if (Math.abs(differenceByMethod.CASH) >= CASH_DIFF_ALERT) {
       await this.alerts.raise('pos.cash_difference', 'MEDIUM', { sessionId: s.id, cashDifference: differenceByMethod.CASH }, requireMerchantId());
@@ -368,6 +435,9 @@ export class PosSessionsService {
       cashDifference: s.cashDifference,
       differenceByMethod: s.differenceByMethod,
       closedWithPending: s.closedWithPending,
+      closeReason: s.closeReason,
+      closeApprovedById: s.closeApprovedById,
+      closeUnapproved: s.closeUnapproved,
     }));
   }
 
@@ -407,7 +477,7 @@ export class PosSessionsService {
     const [register, location, names, docs] = await Promise.all([
       this.prisma.db.cashRegister.findFirst({ where: { id: s.registerId }, select: { name: true } }),
       this.prisma.db.location.findFirst({ where: { id: s.locationId }, select: { name: true } }),
-      this.pos.userNames([s.userId, s.closedById ?? '']),
+      this.pos.userNames([s.userId, s.closedById ?? '', s.closeApprovedById ?? '']),
       this.prisma.db.electronicDocument.findMany({ where: { id: { in: t.sales.map((x) => x.documentId).filter((x): x is string => !!x) } }, select: { type: true, number: true, fullNumber: true } }),
     ]);
     const range = (type: string) => {
@@ -441,6 +511,9 @@ export class PosSessionsService {
       documents: { pos: range('POS'), invoices: range('INVOICE') },
       provisional: provisional.length ? { from: provisional[0], to: provisional[provisional.length - 1] } : null,
       closedWithPending: s.closedWithPending,
+      closeReason: s.closeReason,
+      closeApprovedBy: s.closeApprovedById ? (names.get(s.closeApprovedById) ?? '') : '',
+      closeUnapproved: s.closeUnapproved,
     };
   }
 
@@ -471,7 +544,8 @@ export class PosSessionsService {
 ${z.closedWithPending ? '<div class="warn">Cerrado con operaciones pendientes de sincronizar: el arqueo puede cambiar cuando lleguen.</div>' : ''}
 <h2>Medios de pago</h2><table><thead><tr><th>Medio</th><th class="r">Ventas</th><th class="r">Devoluciones</th><th class="r">Esperado</th><th class="r">Contado</th><th class="r">Diferencia</th></tr></thead><tbody>${rowsMethod}</tbody></table>
 <p><b>Efectivo esperado:</b> ${formatCOP(z.cashExpected)} = base ${formatCOP(z.openingFloat)} + ventas ${formatCOP(z.salesByMethod.CASH)} − devoluciones ${formatCOP(z.refundsByMethod.CASH)} + ingresos ${formatCOP(z.ins)} − egresos ${formatCOP(z.outs)} − retiros ${formatCOP(z.withdrawals)}<br>
-<b>Efectivo contado:</b> ${formatCOP(z.cashCounted ?? 0)} · <b>Diferencia:</b> <span class="${z.cashDifference ? 'bad' : ''}">${formatCOP(z.cashDifference ?? 0)}</span></p>
+<b>Efectivo contado:</b> ${formatCOP(z.cashCounted ?? 0)} · <b>Diferencia:</b> <span class="${z.cashDifference ? 'bad' : ''}">${formatCOP(z.cashDifference ?? 0)}</span>${z.closeReason ? `<br><b>Motivo de la diferencia:</b> ${esc(z.closeReason)}` : ''}${z.closeApprovedBy ? `<br><b>Aprobó (supervisor):</b> ${esc(z.closeApprovedBy)}` : ''}</p>
+${z.closeUnapproved ? '<div class="warn">La diferencia superó el límite y se cerró sin aprobación de supervisor (cierre sin conexión).</div>' : ''}
 <h2>Conteo por denominación</h2><table><thead><tr><th>Denominación</th><th class="r">Cantidad</th><th class="r">Valor</th></tr></thead><tbody>${denom || '<tr><td colspan="3">Sin efectivo contado</td></tr>'}</tbody></table>
 <h2>Movimientos de caja</h2><table><thead><tr><th>Hora</th><th>Tipo</th><th>Medio</th><th>Motivo</th><th class="r">Valor</th></tr></thead><tbody>${movs || '<tr><td colspan="5">Sin movimientos</td></tr>'}</tbody></table>
 <h2>Documentos</h2>${docRange(z.documents.pos, 'Documentos equivalentes POS')}${docRange(z.documents.invoices, 'Facturas electrónicas')}${z.provisional ? `<div>Tirillas provisionales: ${esc(z.provisional.from)} a ${esc(z.provisional.to)}</div>` : ''}
@@ -488,6 +562,9 @@ ${z.closedWithPending ? '<div class="warn">Cerrado con operaciones pendientes de
       `Efectivo esperado: ${formatCOP(z.cashExpected)}  contado: ${formatCOP(z.cashCounted ?? 0)}  diferencia: ${formatCOP(z.cashDifference ?? 0)}`,
       `Ingresos ${formatCOP(z.ins)}  Egresos ${formatCOP(z.outs)}  Retiros ${formatCOP(z.withdrawals)}`,
       z.documents.pos ? `Documentos POS: ${z.documents.pos.from} a ${z.documents.pos.to}` : 'Documentos POS: ninguno',
+      z.closeReason ? `Motivo de la diferencia: ${z.closeReason}` : '',
+      z.closeApprovedBy ? `Aprobo (supervisor): ${z.closeApprovedBy}` : '',
+      z.closeUnapproved ? 'DIFERENCIA SOBRE EL LIMITE SIN APROBACION DE SUPERVISOR' : '',
       z.closedWithPending ? 'CERRADO CON OPERACIONES PENDIENTES' : '',
     ];
     const { pdf } = await this.pdf.renderHtml(html, fallback);

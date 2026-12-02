@@ -15,12 +15,14 @@ const LOCK_MS = 15 * 60_000;
 /** Ventas offline: el token debía estar vigente a la hora de la venta y tener menos de 72 h. */
 const OFFLINE_MAX_AGE_MS = 72 * 3600_000;
 
-type ApprovalPayload = { j: string; m: string; s: string; a: 'discount' | 'void'; amt: number; c?: string; e: number };
+export type ApprovalAction = 'discount' | 'void' | 'cash_close_diff';
+type ApprovalPayload = { j: string; m: string; s: string; a: ApprovalAction; amt: number; c?: string; e: number };
 
 export type VerifiedApproval = { approvalId: string; supervisorId: string };
 
 /**
- * Aprobaciones de supervisor del POS (descuentos sobre el umbral y anulaciones): PIN propio de 4–6
+ * Aprobaciones de supervisor del POS (descuentos sobre el umbral, anulaciones y cierres de caja con
+ * diferencia sobre el umbral): PIN propio de 4–6
  * dígitos (argon2, bloqueo tras 5 intentos) → token HMAC de 10 minutos, de un solo uso (fila
  * PosApproval consumida dentro de la transacción de la venta/anulación) y limitado a la acción,
  * al monto máximo y, opcionalmente, a la venta.
@@ -93,7 +95,7 @@ export class PosSupervisorService {
    * Verifica la firma y el alcance del token (sin consumirlo). `at` = hora de la venta para ventas
    * offline (el token debía estar vigente en ese momento).
    */
-  verify(token: string | undefined, need: { action: 'discount' | 'void'; amount: number; saleClientId?: string; offlineAt?: Date }): (VerifiedApproval & { ok: true }) | { ok: false; reason: string } {
+  verify(token: string | undefined, need: { action: ApprovalAction; amount: number; saleClientId?: string; offlineAt?: Date }): (VerifiedApproval & { ok: true }) | { ok: false; reason: string } {
     if (!token || !/^[A-Za-z0-9_-]{20,500}\.[a-f0-9]{64}$/.test(token)) return { ok: false, reason: 'Falta la aprobación del supervisor' };
     const [encoded, sig] = token.split('.') as [string, string];
     if (!this.crypto.safeEqual(sig, this.crypto.hmac(this.secret(), encoded))) return { ok: false, reason: 'Aprobación inválida' };
@@ -106,11 +108,11 @@ export class PosSupervisorService {
     if (p.m !== requireMerchantId()) return { ok: false, reason: 'Aprobación de otro comercio' };
     if (p.a !== need.action) return { ok: false, reason: 'La aprobación es para otra acción' };
     if (p.amt < need.amount) return { ok: false, reason: 'El monto supera el aprobado por el supervisor' };
-    if (p.c && need.saleClientId && p.c !== need.saleClientId) return { ok: false, reason: 'La aprobación es para otra venta' };
+    if (p.c && need.saleClientId && p.c !== need.saleClientId) return { ok: false, reason: p.a === 'cash_close_diff' ? 'La aprobación es para otro turno' : 'La aprobación es para otra venta' };
     const now = Date.now();
     if (need.offlineAt) {
       const at = need.offlineAt.getTime();
-      if (p.e < at || p.e - TOKEN_TTL_MS > at + 60_000 || p.e < now - OFFLINE_MAX_AGE_MS) return { ok: false, reason: 'La aprobación no estaba vigente a la hora de la venta' };
+      if (p.e < at || p.e - TOKEN_TTL_MS > at + 60_000 || p.e < now - OFFLINE_MAX_AGE_MS) return { ok: false, reason: `La aprobación no estaba vigente a la hora de ${p.a === 'cash_close_diff' ? 'cerrar la caja' : 'la venta'}` };
     } else if (p.e < now) return { ok: false, reason: 'La aprobación del supervisor venció' };
     return { ok: true, approvalId: p.j, supervisorId: p.s };
   }

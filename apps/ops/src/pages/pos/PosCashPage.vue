@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { CASH_MOVEMENT_TYPES, countCash, formatCOP, formatDateTime, POS_PAYMENT_KEYS, POS_PAYMENT_METHODS, type CashMovementType, type DenominationCount, type PosPaymentMethod } from '@vendeya/shared';
-import { Camera, CheckCircle2, ExternalLink, Loader2, TriangleAlert, Vault, WifiOff } from 'lucide-vue-next';
+import { Camera, CheckCircle2, ExternalLink, Loader2, ShieldCheck, TriangleAlert, Vault, WifiOff } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import DenominationCounter from '@/components/pos/DenominationCounter.vue';
 import MoneyInput from '@/components/pos/MoneyInput.vue';
+import PosModal from '@/components/pos/PosModal.vue';
+import SupervisorDialog from '@/components/pos/SupervisorDialog.vue';
 import { errorMessage } from '@/lib/errors';
 import { isOnline } from '@/lib/network';
+import { closeBlocker, closeCheck } from '@/pos/close';
 import { closeSummary } from '@/pos/logic';
 import type { PosCloseResult, PosCloseSummary } from '@/pos/types';
 import { usePosStore } from '@/stores/pos';
@@ -61,19 +64,64 @@ watch(
 const live = computed<PosCloseSummary>(() => closeSummary(pos.expected, countCash(counted.value), countedOther.value));
 const sessionPending = computed(() => pos.sessionUnsynced);
 
+// Confirmación del arqueo: diferencia en palabras, caja en $0 y aprobación del supervisor sobre el umbral.
+const check = computed(() => closeCheck({ expectedCash: live.value.cashExpected, countedCash: live.value.cashCounted, threshold: pos.settings.cashDiffSupervisorThreshold }));
+const zeroCashConfirmed = ref(false);
+const closeReason = ref('');
+const approval = ref<string | null>(null);
+const askSupervisor = ref(false);
+const blocker = computed(() => closeBlocker(check.value, { zeroCashConfirmed: zeroCashConfirmed.value, reason: closeReason.value, supervisorApproval: approval.value, online: isOnline.value }));
+// Si cambia el conteo, la aprobación (ligada al monto) y la casilla de $0 se vuelven a pedir.
+watch(
+  () => check.value.difference,
+  () => {
+    approval.value = null;
+    zeroCashConfirmed.value = false;
+  },
+);
+
+function askClose() {
+  closeError.value = null;
+  confirmOpen.value = true;
+}
+function recount() {
+  confirmOpen.value = false;
+  zeroCashConfirmed.value = false;
+}
+function onApproved(token: string) {
+  approval.value = token;
+  askSupervisor.value = false;
+}
+
 async function close() {
+  if (blocker.value) {
+    closeError.value = blocker.value;
+    return;
+  }
   closeError.value = null;
   closing.value = true;
   try {
-    await pos.closeSession({ counted: counted.value, countedOther: countedOther.value, notes: notes.value, forceWithPending: forcePending.value });
+    await pos.closeSession({
+      counted: counted.value,
+      countedOther: countedOther.value,
+      notes: notes.value,
+      forceWithPending: forcePending.value,
+      ...(check.value.needsConfirmation && closeReason.value.trim() ? { reason: closeReason.value.trim() } : {}),
+      ...(check.value.needsSupervisor && approval.value ? { supervisorApproval: approval.value } : {}),
+    });
     confirmOpen.value = false;
     counted.value = { bills: {}, coins: {} };
     notes.value = '';
     forcePending.value = false;
+    closeReason.value = '';
+    approval.value = null;
+    zeroCashConfirmed.value = false;
     toast.success('Caja cerrada');
     zUrl.value = await pos.zReportUrl();
   } catch (e) {
     closeError.value = e instanceof Error && !('status' in e) ? e.message : errorMessage(e);
+    // El servidor pidió aprobación: el token anterior (si había) ya no sirve.
+    approval.value = null;
   } finally {
     closing.value = false;
   }
@@ -223,14 +271,52 @@ function diffClass(n: number) {
             <label class="mt-2 flex items-center gap-2 font-semibold"><input v-model="forcePending" type="checkbox" class="h-5 w-5" /> Cerrar de todas formas con operaciones pendientes</label>
           </div>
           <p v-if="!isOnline" class="flex items-center gap-2 text-sm text-fg-muted"><WifiOff class="h-4 w-4" /> Sin conexión: el cierre se guarda y se envía al reconectar; el informe Z estará disponible después.</p>
-          <p v-if="closeError" class="rounded-xl bg-danger/10 p-3 text-sm font-medium text-danger" role="alert">{{ closeError }}</p>
-          <button v-if="!confirmOpen" class="btn-danger w-full" :disabled="!isOnline && sessionPending > 0 && !forcePending" data-testid="close-register" @click="confirmOpen = true">Cerrar caja</button>
-          <div v-else class="flex flex-wrap items-center gap-2 rounded-xl bg-muted p-3">
-            <p class="flex-1 text-sm font-semibold">¿Cerrar {{ pos.session.registerName }} con {{ formatCOP(live.cashCounted) }} en efectivo (diferencia {{ formatCOP(live.cashDifference) }})?</p>
-            <button class="btn-secondary" :disabled="closing" @click="confirmOpen = false">Cancelar</button>
-            <button class="btn-danger" :disabled="closing" data-testid="close-confirm" @click="close"><Loader2 v-if="closing" class="h-5 w-5 animate-spin" /> Confirmar cierre</button>
-          </div>
+          <p v-if="closeError && !confirmOpen" class="rounded-xl bg-danger/10 p-3 text-sm font-medium text-danger" role="alert">{{ closeError }}</p>
+          <button class="btn-danger w-full" :disabled="!isOnline && sessionPending > 0 && !forcePending" data-testid="close-register" @click="askClose">Cerrar caja</button>
         </section>
+
+        <!-- Confirmación del cierre -->
+        <PosModal v-if="confirmOpen" :title="check.title" size="md" :closable="!closing" @close="recount">
+          <div class="space-y-4" data-testid="close-dialog">
+            <div class="rounded-xl p-4" :class="check.kind === 'exact' ? 'bg-success/10' : 'bg-warning/15'">
+              <p class="flex items-start gap-2 text-base font-semibold" data-testid="close-message">
+                <TriangleAlert v-if="check.kind !== 'exact'" class="mt-0.5 h-5 w-5 shrink-0 text-warning" /><CheckCircle2 v-else class="mt-0.5 h-5 w-5 shrink-0 text-success" />
+                <span>{{ check.message }}</span>
+              </p>
+              <p class="mt-2 text-sm text-fg-muted">Caja {{ pos.session.registerName }} · esperado {{ formatCOP(check.expected) }} · contado {{ formatCOP(check.counted) }}</p>
+            </div>
+
+            <label v-if="check.zeroCash" class="flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border-2 border-danger/60 bg-danger/5 p-3 text-base font-semibold" data-testid="zero-cash">
+              <input v-model="zeroCashConfirmed" type="checkbox" class="h-6 w-6 shrink-0" />
+              Confirmo que la caja quedó sin efectivo
+            </label>
+
+            <div v-if="check.needsConfirmation">
+              <label class="label" for="close-reason">{{ check.needsSupervisor ? 'Motivo de la diferencia (obligatorio)' : 'Motivo de la diferencia (opcional)' }}</label>
+              <input id="close-reason" v-model="closeReason" class="input" maxlength="300" placeholder="p. ej. Se pagó un domicilio sin registrar" data-testid="close-reason" />
+            </div>
+
+            <div v-if="check.needsSupervisor" class="space-y-2 rounded-xl border border-border p-3" data-testid="close-supervisor">
+              <p class="text-sm">La diferencia supera el límite de {{ formatCOP(check.threshold) }}: un supervisor debe aprobar el cierre con su PIN.</p>
+              <p v-if="approval" class="flex items-center gap-2 font-semibold text-success"><ShieldCheck class="h-5 w-5" /> Aprobado por el supervisor</p>
+              <button v-else-if="isOnline" type="button" class="btn-secondary min-h-12 w-full" data-testid="close-ask-supervisor" @click="askSupervisor = true"><ShieldCheck class="h-5 w-5" /> Pedir aprobación del supervisor</button>
+              <p v-else class="flex items-start gap-2 rounded-lg bg-warning/15 p-2 text-sm font-medium text-warning">
+                <WifiOff class="mt-0.5 h-4 w-4 shrink-0" /> Sin conexión no se puede pedir el PIN. Puedes cerrar igual: el cierre quedará marcado para revisión y se avisará al dueño.
+              </p>
+            </div>
+
+            <p v-if="closeError" class="rounded-xl bg-danger/10 p-3 text-sm font-medium text-danger" role="alert">{{ closeError }}</p>
+            <p v-else-if="blocker" class="text-sm text-fg-muted" data-testid="close-blocker">{{ blocker }}</p>
+
+            <div class="grid gap-2 sm:grid-cols-2">
+              <button type="button" class="btn-secondary min-h-14 text-base" :disabled="closing" data-testid="close-recount" @click="recount">Volver a contar</button>
+              <button type="button" class="btn-danger min-h-14 text-base" :disabled="closing || !!blocker" data-testid="close-confirm" @click="close">
+                <Loader2 v-if="closing" class="h-5 w-5 animate-spin" /> {{ check.confirmLabel }}
+              </button>
+            </div>
+          </div>
+        </PosModal>
+        <SupervisorDialog v-if="confirmOpen && askSupervisor && pos.session" action="cash_close_diff" :amount="check.absDifference" :sale-client-id="pos.session.clientId" :reason="closeReason.trim()" @close="askSupervisor = false" @approved="onApproved" />
       </template>
     </div>
   </div>

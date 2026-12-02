@@ -129,7 +129,7 @@ export const MOVEMENT_LABELS: Record<MovementType, string> = {
   TRANSFER_OUT: 'Traslado (salida)',
   TRANSFER_IN: 'Traslado (entrada)',
   WASTE: 'Merma',
-  INITIAL: 'Saldo inicial',
+  INITIAL: 'Inventario inicial',
 };
 
 export const TAX_RATES = [0, 5, 19] as const;

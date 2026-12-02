@@ -225,8 +225,22 @@ export const cashSessionCloseSchema = z
     closedAt: z.string().datetime(),
     /** Confirmación explícita si quedaban ventas sin sincronizar en el dispositivo. */
     forceWithPending: z.boolean().default(false),
+    /**
+     * Aprobación de supervisor (token firmado por el API, acción `cash_close_diff`) cuando la diferencia
+     * de efectivo supera el umbral configurado del comercio.
+     */
+    supervisorApproval: z.string().max(600).optional(),
+    /** Motivo de la diferencia (obligatorio, mínimo 5 caracteres, cuando se requiere supervisor). */
+    reason: z.string().trim().max(300).optional(),
+    /** true si el cierre se hizo sin conexión (no se pudo pedir el PIN del supervisor en ese momento). */
+    offline: z.boolean().default(false),
   })
   .strict();
+
+/** Umbral por defecto (pesos) de diferencia de efectivo desde el cual cerrar caja requiere supervisor. */
+export const POS_CASH_DIFF_SUPERVISOR_THRESHOLD = 50_000;
+/** Largo mínimo del motivo de una diferencia de caja aprobada por supervisor. */
+export const POS_CLOSE_REASON_MIN = 5;
 
 /** Umbral por defecto (en % del total) desde el cual un descuento requiere supervisor. */
 export const POS_DISCOUNT_SUPERVISOR_PCT = 10;

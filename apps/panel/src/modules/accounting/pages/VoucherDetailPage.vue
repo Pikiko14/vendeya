@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatCOP, formatDate, formatDateTime } from '@vendeya/shared';
+import { formatCOP, formatDateTime } from '@vendeya/shared';
 import { CheckCircle2, ExternalLink, FileUp, Paperclip, Pencil, Trash2, Undo2 } from 'lucide-vue-next';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -18,7 +18,7 @@ import { openFile } from '@/lib/download';
 import { toApiError } from '@/lib/errors';
 import { notifyError } from '@/lib/notify';
 import { toast } from '@/stores/toast';
-import { accountingApi, lineAccount, sourceLabel, sourceRoute, sumDebitCredit, voucherNumber, type Voucher, type VoucherLine } from '../api';
+import { accountingApi, accountingDay, lineAccount, sourceLabel, sourceRoute, sumDebitCredit, voucherNumber, type Voucher, type VoucherLine } from '../api';
 import { VOUCHER_STATUS, voucherStatusLabel, voucherTypeLabel, type VoucherStatus } from '../labels';
 import { useAccountingStore } from '../store';
 
@@ -149,7 +149,7 @@ async function upload(e: Event) {
 
       <div class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
         <Badge :variant="variant(v.status)" dot>{{ voucherStatusLabel(v.status) }}</Badge>
-        <span class="text-fg-muted">Fecha: <span class="text-fg">{{ formatDate(v.date) }}</span></span>
+        <span class="text-fg-muted">Fecha: <span class="text-fg">{{ accountingDay(v.date) }}</span></span>
         <span v-if="v.source" class="text-fg-muted">
           Origen:
           <RouterLink v-if="src" :to="src" class="inline-flex items-center gap-1 font-medium text-primary hover:underline">{{ srcLabel }} <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" /></RouterLink>

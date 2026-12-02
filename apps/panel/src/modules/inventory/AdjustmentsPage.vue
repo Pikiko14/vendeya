@@ -2,6 +2,7 @@
 import { formatDateTime } from '@vendeya/shared';
 import { Check, Plus, SlidersHorizontal, X } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import PageHeader from '@/components/PageHeader.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
@@ -27,7 +28,14 @@ const tab = ref<'PENDING' | 'ALL'>('PENDING');
 const items = ref<Adjustment[]>([]);
 const pendingCount = ref(0);
 const loading = ref(true);
-const dialog = ref(false);
+const route = useRoute();
+/** `?tipo=inicial` (sugerido desde la importación y las entradas) abre el ajuste en «Inventario inicial». */
+const startInitial = route.query.tipo === 'inicial';
+const dialog = ref(startInitial && canEdit.value);
+const dialogMode = ref<'INITIAL' | undefined>(startInitial ? 'INITIAL' : undefined);
+watch(dialog, (o) => {
+  if (!o) dialogMode.value = undefined;
+});
 
 async function load() {
   loading.value = true;
@@ -80,7 +88,7 @@ const statusVariant = (s: AdjustmentStatus) => (s === 'APPROVED' ? 'success' : s
           <span :class="['w-16 text-right text-base font-semibold tabular-nums', a.quantity > 0 ? 'text-success' : 'text-danger']">{{ a.quantity > 0 ? '+' : '' }}{{ a.quantity }}</span>
           <div class="min-w-0 flex-1">
             <p class="truncate text-sm font-medium text-fg">{{ names.name(a.variantId) }}</p>
-            <p class="truncate text-xs text-fg-muted">{{ a.type === 'WASTE' ? 'Merma' : 'Ajuste' }} · {{ locations.name(a.locationId) }} · {{ formatDateTime(a.createdAt) }} · “{{ a.reason }}”</p>
+            <p class="truncate text-xs text-fg-muted">{{ a.type === 'WASTE' ? 'Merma' : a.type === 'INITIAL' ? 'Inventario inicial' : 'Ajuste' }} · {{ locations.name(a.locationId) }} · {{ formatDateTime(a.createdAt) }} · “{{ a.reason }}”</p>
           </div>
           <Badge :variant="statusVariant(a.status)">{{ ADJUSTMENT_STATUS_LABELS[a.status] }}</Badge>
           <template v-if="a.status === 'PENDING' && isAdmin">
@@ -90,6 +98,6 @@ const statusVariant = (s: AdjustmentStatus) => (s === 'APPROVED' ? 'success' : s
         </li>
       </ul>
     </Card>
-    <AdjustDialog v-model:open="dialog" @done="load" />
+    <AdjustDialog v-model:open="dialog" :initial-mode="dialogMode" @done="load" />
   </div>
 </template>

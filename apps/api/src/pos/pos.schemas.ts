@@ -16,6 +16,11 @@ export const posSettingsSchema = z
     receiptFooter: z.string().trim().max(300).refine((v) => !/[<>]/.test(v), 'Texto inválido').optional(),
     /** Permitir vender sin stock en línea (sobreventa marcada). Por defecto apagado; solo propietario/administrador. */
     allowOversell: z.boolean().optional(),
+    /**
+     * Diferencia de efectivo (pesos, valor absoluto) desde la cual cerrar caja exige PIN de supervisor y
+     * motivo. 0 = cualquier diferencia lo exige. Solo propietario/administrador.
+     */
+    cashDiffSupervisorThreshold: z.number().int().min(0).max(100_000_000).optional(),
   })
   .strict();
 
@@ -37,7 +42,7 @@ export const approveSchema = z
   .object({
     userEmail: z.string().trim().toLowerCase().email().max(160),
     pin: z.string().regex(/^\d{4,6}$/),
-    action: z.enum(['discount', 'void']),
+    action: z.enum(['discount', 'void', 'cash_close_diff']),
     amount: z.number().int().min(0).max(1_000_000_000),
     saleClientId: z.string().uuid().optional(),
   })

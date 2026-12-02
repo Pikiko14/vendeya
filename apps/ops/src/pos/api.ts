@@ -22,7 +22,7 @@ export const posApi = {
     http.post<PosSyncOpResult[] | { results: PosSyncOpResult[] }>('/pos/sync', { deviceId, ops }, { timeout: 45_000 }).then((r) => (Array.isArray(r) ? r : r.results)),
   /** Venta en línea (inmediata): el servidor valida precios y emite el documento al instante. */
   createSale: (payload: Record<string, unknown>) => http.post<PosSaleResult>('/pos/sales', payload, { timeout: 30_000 }),
-  approve: (body: { userEmail: string; pin: string; action: 'discount' | 'void'; amount: number; saleClientId?: string }) => http.post<{ token: string }>('/pos/supervisor/approve', body),
+  approve: (body: { userEmail: string; pin: string; action: 'discount' | 'void' | 'cash_close_diff'; amount: number; saleClientId?: string }) => http.post<{ token: string }>('/pos/supervisor/approve', body),
   voidSale: (saleId: string, body: { reason: string; supervisorApproval: string }) => http.post<PosVoidResult>(`/pos/sales/${saleId}/void`, body),
   receipt: (saleId: string) => http.get<ServerReceiptData>(`/pos/sales/${saleId}/receipt`),
   /** Ventas de un turno (el cajero solo ve los suyos). */

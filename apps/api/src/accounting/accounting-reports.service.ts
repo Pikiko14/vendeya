@@ -82,14 +82,17 @@ export class AccountingReportsService {
     const settings = await this.setup.settingsRow();
     const configured = !!settings?.configured;
     const data = await this.read(async (tx) => {
-      const [inMonth, toDate, accounts, pendingCount, drafts] = await Promise.all([
+      const [inMonth, toDate, accounts, pendingCount, drafts, adjCost, bySource] = await Promise.all([
         this.sums(tx, { gte: r.gte, lt: r.lt }),
         this.sums(tx, { lt: r.lt }),
-        tx.accountingAccount.findMany({ select: { id: true, code: true } }),
+        tx.accountingAccount.findMany({ select: { id: true, code: true, name: true, friendlyName: true } }),
         tx.accountingSourceLog.count({ where: { status: 'PENDING' } }),
         tx.accountingVoucher.count({ where: { status: 'DRAFT' } }),
+        this.inventoryAdjustmentCost(tx, r),
+        this.salesBySource(tx, r),
       ]);
       const code = new Map(accounts.map((a) => [a.id, a.code]));
+      const byId = new Map(accounts.map((a) => [a.id, a]));
       const net = (map: Map<string, Sums>, prefix: string, nature: AccountNature) => {
         let t = 0;
         for (const [id, s] of map) if (code.get(id)?.startsWith(prefix)) t += balanceByNature(nature, s.debit, s.credit);
@@ -99,6 +102,22 @@ export class AccountingReportsService {
       const otherIncome = net(inMonth, '42', 'CREDIT');
       const costOfSales = net(inMonth, '6', 'DEBIT') + net(inMonth, '7', 'DEBIT');
       const expenses = net(inMonth, '5', 'DEBIT');
+      const iva = net(inMonth, '240801', 'CREDIT');
+      const inc = net(inMonth, '249505', 'CREDIT');
+      // Otros ingresos y gastos, una línea por cuenta (con enlace a sus movimientos del mes).
+      const from = bogotaDay(r.gte);
+      const to = bogotaDay(new Date(r.lt.getTime() - 1));
+      const others: Array<{ accountId: string; code: string; name: string; friendlyName: string; kind: 'INCOME' | 'EXPENSE'; amount: number; to: string }> = [];
+      for (const [id, sm] of inMonth) {
+        const a = byId.get(id);
+        if (!a) continue;
+        const income = a.code.startsWith('42');
+        if (!income && !a.code.startsWith('5')) continue;
+        const amount = balanceByNature(income ? 'CREDIT' : 'DEBIT', sm.debit, sm.credit);
+        if (!amount) continue;
+        others.push({ accountId: id, code: a.code, name: a.name, friendlyName: a.friendlyName ?? a.name, kind: income ? 'INCOME' : 'EXPENSE', amount, to: `/contabilidad/informes?vista=mayor&cuenta=${a.code}&desde=${from}&hasta=${to}` });
+      }
+      others.sort((x, y) => (x.kind === y.kind ? Math.abs(y.amount) - Math.abs(x.amount) : x.kind === 'INCOME' ? -1 : 1));
       const prev = month.endsWith('-01') ? `${Number(month.slice(0, 4)) - 1}-12` : `${month.slice(0, 4)}-${String(Number(month.slice(5, 7)) - 1).padStart(2, '0')}`;
       const [prevPeriod, prevVouchers] = await Promise.all([
         tx.accountingPeriod.findFirst({ where: { period: prev } }),
@@ -106,7 +125,14 @@ export class AccountingReportsService {
       ]);
       return {
         sales,
+        iva,
+        inc,
         costOfSales,
+        adjCost,
+        bySource,
+        others,
+        from,
+        to,
         grossProfit: sales - costOfSales,
         expenses,
         otherIncome,
@@ -137,7 +163,22 @@ export class AccountingReportsService {
       monthLabel: monthName(month),
       configured,
       sales: data.sales,
+      /** Lo que recibiste: ventas sin IVA + IVA + INC (cuadra con el total de los pedidos). */
+      salesWithTax: data.sales + data.iva + data.inc,
+      salesTaxes: { iva: data.iva, inc: data.inc },
+      /** De dónde salen las ventas con impuestos (para cuadrarlas con pedidos y facturas). */
+      salesBreakdown: data.bySource,
       costOfSales: data.costOfSales,
+      /** De ese costo, cuánto viene de ajustes de inventario (negativo = sobrantes que lo bajaron). */
+      costBreakdown: { merchandise: data.costOfSales - data.adjCost, inventoryAdjustments: data.adjCost },
+      /** Ganancia de tus ventas: ventas sin IVA − costo de lo vendido (con los ajustes de inventario). */
+      salesProfit: data.sales - data.costOfSales,
+      otherLines: data.others,
+      links: {
+        sales: `/contabilidad/movimientos?type=SALE&from=${data.from}&to=${data.to}`,
+        cost: `/contabilidad/informes?vista=mayor&cuenta=61359501&desde=${data.from}&hasta=${data.to}`,
+        adjustments: `/contabilidad/movimientos?type=ADJUSTMENT&from=${data.from}&to=${data.to}`,
+      },
       grossProfit: data.grossProfit,
       expenses: data.expenses,
       otherIncome: data.otherIncome,
@@ -148,6 +189,45 @@ export class AccountingReportsService {
       payables: data.payables,
       pending: { count: items.length, postings: data.pendingCount, items },
     };
+  }
+
+  /**
+   * Ventas con impuestos del rango según su origen: pedidos y ventas POS (por la fecha en que se pagan o
+   * entregan), facturas electrónicas directas (sin pedido), devoluciones/anulaciones/notas crédito
+   * (negativo) y movimientos manuales. La suma es igual a las ventas con impuestos del resumen.
+   */
+  private async salesBySource(tx: Tx, r: { gte: Date; lt: Date }) {
+    const m = requireMerchantId();
+    const rows = await tx.$queryRaw<Array<{ k: string; t: bigint | null }>>`
+      SELECT CASE
+               WHEN v."reversalOfId" IS NOT NULL OR v."sourceKind" IN ('REVERSAL', 'CREDIT_NOTE') THEN 'returns'
+               WHEN v."sourceType" = 'ORDER' THEN 'orders'
+               WHEN v."sourceType" = 'EDOC' THEN 'invoices'
+               ELSE 'other'
+             END AS k,
+             coalesce(sum(e.credit - e.debit), 0)::bigint AS t
+      FROM "AccountingEntry" e
+      JOIN "AccountingVoucher" v ON v.id = e."voucherId"
+      JOIN "AccountingAccount" a ON a.id = e."accountId"
+      WHERE e."merchantId" = ${m}::uuid AND v.status = 'POSTED' AND e.date >= ${r.gte} AND e.date < ${r.lt}
+        AND (a.code LIKE '41%' OR a.code LIKE '240801%' OR a.code LIKE '249505%')
+      GROUP BY 1`;
+    const out = { orders: 0, invoices: 0, returns: 0, other: 0 };
+    for (const row of rows) out[row.k as keyof typeof out] = Number(row.t ?? 0);
+    return out;
+  }
+
+  /** Parte del costo de ventas (clases 6 y 7) que viene de ajustes de inventario en el rango. */
+  private async inventoryAdjustmentCost(tx: Tx, r: { gte: Date; lt: Date }) {
+    const m = requireMerchantId();
+    const [row] = await tx.$queryRaw<Array<{ t: bigint | null }>>`
+      SELECT coalesce(sum(e.debit - e.credit), 0)::bigint AS t
+      FROM "AccountingEntry" e
+      JOIN "AccountingVoucher" v ON v.id = e."voucherId"
+      JOIN "AccountingAccount" a ON a.id = e."accountId"
+      WHERE e."merchantId" = ${m}::uuid AND v.status = 'POSTED' AND v."sourceType" = 'STOCK_ADJUSTMENT'
+        AND e.date >= ${r.gte} AND e.date < ${r.lt} AND (a.code LIKE '6%' OR a.code LIKE '7%')`;
+    return Number(row?.t ?? 0);
   }
 
   // ───────────── Libro diario ─────────────

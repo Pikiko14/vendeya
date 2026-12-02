@@ -242,6 +242,15 @@ export class AccountingController {
     return this.posting.backfill(body);
   }
 
+  /** Avanzado: reclasificar los ajustes de inventario de un mes abierto (reverso + nuevo, nunca edición). */
+  @Roles('OWNER', 'ACCOUNTANT')
+  @Throttle({ default: { limit: 10, ttl: 3_600_000 } })
+  @Post('reclassify-adjustments')
+  @HttpCode(200)
+  reclassify(@Body() body: unknown) {
+    return this.posting.reclassifyAdjustments(body);
+  }
+
   // ───── Informes ─────
   @Roles(...READ_ROLES)
   @Get('reports/journal')

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { POS_DISCOUNT_SUPERVISOR_PCT } from '@vendeya/shared';
+import { formatCOP, POS_CASH_DIFF_SUPERVISOR_THRESHOLD, POS_DISCOUNT_SUPERVISOR_PCT } from '@vendeya/shared';
 import { Save } from 'lucide-vue-next';
-import { onMounted, reactive, ref } from 'vue';
+import { onMounted, reactive, ref, watch } from 'vue';
 import PageHeader from '@/components/PageHeader.vue';
 import Alert from '@/components/ui/Alert.vue';
 import Button from '@/components/ui/Button.vue';
@@ -18,7 +18,7 @@ import { posApi, type PosSettings } from '../api';
 import SupervisorPinForm from '../components/SupervisorPinForm.vue';
 
 const state = ref<'loading' | 'ready' | 'unavailable'>('loading');
-const form = reactive({ discountSupervisorPct: POS_DISCOUNT_SUPERVISOR_PCT as number | null, defaultDocument: 'POS' as PosSettings['defaultDocument'], receiptFooter: '', allowOversell: false });
+const form = reactive({ discountSupervisorPct: POS_DISCOUNT_SUPERVISOR_PCT as number | null, defaultDocument: 'POS' as PosSettings['defaultDocument'], receiptFooter: '', allowOversell: false, cashDiffSupervisorThreshold: POS_CASH_DIFF_SUPERVISOR_THRESHOLD as number | null });
 const errors = ref<Record<string, string>>({});
 const saving = ref(false);
 const docOptions = [
@@ -26,11 +26,20 @@ const docOptions = [
   { value: 'NONE' as const, label: 'Solo tirilla (sin documento DIAN)' },
 ];
 
+// Al corregir el valor se quita el error y vuelve la ayuda.
+watch(
+  () => form.cashDiffSupervisorThreshold,
+  () => {
+    if (errors.value.cashDiffSupervisorThreshold) errors.value = { ...errors.value, cashDiffSupervisorThreshold: '' };
+  },
+);
+
 function apply(s: PosSettings) {
   form.discountSupervisorPct = s.discountSupervisorPct;
   form.defaultDocument = s.defaultDocument;
   form.receiptFooter = s.receiptFooter ?? '';
   form.allowOversell = !!s.allowOversell;
+  form.cashDiffSupervisorThreshold = s.cashDiffSupervisorThreshold ?? POS_CASH_DIFF_SUPERVISOR_THRESHOLD;
 }
 
 onMounted(async () => {
@@ -46,13 +55,15 @@ async function save() {
   const e: Record<string, string> = {};
   const pct = form.discountSupervisorPct;
   if (pct === null || !Number.isInteger(pct) || pct < 0 || pct > 100) e.discountSupervisorPct = 'Escribe un porcentaje entero entre 0 y 100';
+  const limit = form.cashDiffSupervisorThreshold;
+  if (limit === null || !Number.isInteger(limit) || limit < 0 || limit > 100_000_000) e.cashDiffSupervisorThreshold = 'Escribe un valor en pesos, sin decimales (0 o más)';
   if (form.receiptFooter.length > 300) e.receiptFooter = 'Máximo 300 caracteres';
   else if (/[<>]/.test(form.receiptFooter)) e.receiptFooter = 'El texto no puede tener < ni >';
   errors.value = e;
   if (Object.keys(e).length) return;
   saving.value = true;
   try {
-    apply(await posApi.updateSettings({ discountSupervisorPct: pct!, defaultDocument: form.defaultDocument, receiptFooter: form.receiptFooter.trim(), allowOversell: form.allowOversell }));
+    apply(await posApi.updateSettings({ discountSupervisorPct: pct!, defaultDocument: form.defaultDocument, receiptFooter: form.receiptFooter.trim(), allowOversell: form.allowOversell, cashDiffSupervisorThreshold: limit! }));
     toast.success('Configuración guardada', 'La caja la toma la próxima vez que se sincronice.');
   } catch (err) {
     notifyError(err, 'No se pudo guardar la configuración');
@@ -66,7 +77,7 @@ async function save() {
   <div class="space-y-6">
     <PageHeader title="Configuración del POS" description="Tu PIN de supervisor y las reglas de la caja." />
 
-    <Card title="Mi PIN de supervisor" description="Lo pide la caja para autorizar descuentos por encima del límite y para anular ventas. Es personal: cada propietario o administrador define el suyo.">
+    <Card title="Mi PIN de supervisor" description="Lo pide la caja para autorizar descuentos por encima del límite, anular ventas y cerrar caja con una diferencia grande. Es personal: cada propietario o administrador define el suyo.">
       <div class="mt-4"><SupervisorPinForm /></div>
     </Card>
 
@@ -76,6 +87,14 @@ async function save() {
       <form v-else class="mt-4 space-y-4" novalidate @submit.prevent="save">
         <FormField label="Descuento máximo sin supervisor" for="pos-pct" :error="errors.discountSupervisorPct" hint="Por encima de este porcentaje del total, la caja pide el PIN de un supervisor.">
           <Input id="pos-pct" v-model="form.discountSupervisorPct" type="number" min="0" max="100" step="1" suffix="%" class="w-40" :invalid="!!errors.discountSupervisorPct" />
+        </FormField>
+        <FormField
+          label="Diferencia máxima al cerrar caja sin supervisor"
+          for="pos-cash-diff"
+          :error="errors.cashDiffSupervisorThreshold"
+          :hint="form.cashDiffSupervisorThreshold === 0 ? 'Con 0, cualquier faltante o sobrante pide el PIN de un supervisor y el motivo.' : `Si al cerrar falta o sobra más de ${formatCOP(form.cashDiffSupervisorThreshold ?? 0)} en efectivo, la caja pide el PIN de un supervisor y el motivo. Con 0 lo pide siempre que haya diferencia.`"
+        >
+          <Input id="pos-cash-diff" v-model="form.cashDiffSupervisorThreshold" type="number" min="0" step="1000" inputmode="numeric" prefix="$" class="w-48" :invalid="!!errors.cashDiffSupervisorThreshold" />
         </FormField>
         <FormField label="Documento por defecto" for="pos-doc" hint="El cajero puede cambiarlo en cada venta (por ejemplo, factura con datos del cliente).">
           <Select id="pos-doc" v-model="form.defaultDocument" :options="docOptions" />

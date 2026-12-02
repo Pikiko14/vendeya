@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { formatCOP } from '@vendeya/shared';
-import { AlertTriangle, ArrowRight, CheckCircle2, Coins, PiggyBank, ShoppingBag, Wallet } from 'lucide-vue-next';
+import { AlertTriangle, ArrowRight, CheckCircle2, PiggyBank, Scale, ShoppingBag, Wallet } from 'lucide-vue-next';
 import { computed } from 'vue';
+import { RouterLink } from 'vue-router';
 import Button from '@/components/ui/Button.vue';
 import Card from '@/components/ui/Card.vue';
 import { cn } from '@/lib/utils';
@@ -10,39 +11,46 @@ import { SUMMARY_TERMS } from '../labels';
 import { useAccountingStore } from '../store';
 import HelpTip from './HelpTip.vue';
 
-/** Resumen visual del mes y "Pendientes por revisar" (cada alerta con su botón para resolverla). */
+/**
+ * Resumen visual del mes y "Pendientes por revisar" (cada alerta con su botón para resolverla).
+ * Separa la ganancia de tus ventas (ventas sin IVA − costo de lo vendido, con los ajustes de
+ * inventario) de los otros ingresos y gastos (caja, comisiones…), cada línea con su detalle.
+ */
 const props = defineProps<{ summary: MonthSummary; month: string }>();
 const store = useAccountingStore();
 const c = computed(() => summaryCards(props.summary));
 const title = (k: keyof typeof SUMMARY_TERMS) => (store.accountantMode ? SUMMARY_TERMS[k].technical : SUMMARY_TERMS[k].friendly);
 const sub = (k: keyof typeof SUMMARY_TERMS) => (store.accountantMode ? SUMMARY_TERMS[k].friendly : SUMMARY_TERMS[k].technical);
+const signed = (n: number) => (n < 0 ? `−${formatCOP(Math.abs(n))}` : formatCOP(n));
+const link = (to: string | undefined) => (to ? actionTarget(to) : null);
 
 const cards = computed(() => [
-  { key: 'sales' as const, help: 'sales', icon: ShoppingBag, value: c.value.sales, tone: 'text-fg' },
-  { key: 'costs' as const, help: 'costs', icon: Coins, value: c.value.costs, tone: 'text-fg' },
+  { key: 'salesWithTax' as const, help: 'salesWithTax', icon: ShoppingBag, value: c.value.salesWithTax, tone: 'text-fg' },
+  { key: 'salesProfit' as const, help: 'salesProfit', icon: Scale, value: c.value.salesProfit, tone: c.value.salesProfit < 0 ? 'text-danger' : 'text-fg' },
   { key: 'profit' as const, help: 'profit', icon: PiggyBank, value: c.value.profit, tone: c.value.profit < 0 ? 'text-danger' : 'text-success' },
   { key: 'money' as const, help: 'money', icon: Wallet, value: c.value.money, tone: 'text-fg' },
 ]);
 
-/** Barras proporcionales vendido / costos / ganancia. */
-const bars = computed(() => {
-  const max = Math.max(1, c.value.sales, c.value.costs, Math.abs(c.value.profit));
+const others = computed(() => props.summary.otherLines ?? []);
+/** De dónde salen las ventas: pedidos/POS, facturas directas, devoluciones y manuales (solo las que tienen valor). */
+const breakdown = computed(() => {
+  const b = props.summary.salesBreakdown;
+  if (!b) return [];
   return [
-    { label: title('sales'), value: c.value.sales, pct: (c.value.sales / max) * 100, cls: 'bg-primary' },
-    { label: title('costOfSales'), value: c.value.costOfSales, pct: (c.value.costOfSales / max) * 100, cls: 'bg-warning' },
-    { label: title('expenses'), value: c.value.expenses, pct: (c.value.expenses / max) * 100, cls: 'bg-warning/60' },
-    // Sin esta fila la ganancia no cuadra a simple vista con "vendiste − cuesta".
-    ...(c.value.otherIncome ? [{ label: title('otherIncome'), value: c.value.otherIncome, pct: (c.value.otherIncome / max) * 100, cls: 'bg-primary/50' }] : []),
-    { label: title('profit'), value: c.value.profit, pct: (Math.abs(c.value.profit) / max) * 100, cls: c.value.profit < 0 ? 'bg-danger' : 'bg-success' },
-  ];
+    { key: 'orders', label: 'Pedidos y punto de venta', value: b.orders },
+    { key: 'invoices', label: 'Facturas sin pedido', value: b.invoices },
+    { key: 'returns', label: 'Devoluciones y anulaciones', value: b.returns },
+    { key: 'other', label: 'Movimientos manuales', value: b.other },
+  ].filter((x) => x.value !== 0);
 });
+const label = (o: { code: string; name: string; friendlyName: string }) => (store.accountantMode ? `${o.code} · ${o.name}` : o.friendlyName);
 const items = computed(() => props.summary.pending?.items ?? []);
 const pendingCount = computed(() => props.summary.pending?.count ?? items.value.length);
 </script>
 
 <template>
   <div class="space-y-6">
-    <section aria-label="Resumen del mes" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <section aria-label="Resumen del mes" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <Card v-for="k in cards" :key="k.key" class="min-w-0" :data-testid="`acc-card-${k.key}`">
         <div class="flex items-center justify-between gap-2">
           <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary"><component :is="k.icon" class="h-4 w-4" aria-hidden="true" /></span>
@@ -50,24 +58,78 @@ const pendingCount = computed(() => props.summary.pending?.count ?? items.value.
         </div>
         <p class="mt-3 text-sm font-medium text-fg">{{ title(k.key) }}</p>
         <p class="text-xs text-fg-muted">{{ sub(k.key) }}</p>
-        <p :class="cn('mt-2 truncate text-xl font-semibold tabular-nums sm:text-2xl', k.tone)">{{ formatCOP(k.value) }}</p>
-        <p v-if="k.key === 'profit' && c.margin !== null" class="text-xs text-fg-muted">{{ c.margin }} % de lo que vendiste</p>
+        <p :class="cn('mt-2 truncate text-xl font-semibold tabular-nums sm:text-2xl', k.tone)">{{ signed(k.value) }}</p>
+        <template v-if="k.key === 'salesWithTax'">
+          <p class="text-xs text-fg-muted" data-testid="acc-sales-taxes">
+            De eso, {{ formatCOP(c.iva) }} es IVA para la DIAN<template v-if="c.inc"> y {{ formatCOP(c.inc) }} impuesto al consumo</template> · tus ventas sin IVA: {{ formatCOP(c.sales) }}
+          </p>
+          <RouterLink v-if="link(summary.links?.sales)" :to="link(summary.links?.sales)!" class="mt-1 inline-flex text-xs font-medium text-primary hover:underline">Ver las ventas</RouterLink>
+        </template>
+        <p v-if="k.key === 'salesProfit'" class="text-xs text-fg-muted">Ventas sin IVA {{ formatCOP(c.sales) }} − costo de lo vendido {{ formatCOP(c.costOfSales) }}</p>
+        <p v-if="k.key === 'profit'" class="text-xs text-fg-muted">
+          <template v-if="c.margin !== null">{{ c.margin }} % de tus ventas sin IVA · </template>incluye otros ingresos y gastos ({{ signed(c.othersNet) }})
+        </p>
         <p v-if="k.key === 'money'" class="text-xs text-fg-muted">Caja {{ formatCOP(c.cash) }} · Bancos {{ formatCOP(c.banks) }}</p>
       </Card>
     </section>
 
     <Card :title="`Cómo te fue en ${monthName(month)}`">
-      <ul class="space-y-3">
-        <li v-for="b in bars" :key="b.label">
-          <div class="flex items-baseline justify-between gap-2 text-sm">
-            <span class="text-fg-muted">{{ b.label }}</span>
-            <span class="font-medium tabular-nums">{{ formatCOP(b.value) }}</span>
+      <dl class="divide-y divide-border text-sm" data-testid="acc-breakdown">
+        <div class="py-2.5">
+          <div class="flex items-baseline justify-between gap-3">
+            <dt class="flex items-center gap-1.5 text-fg">Lo que vendiste con IVA<HelpTip topic="salesWithTax" /></dt>
+            <dd class="font-medium tabular-nums">{{ formatCOP(c.salesWithTax) }}</dd>
           </div>
-          <div class="mt-1 h-2.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-            <div :class="cn('h-full rounded-full', b.cls)" :style="{ width: `${Math.min(100, b.pct)}%` }" />
-          </div>
-        </li>
-      </ul>
+          <ul v-if="breakdown.length > 1" class="mt-1 space-y-0.5 pl-3 text-xs text-fg-muted" data-testid="acc-sales-breakdown">
+            <li v-for="b in breakdown" :key="b.key" class="flex justify-between gap-3"><span>{{ b.label }}</span><span class="tabular-nums">{{ signed(b.value) }}</span></li>
+          </ul>
+        </div>
+        <div v-if="c.iva || c.inc" class="flex items-baseline justify-between gap-3 py-2.5">
+          <dt class="text-fg">{{ c.inc ? 'IVA e impuesto al consumo para la DIAN' : 'IVA para la DIAN' }}</dt>
+          <dd class="font-medium tabular-nums">−{{ formatCOP(c.iva + c.inc) }}</dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-3 py-2.5">
+          <dt class="flex items-center gap-1.5 font-medium text-fg">{{ store.accountantMode ? 'Ingresos operacionales' : 'Tus ventas sin IVA' }}<HelpTip topic="sales" /></dt>
+          <dd class="font-semibold tabular-nums">{{ formatCOP(c.sales) }}</dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-3 py-2.5">
+          <dt class="flex flex-wrap items-center gap-x-1.5 text-fg">
+            {{ title('costOfSales') }}<HelpTip topic="costOfSales" />
+            <RouterLink v-if="link(summary.links?.cost)" :to="link(summary.links?.cost)!" class="text-xs font-medium text-primary hover:underline">Ver detalle</RouterLink>
+          </dt>
+          <dd class="font-medium tabular-nums">−{{ formatCOP(c.merchandiseCost) }}</dd>
+        </div>
+        <div v-if="c.adjustments" class="flex items-baseline justify-between gap-3 py-2.5" data-testid="acc-adjustments">
+          <dt class="flex flex-wrap items-center gap-x-1.5 text-fg">
+            {{ store.accountantMode ? 'Ajustes de inventario (costo de ventas)' : c.adjustments < 0 ? 'Mercancía de más en conteos (baja tu costo)' : 'Mercancía faltante o dañada (sube tu costo)' }}<HelpTip topic="inventoryAdjustments" />
+            <RouterLink v-if="link(summary.links?.adjustments)" :to="link(summary.links?.adjustments)!" class="text-xs font-medium text-primary hover:underline">Ver ajustes</RouterLink>
+          </dt>
+          <dd :class="cn('font-medium tabular-nums', c.adjustments < 0 && 'text-success')">{{ c.adjustments < 0 ? `+${formatCOP(-c.adjustments)}` : `−${formatCOP(c.adjustments)}` }}</dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-3 bg-muted/40 px-2 py-2.5" data-testid="acc-sales-profit">
+          <dt class="font-semibold text-fg">{{ title('salesProfit') }}</dt>
+          <dd :class="cn('font-semibold tabular-nums', c.salesProfit < 0 && 'text-danger')">{{ signed(c.salesProfit) }}</dd>
+        </div>
+        <div class="pt-3">
+          <dt class="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">Otros ingresos y gastos<HelpTip topic="otherLines" /></dt>
+          <dd>
+          <p v-if="!others.length" class="py-2 text-fg-muted">Este mes no hubo otros ingresos ni gastos.</p>
+          <ul v-else class="mt-1">
+            <li v-for="o in others" :key="o.accountId" class="flex items-baseline justify-between gap-3 py-2" :data-testid="`acc-other-${o.code}`">
+              <span class="flex min-w-0 flex-wrap items-center gap-x-1.5">
+                <span class="text-fg">{{ label(o) }}</span>
+                <RouterLink v-if="link(o.to)" :to="link(o.to)!" class="text-xs font-medium text-primary hover:underline">Ver movimientos</RouterLink>
+              </span>
+              <span :class="cn('shrink-0 font-medium tabular-nums', o.kind === 'INCOME' ? 'text-success' : 'text-fg')">{{ o.kind === 'INCOME' ? `+${formatCOP(o.amount)}` : `−${formatCOP(o.amount)}` }}</span>
+            </li>
+          </ul>
+          </dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-3 bg-muted/40 px-2 py-2.5">
+          <dt class="font-semibold text-fg">{{ title('profit') }}</dt>
+          <dd :class="cn('font-semibold tabular-nums', c.profit < 0 ? 'text-danger' : 'text-success')">{{ signed(c.profit) }}</dd>
+        </div>
+      </dl>
     </Card>
 
     <Card data-testid="acc-pending">
