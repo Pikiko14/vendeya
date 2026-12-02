@@ -6,7 +6,7 @@
  */
 export default defineEventHandler(async (event) => {
   const path = event.path;
-  if (/^\/(_nuxt|_sf|api|__nuxt|healthz|favicon)/.test(path)) return;
+  if (/^\/(_nuxt|_sf|_lp|landing\/|api|__nuxt|healthz|favicon)/.test(path)) return;
   const host = requestHostname(event);
   if (isMainHost(event, host)) return;
   if (!/^[a-z0-9.-]{1,253}$/.test(host)) {

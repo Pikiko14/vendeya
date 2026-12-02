@@ -20,6 +20,11 @@ import /etc/caddy/security-headers.caddy
 		root * /srv/ops
 		import static_spa
 	}
+	# Página promocional (raíz del dominio público en producción): http://vendeya.localhost:8088
+	@landing host vendeya.localhost
+	handle @landing {
+		reverse_proxy storefront:3001
+	}
 	@store path /t/* /_nuxt/* /__nuxt* /robots.txt /healthz
 	handle @store {
 		reverse_proxy storefront:3001

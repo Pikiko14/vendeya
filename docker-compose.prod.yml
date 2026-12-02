@@ -141,6 +141,7 @@ services:
       NUXT_PROXY_API: "false"
       NUXT_PUBLIC_SITE_URL: https://${DOMAIN}
       NUXT_PUBLIC_MAIN_HOSTS: ${DOMAIN},www.${DOMAIN}
+      NUXT_PUBLIC_DEMO_STORE_SLUG: ${DEMO_STORE_SLUG:-}
       NUXT_PUBLIC_ASSETS_ORIGIN: ${S3_PUBLIC_ENDPOINT:-https://files.${DOMAIN}}
       NUXT_PUBLIC_TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       # Orígenes del panel que pueden incrustar el catálogo y enviarle el borrador (frame-ancestors + postMessage).

@@ -7,5 +7,7 @@ export default defineEventHandler((event) => {
     const host = requestHostname(event);
     return ['User-agent: *', 'Allow: /', 'Disallow: /checkout', 'Disallow: /pedido/', 'Disallow: /api/', `Sitemap: https://${host}/sitemap.xml`, ''].join('\n');
   }
-  return ['User-agent: *', 'Allow: /t/', 'Disallow: /t/*/checkout', 'Disallow: /t/*/pedido/', 'Disallow: /api/', 'Disallow: /_sf/', ''].join('\n');
+  // Host principal: página promocional + catálogos /t/{slug}.
+  const site = String(useRuntimeConfig(event).public.siteUrl || '').replace(/\/$/, '');
+  return ['User-agent: *', 'Allow: /', 'Disallow: /t/*/checkout', 'Disallow: /t/*/pedido/', 'Disallow: /api/', 'Disallow: /_sf/', 'Disallow: /_lp/', `Sitemap: ${site}/sitemap.xml`, ''].join('\n');
 });

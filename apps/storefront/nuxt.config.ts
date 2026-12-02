@@ -59,6 +59,11 @@ export default defineNuxtConfig({
        * mensajes: lista separada por comas (NUXT_PUBLIC_PANEL_ORIGINS). Vacío = el propio origen.
        */
       panelOrigins: '',
+      /**
+       * Tienda pública que enlaza el botón "Ver una tienda de ejemplo" de la página promocional
+       * (NUXT_PUBLIC_DEMO_STORE_SLUG). Vacío o inexistente = el botón lleva a "Cómo funciona".
+       */
+      demoStoreSlug: '',
     },
   },
 
@@ -86,6 +91,10 @@ export default defineNuxtConfig({
     // debe verse al recargar → el navegador siempre revalida (los assets /_nuxt conservan su caché).
     '/t/**': { headers: { 'cache-control': 'no-cache' } },
     '/': { headers: { 'cache-control': 'no-cache' } },
+    '/terminos': { headers: { 'cache-control': 'no-cache' } },
+    '/privacidad': { headers: { 'cache-control': 'no-cache' } },
+    // Capturas de la página promocional (nombres sin hash: caché de una semana con revalidación).
+    '/landing/**': { headers: { 'cache-control': 'public, max-age=604800, stale-while-revalidate=86400' } },
     '/p/**': { headers: { 'cache-control': 'no-cache' } },
     '/c/**': { headers: { 'cache-control': 'no-cache' } },
     '/buscar': { headers: { 'cache-control': 'no-cache' } },

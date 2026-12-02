@@ -132,7 +132,8 @@ services:
       NUXT_PUBLIC_API_URL: /api
       NUXT_PUBLIC_ASSETS_ORIGIN: http://localhost:9000
       NUXT_PUBLIC_SITE_URL: http://localhost:8088
-      NUXT_PUBLIC_MAIN_HOSTS: localhost,127.0.0.1
+      NUXT_PUBLIC_MAIN_HOSTS: localhost,127.0.0.1,vendeya.localhost
+      NUXT_PUBLIC_DEMO_STORE_SLUG: moda-andina
       NUXT_PUBLIC_PANEL_ORIGINS: http://localhost:8088,http://127.0.0.1:8088,http://localhost:5173
       NUXT_PROXY_API: "false"
     depends_on: [api]
