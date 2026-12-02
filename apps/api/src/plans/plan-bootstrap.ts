@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { TAX_FORM_DEFAULTS, TAX_YEAR_DEFAULTS } from '@vendeya/shared';
+import { MUNICIPAL_TAX_DEFAULTS, TAX_FORM_DEFAULTS, TAX_FORM_DEFAULTS_B, TAX_NATIONAL_DEFAULTS, TAX_YEAR_DEFAULTS } from '@vendeya/shared';
 import { DEFAULT_PLATFORM_SETTINGS, FISCAL_YEAR_DEFAULTS, PLAN_DEFAULTS } from './plan-defaults';
 
 /** Crea/actualiza planes y configuración de plataforma (idempotente). Solo con cliente de sistema. */
@@ -19,6 +19,7 @@ export async function bootstrapPlans(sys: PrismaClient, opts: { overwrite?: bool
   }
   // Impuestos (fase 3): calendario, umbrales y formularios. Solo se crean si faltan (la plataforma los edita).
   await seedTaxParams(sys);
+  await seedTaxParamsB(sys);
 }
 
 /** Siembra TaxYearParams y TaxFormDefinition desde shared (idempotente: nunca pisa lo que ya existe). */
@@ -30,11 +31,26 @@ export async function seedTaxParams(sys: PrismaClient) {
       update: {},
     });
   }
-  for (const f of TAX_FORM_DEFAULTS) {
+  for (const f of [...TAX_FORM_DEFAULTS, ...TAX_FORM_DEFAULTS_B]) {
     await sys.taxFormDefinition.upsert({
       where: { form_version: { form: f.form, version: f.version } },
       create: { form: f.form, version: f.version, validFrom: f.validFrom, name: f.name, rounding: f.rounding, casillas: f.casillas as never, source: f.source, verified: f.verified, notes: f.notes ?? null },
       update: {},
     });
+  }
+}
+
+/**
+ * Impuestos parte B: ciudades (ICA/ReteICA) por año y parámetros nacionales (bolsas, INC, SIMPLE). Solo se crean si
+ * faltan; nunca pisan lo que la plataforma editó.
+ */
+export async function seedTaxParamsB(sys: PrismaClient) {
+  for (const c of MUNICIPAL_TAX_DEFAULTS) {
+    const { cityCode, year, name, calendar, source, verified, notes, ...rest } = c;
+    await sys.municipalTaxParams.upsert({ where: { cityCode_year: { cityCode, year } }, create: { cityCode, year, name, config: rest as never, calendar: calendar as never, source, verified, notes: notes ?? null }, update: {} });
+  }
+  for (const n of TAX_NATIONAL_DEFAULTS) {
+    const { year, calendar, source, verified, notes, ...rest } = n;
+    await sys.taxNationalParams.upsert({ where: { year }, create: { year, config: rest as never, calendar: calendar as never, source, verified, notes: notes ?? null }, update: {} });
   }
 }

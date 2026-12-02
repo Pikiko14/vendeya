@@ -101,6 +101,9 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '13551801', name: 'ReteICA que nos practicaron', friendlyName: 'ReteICA que te descontaron', requiresThirdParty: true },
   { code: '135520', name: 'Sobrantes en liquidación privada de impuestos', friendlyName: 'Saldos a favor en tus declaraciones' },
   { code: '13552001', name: 'Saldo a favor en declaraciones de IVA', friendlyName: 'Saldo a favor de IVA (se descuenta en la próxima declaración)' },
+  { code: '13552002', name: 'Saldo a favor en declaraciones de ICA', friendlyName: 'Saldo a favor de ICA (se descuenta en la próxima declaración del municipio)' },
+  { code: '135595', name: 'Otros', friendlyName: 'Otros anticipos de impuestos' },
+  { code: '13559501', name: 'Anticipos del impuesto unificado SIMPLE', friendlyName: 'Anticipos que pagaste del Régimen SIMPLE' },
   { code: '1380', name: 'Deudores varios', friendlyName: 'Otros que te deben' },
   { code: '138095', name: 'Otros', friendlyName: 'Otros deudores' },
   { code: '13809501', name: 'Deudores varios', friendlyName: 'Otras personas que te deben', requiresThirdParty: true },
@@ -160,6 +163,9 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '236801', name: 'Impuesto de industria y comercio retenido', friendlyName: 'ReteICA que descontaste' },
   { code: '23680101', name: 'ReteICA practicado por pagar', friendlyName: 'ReteICA que descontaste a proveedores', requiresThirdParty: true },
   { code: '24', name: 'Impuestos, gravámenes y tasas', friendlyName: 'Impuestos por pagar' },
+  { code: '2404', name: 'De renta y complementarios', friendlyName: 'Impuesto de renta por pagar' },
+  { code: '240405', name: 'Vigencia fiscal corriente', friendlyName: 'Impuesto de renta del año' },
+  { code: '24040501', name: 'Impuesto unificado SIMPLE por pagar', friendlyName: 'Impuesto SIMPLE del año por pagar' },
   { code: '2408', name: 'Impuesto sobre las ventas por pagar', friendlyName: 'IVA por pagar' },
   { code: '240801', name: 'IVA generado', friendlyName: 'IVA que cobraste' },
   { code: '24080101', name: 'IVA generado en ventas', friendlyName: 'IVA que cobraste y debes pagar a la DIAN' },
@@ -170,9 +176,12 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '2412', name: 'De industria y comercio', friendlyName: 'ICA por pagar' },
   { code: '241205', name: 'Vigencia fiscal corriente', friendlyName: 'ICA del año' },
   { code: '24120501', name: 'Impuesto de industria y comercio', friendlyName: 'ICA por pagar al municipio' },
+  { code: '24120502', name: 'Impuesto de avisos y tableros', friendlyName: 'Avisos y tableros por pagar al municipio' },
+  { code: '24120503', name: 'Sobretasa bomberil', friendlyName: 'Sobretasa bomberil por pagar al municipio' },
   { code: '2495', name: 'Otros', friendlyName: 'Otros impuestos por pagar' },
   { code: '249505', name: 'Impuesto nacional al consumo', friendlyName: 'Impuesto al consumo (INC)' },
   { code: '24950501', name: 'Impuesto nacional al consumo (INC) por pagar', friendlyName: 'Impuesto al consumo que cobraste' },
+  { code: '24950502', name: 'Impuesto nacional al consumo de bolsas plásticas por pagar', friendlyName: 'Impuesto de las bolsas plásticas que entregaste' },
   { code: '25', name: 'Obligaciones laborales', friendlyName: 'Lo que debes a tus empleados' },
   { code: '2505', name: 'Salarios por pagar', friendlyName: 'Sueldos por pagar' },
   { code: '250505', name: 'Salarios por pagar', friendlyName: 'Sueldos por pagar' },
@@ -237,6 +246,11 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '5110', name: 'Honorarios', friendlyName: 'Honorarios' },
   { code: '511095', name: 'Otros', friendlyName: 'Honorarios de profesionales' },
   { code: '51109501', name: 'Honorarios', friendlyName: 'Contador, abogado y otros profesionales', requiresThirdParty: true },
+  { code: '5115', name: 'Impuestos', friendlyName: 'Impuestos del negocio' },
+  { code: '511505', name: 'Industria y comercio', friendlyName: 'Industria y comercio (ICA)' },
+  { code: '51150501', name: 'Impuesto de industria y comercio', friendlyName: 'ICA del municipio' },
+  { code: '51150502', name: 'Impuesto de avisos y tableros', friendlyName: 'Avisos y tableros' },
+  { code: '51150503', name: 'Sobretasa bomberil', friendlyName: 'Sobretasa bomberil' },
   { code: '5120', name: 'Arrendamientos', friendlyName: 'Arriendo' },
   { code: '512010', name: 'Construcciones y edificaciones', friendlyName: 'Arriendo del local' },
   { code: '51201001', name: 'Arrendamiento de local', friendlyName: 'Arriendo del local', requiresThirdParty: true },
@@ -281,6 +295,10 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '531595', name: 'Otros', friendlyName: 'Faltantes y mermas' },
   { code: '53159501', name: 'Faltantes de caja', friendlyName: 'Dinero que faltó en la caja' },
   { code: '53159502', name: 'Mermas y pérdidas de inventario', friendlyName: 'Mercancía dañada, vencida o perdida' },
+  { code: '54', name: 'Impuesto de renta y complementarios', friendlyName: 'Impuesto de renta' },
+  { code: '5405', name: 'Impuesto de renta y complementarios', friendlyName: 'Impuesto de renta' },
+  { code: '540505', name: 'Impuesto de renta y complementarios', friendlyName: 'Impuesto de renta del año' },
+  { code: '54050501', name: 'Impuesto unificado SIMPLE', friendlyName: 'Impuesto del Régimen SIMPLE del año' },
 
   // ── Clase 6: Costos de ventas ──
   { code: '6', name: 'Costos de ventas', friendlyName: 'Lo que cuesta lo que vendiste' },
@@ -367,6 +385,7 @@ export const ACCOUNTING_EVENTS = {
       shipping: { label: 'Domicilios cobrados', help: 'Lo que cobras por envíos.', default: '41359502' },
       iva: { label: 'IVA generado', help: 'IVA que cobraste y pagas a la DIAN.', default: '24080101' },
       inc: { label: 'Impuesto al consumo (INC)', help: 'INC que cobraste (restaurantes, bares).', default: '24950501' },
+      plasticBags: { label: 'Impuesto a las bolsas plásticas', help: 'Bolsas que entregaste × tarifa del año: se separa del ingreso de la venta.', default: '24950502' },
       retefuente: { label: 'Retención en la fuente que te hicieron', help: 'Lo que el cliente descontó como anticipo de renta.', default: '13551501' },
       reteiva: { label: 'ReteIVA que te hicieron', help: 'Parte del IVA que el cliente retuvo.', default: '13551701' },
       reteica: { label: 'ReteICA que te hicieron', help: 'Anticipo de industria y comercio que retuvo el cliente.', default: '13551801' },
@@ -529,6 +548,24 @@ export const ACCOUNTING_EVENTS = {
       roundingExpense: { label: 'Ajuste al peso a tu cargo', help: 'La DIAN pide valores en miles: la diferencia del redondeo.', default: '53958101' },
     },
   },
+  LOCAL_TAXES: {
+    label: 'ICA, impuesto al consumo y SIMPLE',
+    friendly: 'Cuando presentas y pagas el ICA, el impuesto al consumo o el SIMPLE',
+    help: 'ICA: al presentar se registra el gasto (ICA, avisos y tableros, bomberil) contra las retenciones de ICA que te hicieron y el ICA por pagar. ReteICA e impuesto al consumo: al pagar se cancelan los pasivos. SIMPLE: los anticipos quedan como anticipo de impuestos y la declaración anual registra el gasto del año. Ej.: ICA a cargo $120.000 con $20.000 de ReteICA: pagas $100.000.',
+    roles: {
+      icaExpense: { label: 'Gasto de ICA', help: 'Impuesto de industria y comercio del periodo.', default: '51150501' },
+      avisosExpense: { label: 'Gasto de avisos y tableros', help: '15 % del ICA si tienes avisos a la calle.', default: '51150502' },
+      bomberilExpense: { label: 'Gasto de sobretasa bomberil', help: 'Sobretasa sobre el ICA (según la ciudad).', default: '51150503' },
+      icaPayable: { label: 'ICA por pagar', help: 'Lo que quedó por pagar al municipio.', default: '24120501' },
+      icaFavor: { label: 'Saldo a favor de ICA', help: 'Si las retenciones superan el impuesto.', default: '13552002' },
+      reteIcaSuffered: { label: 'ReteICA que te hicieron', help: 'Se descuenta en la declaración de ICA.', default: '13551801' },
+      incPayable: { label: 'Impuesto al consumo por pagar', help: 'INC que cobraste (restaurantes y bares).', default: '24950501' },
+      bagsPayable: { label: 'Impuesto de bolsas por pagar', help: 'Bolsas plásticas entregadas.', default: '24950502' },
+      simpleAdvance: { label: 'Anticipos del SIMPLE', help: 'Recibos bimestrales del SIMPLE (formulario 2593).', default: '13559501' },
+      simpleExpense: { label: 'Gasto del impuesto SIMPLE', help: 'Impuesto SIMPLE del año (declaración anual).', default: '54050501' },
+      simplePayable: { label: 'SIMPLE por pagar', help: 'Saldo de la declaración anual del SIMPLE.', default: '24040501' },
+    },
+  },
 } as const satisfies Record<string, EventDef>;
 export type AccountingEvent = keyof typeof ACCOUNTING_EVENTS;
 export const ACCOUNTING_EVENT_KEYS = Object.keys(ACCOUNTING_EVENTS) as [AccountingEvent, ...AccountingEvent[]];
@@ -619,7 +656,7 @@ export const CASH_SHORTAGE_TREATMENTS = {
 export type CashShortageTreatment = keyof typeof CASH_SHORTAGE_TREATMENTS;
 
 /** Versión de las cuentas y reglas por defecto (sube cuando cambian; los comercios existentes se actualizan una vez). */
-export const ACCOUNTING_DEFAULTS_VERSION = 4;
+export const ACCOUNTING_DEFAULTS_VERSION = 5;
 
 /**
  * Cuentas por defecto que cambiaron en cada versión: si la regla base del comercio sigue en la cuenta

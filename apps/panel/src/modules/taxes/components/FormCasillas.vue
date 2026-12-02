@@ -19,6 +19,11 @@ const id = useId();
 const sections = computed(() => casillaSections(props.form, showAll.value || store.accountantMode));
 const keys = computed(() => new Set(KEY_CASILLAS[props.form.form] ?? []));
 const total = computed(() => props.form.casillas.length);
+/** Formularios municipales: diseño genérico (no es el oficial de la ciudad). */
+const municipal = computed(() => props.form.form === 'ICA' || props.form.form === 'RETEICA');
+const title = computed(() => (props.form.form === 'ICA' ? 'Borrador de la declaración de ICA' : props.form.form === 'RETEICA' ? 'Borrador de la declaración de ReteICA' : `Borrador del formulario ${props.form.form}`));
+/** Parte B: el aviso «por validar» se muestra siempre (no solo en Modo contador). */
+const alwaysFlag = computed(() => props.form.verified === false && !['300', '350'].includes(props.form.form));
 </script>
 
 <template>
@@ -26,16 +31,22 @@ const total = computed(() => props.form.casillas.length);
     <template #header>
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">
-          <h2 class="text-base font-semibold">Borrador del formulario {{ form.form }}</h2>
+          <h2 class="text-base font-semibold">{{ title }}</h2>
           <p class="text-sm text-fg-muted">
-            {{ store.accountantMode ? `${form.name ?? `Formulario ${form.form}`} · versión ${form.version}` : 'Así quedaría cada casilla. Tu contador la revisa y la copia en el portal de la DIAN.' }}
+            <template v-if="store.accountantMode">{{ form.name ?? `Formulario ${form.form}` }}<template v-if="form.version"> · versión {{ form.version }}</template></template>
+            <template v-else-if="municipal">Así quedaría cada valor. Tu contador lo revisa y lo pasa al formulario oficial de la ciudad.</template>
+            <template v-else>Así quedaría cada casilla. Tu contador la revisa y la copia en el portal de la DIAN.</template>
             <span v-if="form.rounding && form.rounding > 1"> Valores redondeados a miles, como los pide la DIAN.</span>
           </p>
         </div>
         <Switch v-if="!store.accountantMode" :id="`${id}-all`" v-model="showAll" label="Ver todas las casillas" />
       </div>
     </template>
-    <p v-if="store.accountantMode && (form.source || form.verified === false)" class="mb-3 text-xs text-fg-muted">
+    <p v-if="alwaysFlag || form.note" class="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-warning/5 p-2 text-xs text-fg-muted" data-testid="form-unverified">
+      <Badge v-if="form.verified === false" variant="warning">{{ municipal ? 'Diseño genérico · por validar con tu contador' : 'Por validar con tu contador' }}</Badge>
+      <span v-if="form.note">{{ form.note }}</span>
+    </p>
+    <p v-if="store.accountantMode && !alwaysFlag && (form.source || form.verified === false)" class="mb-3 text-xs text-fg-muted">
       <span v-if="form.source">Fuente: {{ form.source }}. </span>
       <Badge v-if="form.verified === false" variant="warning">Formulario por validar</Badge>
     </p>

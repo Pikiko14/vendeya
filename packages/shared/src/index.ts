@@ -15,3 +15,5 @@ export * from './purchases';
 export * from './einvoice-reception';
 export * from './taxes';
 export * from './tax-defaults';
+export * from './taxes-local';
+export * from './tax-defaults-b';

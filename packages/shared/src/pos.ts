@@ -189,6 +189,11 @@ export const posSaleSchema = z
     /** Aprobación de supervisor (token firmado por el API) para descuentos sobre el umbral. */
     supervisorApproval: z.string().max(600).optional(),
     offline: z.boolean().default(false),
+    /**
+     * Bolsas plásticas entregadas en la venta (impuesto nacional al consumo de bolsas, art. 512-15 E.T.). Opcional:
+     * el impuesto (bolsas × tarifa del año) se separa del ingreso al contabilizar; no cambia el total cobrado.
+     */
+    plasticBags: z.number().int().min(0).max(500).optional(),
   })
   .strict();
 export type PosSaleInput = z.infer<typeof posSaleSchema>;

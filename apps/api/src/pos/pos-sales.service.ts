@@ -32,6 +32,7 @@ import { PosSessionsService } from './pos-sessions.service';
 import { PosSupervisorService, type VerifiedApproval } from './pos-supervisor.service';
 import { bogota, isSupervisorRole, posConflict, voidSchema } from './pos.schemas';
 import { PosService } from './pos.service';
+import { plasticBagTaxFor } from '../taxes/plastic-bags';
 
 /** Línea guardada en la venta (instantánea para la tirilla y reimpresiones). Pesos. */
 export type SaleLineSnapshot = {
@@ -203,6 +204,9 @@ export class PosSalesService {
       }
     }
 
+    // ── Bolsas plásticas (opcional): el impuesto se separa del ingreso al contabilizar; el total no cambia ──
+    const bagInfo = await plasticBagTaxFor(this.prisma.system, dto.plasticBags, saleAt, totals.total);
+
     // ── Pagos (mixtos y cambio) ──
     let settle;
     try {
@@ -311,6 +315,8 @@ export class PosSalesService {
               discountTotal,
               total: totals.total,
               paidTotal: totals.total,
+              plasticBags: bagInfo.bags,
+              plasticBagTax: bagInfo.tax,
               paymentMethod: mainMethod,
               paymentStatus: 'PAID',
               notes: `Venta POS ${dto.provisionalNumber}`,
@@ -406,6 +412,7 @@ export class PosSalesService {
               globalDiscount: totals.globalDiscount,
               total: totals.total,
               taxTotal,
+              plasticBags: bagInfo.bags,
               payments: dto.payments as never,
               byMethod: settle.byMethod as never,
               cashIn: settle.cashIn,
@@ -460,6 +467,7 @@ export class PosSalesService {
       orderNumber: order?.number ?? null,
       status: sale.status,
       total: sale.total,
+      plasticBags: sale.plasticBags,
       change: sale.change,
       warnings: sale.warnings,
       document: doc ? { id: doc.id, type: doc.type, status: doc.status, fullNumber: doc.fullNumber, cufe: doc.cufe, qrData: doc.qrData } : null,

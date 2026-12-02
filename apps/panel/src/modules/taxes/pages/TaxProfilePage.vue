@@ -19,6 +19,8 @@ import Textarea from '@/components/ui/Textarea.vue';
 import HelpTip from '@/modules/accounting/components/HelpTip.vue';
 import { toast } from '@/stores/toast';
 import { friendlyError, PERSON_TYPES, periodicityLabel, SOURCE_LABELS, taxesApi, type PersonType, type ProfileInput, type TaxProfile } from '../api';
+import EstablishmentsCard from '../components/EstablishmentsCard.vue';
+import TaxProfileBCard from '../components/TaxProfileBCard.vue';
 import { useTaxesStore } from '../store';
 
 /**
@@ -160,7 +162,7 @@ void load();
 
 <template>
   <div>
-    <PageHeader :title="store.term('Tus datos tributarios', 'Perfil tributario')" description="Con estos datos calculamos tus fechas de vencimiento y armamos los borradores de tus declaraciones." />
+    <PageHeader :title="store.term('Tus datos tributarios', 'Perfil tributario')" description="Con estos datos calculamos tus fechas de vencimiento y armamos los borradores de tus declaraciones: IVA, retenciones, ICA de cada ciudad, impuesto al consumo, bolsas y Régimen SIMPLE." />
 
     <div v-if="loading" class="space-y-3"><Skeleton class="h-64" /><Skeleton class="h-48" /></div>
     <EmptyState v-else-if="error" :icon="AlertTriangle" title="No pudimos cargar tus datos" :description="error"><Button @click="load">Reintentar</Button></EmptyState>
@@ -271,6 +273,9 @@ void load();
         </form>
       </Card>
       <Alert v-else variant="info" title="No declaras IVA">Tu negocio no está marcado como responsable de IVA, así que no tienes que presentar el formulario 300.</Alert>
+
+      <TaxProfileBCard />
+      <EstablishmentsCard />
     </div>
   </div>
 </template>

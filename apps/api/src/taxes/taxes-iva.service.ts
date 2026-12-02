@@ -125,7 +125,8 @@ export class TaxIvaService {
   }
 
   async liquidation(key: string, opts: { reteIvaPeriods?: string[]; depth?: number } = {}) {
-    const p = periodOrFail(key, ['BIMESTER', 'QUADRIMESTER']);
+    // Anual (`AAAA`): responsables de IVA del Régimen SIMPLE (art. 915 E.T.).
+    const p = periodOrFail(key, ['BIMESTER', 'QUADRIMESTER', 'YEAR']);
     const profile = await this.profile.resolved();
     const r = periodDates(p);
     const today = bogotaDay(new Date());
@@ -214,7 +215,7 @@ export class TaxIvaService {
       complete: generatedDiff === 0 && deductibleDiff === 0 && !gaps.pendingPostings && !gaps.unpostedSalesDocuments && !gaps.unpostedPurchases && !docDifferences.length,
       messages,
     };
-    const declaration = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation: 'IVA', period: p.key } });
+    const declaration = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation: 'IVA', period: p.key, jurisdiction: '' } });
     const due = await this.params.dueDate('IVA', p.key, profile);
     const ended = taxPeriodEnded(p.key, today);
     const settlement: IvaSettlementData = {
@@ -236,9 +237,9 @@ export class TaxIvaService {
       label: p.label,
       from: p.from,
       to: p.to,
-      periodicity: p.kind === 'BIMESTER' ? ('BIMESTRAL' as const) : ('CUATRIMESTRAL' as const),
-      periodicityLabel: IVA_PERIODICITIES[p.kind === 'BIMESTER' ? 'BIMESTRAL' : 'CUATRIMESTRAL'].friendly,
-      matchesProfile: !profile.periodicity || IVA_PERIODICITIES[profile.periodicity].prefix === p.code[0],
+      periodicity: p.kind === 'BIMESTER' ? ('BIMESTRAL' as const) : p.kind === 'YEAR' ? ('ANUAL' as const) : ('CUATRIMESTRAL' as const),
+      periodicityLabel: p.kind === 'YEAR' ? 'Una vez al año (Régimen SIMPLE)' : IVA_PERIODICITIES[p.kind === 'BIMESTER' ? 'BIMESTRAL' : 'CUATRIMESTRAL'].friendly,
+      matchesProfile: p.kind === 'YEAR' || !profile.periodicity || IVA_PERIODICITIES[profile.periodicity].prefix === p.code[0],
       ended,
       estimated: !ended,
       estimatedNote: ended ? null : TAX_MESSAGES.PERIOD_NOT_ENDED,

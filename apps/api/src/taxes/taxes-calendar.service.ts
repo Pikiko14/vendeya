@@ -26,6 +26,7 @@ import { PlansService } from '../plans/plans.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { WorkerExtension } from '../worker/worker-extensions';
 import { TaxIvaService } from './taxes-iva.service';
+import { obligationLink, obligationPhrase, TaxObligationsBService } from './taxes-obligations-b.service';
 import { TaxParamsService } from './taxes-params.service';
 import { TaxProfileService, type ResolvedTaxProfile } from './taxes-profile.service';
 import { TaxWithholdingService } from './taxes-withholding.service';
@@ -37,8 +38,14 @@ export type Obligation = {
   form: string;
   period: string;
   periodLabel: string;
+  /** Municipio (código DANE) de ICA y ReteICA; null en las nacionales. */
+  jurisdiction?: string | null;
+  jurisdictionName?: string | null;
   dueDate: string | null;
   dueDateVerified: boolean;
+  /** No hay fecha cargada para ese periodo (ciudad o año sin calendario). */
+  calendarMissing?: boolean;
+  calendarMessage?: string | null;
   daysLeft: number | null;
   dueText: string | null;
   ended: boolean;
@@ -68,6 +75,7 @@ export class TaxCalendarService implements OnModuleInit {
     private readonly mail: MailService,
     private readonly plans: PlansService,
     private readonly hooks: AccountingSummaryHooks,
+    private readonly b: TaxObligationsBService,
   ) {}
 
   onModuleInit() {
@@ -94,10 +102,14 @@ export class TaxCalendarService implements OnModuleInit {
   async obligations(year: number, profileIn?: ResolvedTaxProfile, today = bogotaDay(new Date())): Promise<Obligation[]> {
     const profile = profileIn ?? (await this.profile.resolved());
     const keys: Array<{ obligation: TaxObligation; period: string }> = [];
-    if (profile.responsableIva && profile.periodicity) for (const k of taxPeriodsOfYear('IVA', year, profile.periodicity)) keys.push({ obligation: 'IVA', period: k });
-    if (profile.withholdingAgent || profile.reteIvaAgent) for (const k of taxPeriodsOfYear('RETENCION', year)) keys.push({ obligation: 'RETENCION', period: k });
-    if (!keys.length) return [];
-    const [decls, activity] = await Promise.all([this.prisma.db.taxDeclaration.findMany({ where: { period: { startsWith: `${year}-` } } }), this.activity(`${year}-01-01`, `${year + 1}-01-01`)]);
+    // Régimen SIMPLE: IVA una vez al año (art. 915 E.T.) y sin retención en la fuente (art. 911 E.T.).
+    const isSimple = (await this.prisma.db.taxProfile.findFirst({ select: { taxRegime: true } }))?.taxRegime === 'SIMPLE';
+    if (profile.responsableIva && isSimple) keys.push({ obligation: 'IVA', period: String(year) });
+    else if (profile.responsableIva && profile.periodicity) for (const k of taxPeriodsOfYear('IVA', year, profile.periodicity)) keys.push({ obligation: 'IVA', period: k });
+    if ((profile.withholdingAgent || profile.reteIvaAgent) && !isSimple) for (const k of taxPeriodsOfYear('RETENCION', year)) keys.push({ obligation: 'RETENCION', period: k });
+    const partB = await this.b.list(year, profile, today);
+    if (!keys.length) return partB.sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'));
+    const [decls, activity] = await Promise.all([this.prisma.db.taxDeclaration.findMany({ where: { obligation: { in: ['IVA', 'RETENCION'] }, OR: [{ period: { startsWith: `${year}-` } }, { period: String(year) }] } }), this.activity(`${year}-01-01`, `${year + 1}-01-01`)]);
     const out: Obligation[] = [];
     for (const k of keys) {
       const p = parseTaxPeriod(k.period)!;
@@ -121,16 +133,17 @@ export class TaxCalendarService implements OnModuleInit {
         status: (d?.status as Obligation['status']) ?? 'PENDING',
         amountDue: d && d.status !== 'PENDING' ? d.amountDue : null,
         declarationId: d?.id ?? null,
-        link: `/impuestos/${k.obligation === 'IVA' ? 'iva' : 'retenciones'}/${k.period}`,
+        link: obligationLink(k.obligation, k.period),
       });
     }
-    return out.sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'));
+    return [...out, ...partB].sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'));
   }
 
   async calendar(yearParam?: string) {
     const year = /^\d{4}$/.test(yearParam ?? '') ? Number(yearParam) : Number(bogotaDay(new Date()).slice(0, 4));
     const profile = await this.profile.resolved();
     const cfg = await this.params.yearConfig(year);
+    const obligations = await this.obligations(year, profile);
     return {
       year,
       nit: profile.nit,
@@ -139,7 +152,9 @@ export class TaxCalendarService implements OnModuleInit {
       calendarSource: cfg?.source ?? null,
       calendarVerified: cfg?.verified ?? false,
       message: !profile.nit ? TAX_MESSAGES.PROFILE_REQUIRED : !cfg?.calendar.length ? TAX_MESSAGES.CALENDAR_MISSING : null,
-      obligations: await this.obligations(year, profile),
+      obligations,
+      /** Obligaciones sin fecha cargada (ciudad o año sin calendario): «carga el calendario». */
+      missingCalendars: [...new Map(obligations.filter((o) => o.calendarMissing).map((o) => [`${o.obligation}|${o.jurisdiction ?? ''}`, { obligation: o.obligation, jurisdiction: o.jurisdiction ?? null, jurisdictionName: o.jurisdictionName ?? null, message: o.calendarMessage ?? TAX_MESSAGES.CALENDAR_MISSING }])).values()],
     };
   }
 
@@ -152,7 +167,8 @@ export class TaxCalendarService implements OnModuleInit {
   }
 
   /** Valor estimado a pagar (borrador actual) de una obligación. */
-  async estimate(obligation: TaxObligation, period: string): Promise<number | null> {
+  async estimate(obligation: TaxObligation, period: string, jurisdiction?: string | null): Promise<number | null> {
+    if (obligation !== 'IVA' && obligation !== 'RETENCION') return this.b.estimate(obligation, period, jurisdiction);
     try {
       if (obligation === 'IVA') return (await this.iva.liquidation(period)).result.toPay;
       return (await this.withholding.liquidation(period)).result.toPay;
@@ -169,10 +185,13 @@ export class TaxCalendarService implements OnModuleInit {
     const cards: Array<Record<string, unknown>> = [];
     const setup: Array<{ kind: string; message: string; action: { label: string; to: string } }> = [];
     if (!profile.complete) setup.push({ kind: 'PROFILE', message: TAX_MESSAGES.PROFILE_REQUIRED, action: { label: 'Completar datos', to: '/impuestos/configuracion' } });
-    if (profile.responsableIva && !profile.periodicityConfirmed) setup.push({ kind: 'PERIODICITY', message: TAX_MESSAGES.PERIODICITY_REQUIRED, action: { label: 'Confirmar periodicidad', to: '/impuestos/configuracion' } });
+    const isSimple = (await this.prisma.db.taxProfile.findFirst({ select: { taxRegime: true } }))?.taxRegime === 'SIMPLE';
+    if (profile.responsableIva && !profile.periodicityConfirmed && !isSimple) setup.push({ kind: 'PERIODICITY', message: TAX_MESSAGES.PERIODICITY_REQUIRED, action: { label: 'Confirmar periodicidad', to: '/impuestos/configuracion' } });
+    // Pasos de la parte B (establecimientos, ciudad sin cargar, actividad, grupo SIMPLE) en una lista aparte.
+    const setupB = await this.b.setup();
     const upcoming = profile.nit ? await this.upcoming(60, profile, today) : [];
-    if (profile.responsableIva && profile.periodicity) {
-      const current = taxPeriodFor('IVA', today, profile.periodicity);
+    if (profile.responsableIva && (profile.periodicity || isSimple)) {
+      const current = isSimple ? today.slice(0, 4) : taxPeriodFor('IVA', today, profile.periodicity);
       const l = await this.iva.liquidation(current);
       const prev = upcoming.find((o) => o.obligation === 'IVA' && o.ended && o.status !== 'PAID');
       const prevL = prev ? await this.iva.liquidation(prev.period) : null;
@@ -180,7 +199,7 @@ export class TaxCalendarService implements OnModuleInit {
         if (!x) continue;
         const due = o?.dueDate ?? x.dueDate;
         const daysLeft = due ? daysBetween(today, due) : null;
-        const word = IVA_PERIODICITIES[x.periodicity].label === 'Bimestral' ? 'bimestre' : 'cuatrimestre';
+        const word = x.periodicity === 'ANUAL' ? 'año' : IVA_PERIODICITIES[x.periodicity].label === 'Bimestral' ? 'bimestre' : 'cuatrimestre';
         const amountText = x.result.toPay > 0 ? `${formatCOP(x.result.toPay)} a pagar` : x.result.saldoAFavor > 0 ? `${formatCOP(x.result.saldoAFavor)} a favor` : 'sin valor a pagar';
         cards.push({
           kind: 'IVA',
@@ -200,7 +219,7 @@ export class TaxCalendarService implements OnModuleInit {
         });
       }
     }
-    if (profile.withholdingAgent || profile.reteIvaAgent) {
+    if ((profile.withholdingAgent || profile.reteIvaAgent) && !isSimple) {
       const month = today.slice(0, 7);
       const prevMonth = parseTaxPeriod(month)!.index === 1 ? `${Number(month.slice(0, 4)) - 1}-12` : `${month.slice(0, 4)}-${String(Number(month.slice(5, 7)) - 1).padStart(2, '0')}`;
       for (const key of [prevMonth, month]) {
@@ -226,6 +245,7 @@ export class TaxCalendarService implements OnModuleInit {
         });
       }
     }
+    if (profile.nit) cards.push(...(await this.b.cards(profile, today, upcoming)));
     const suffered = await this.withholding.suffered(today.slice(0, 4));
     cards.push({ kind: 'SUFFERED', title: 'Retenciones que te hicieron este año', text: `${formatCOP(suffered.totals.total)} a tu favor (anticipo de impuestos)`, amount: suffered.totals.total, totals: suffered.totals, link: `/impuestos/retenciones-sufridas?periodo=${today.slice(0, 4)}` });
     const alerts = await this.prisma.db.taxDeadlineAlert.findMany({ orderBy: { createdAt: 'desc' }, take: 10 });
@@ -235,10 +255,12 @@ export class TaxCalendarService implements OnModuleInit {
       disclaimerShort: TAX_DISCLAIMER_SHORT,
       profile: { nit: profile.nit, dv: profile.dv, name: profile.name, personType: profile.personType, responsableIva: profile.responsableIva, withholdingAgent: profile.withholdingAgent, reteIvaAgent: profile.reteIvaAgent, granContribuyente: profile.granContribuyente, periodicity: profile.periodicity, periodicityConfirmed: profile.periodicityConfirmed, complete: profile.complete },
       setup,
+      setupB,
       cards,
       upcoming: upcoming.filter((o) => o.status !== 'PAID').slice(0, 8),
-      declarations: declarations.map((d) => ({ id: d.id, obligation: d.obligation, period: d.period, periodLabel: parseTaxPeriod(d.period)?.label ?? d.period, status: d.status, amountDue: d.amountDue, saldoAFavor: d.saldoAFavor, formNumber: d.formNumber, filedAt: dbDay(d.filedAt), paidAt: dbDay(d.paidAt), link: `/impuestos/${d.obligation === 'IVA' ? 'iva' : 'retenciones'}/${d.period}` })),
-      alerts: alerts.map((a) => ({ id: a.id, obligation: a.obligation, period: a.period, threshold: a.threshold, dueDate: dbDay(a.dueDate), daysLeft: a.daysLeft, estimatedAmount: a.estimatedAmount, message: a.message, createdAt: a.createdAt })),
+      declarations: declarations.map((d) => ({ id: d.id, obligation: d.obligation, period: d.period, periodLabel: parseTaxPeriod(d.period)?.label ?? d.period, jurisdiction: d.jurisdiction || null, status: d.status, amountDue: d.amountDue, saldoAFavor: d.saldoAFavor, formNumber: d.formNumber, filedAt: dbDay(d.filedAt), paidAt: dbDay(d.paidAt), link: obligationLink(d.obligation as TaxObligation, d.period, d.jurisdiction) })),
+      alerts: alerts.map((a) => ({ id: a.id, obligation: a.obligation, period: a.period, jurisdiction: a.jurisdiction || null, threshold: a.threshold, dueDate: dbDay(a.dueDate), daysLeft: a.daysLeft, estimatedAmount: a.estimatedAmount, message: a.message, createdAt: a.createdAt })),
+      regime: isSimple ? 'SIMPLE' : 'ORDINARIO',
     };
   }
 
@@ -255,10 +277,11 @@ export class TaxCalendarService implements OnModuleInit {
     const cfg = await this.params.yearConfig(Number(bogotaDay(new Date()).slice(0, 4)));
     const horizon = Math.max(...(cfg?.alertDays ?? [10]));
     const list = (await this.upcoming(horizon, profile)).filter((o) => o.status !== 'PAID' && o.ended);
-    const alerts = list.length ? await this.prisma.db.taxDeadlineAlert.findMany({ where: { OR: list.map((o) => ({ obligation: o.obligation, period: o.period })) }, orderBy: { createdAt: 'desc' } }) : [];
+    const alerts = list.length ? await this.prisma.db.taxDeadlineAlert.findMany({ where: { OR: list.map((o) => ({ obligation: o.obligation, period: o.period, jurisdiction: o.jurisdiction ?? '' })) }, orderBy: { createdAt: 'desc' } }) : [];
     return list.map((o) => {
-      const est = alerts.find((a) => a.obligation === o.obligation && a.period === o.period)?.estimatedAmount;
-      const what = o.obligation === 'IVA' ? `Tu declaración de IVA de ${o.periodLabel}` : `Tu declaración de retenciones de ${o.periodLabel}`;
+      const est = alerts.find((a) => a.obligation === o.obligation && a.period === o.period && a.jurisdiction === (o.jurisdiction ?? ''))?.estimatedAmount;
+      const phrase = obligationPhrase(o);
+      const what = phrase.charAt(0).toUpperCase() === 'L' ? `Tu ${phrase.replace(/^la /, '')}` : `Tu ${phrase.replace(/^el /, '')}`;
       return { kind: 'TAX_DEADLINE', message: `${what} ${o.dueText}${est ? ` (estimado ${formatCOP(est)} a pagar)` : ''}${o.status === 'FILED' ? ': ya la presentaste, falta registrar el pago' : ''}.`, action: { label: 'Ir a impuestos', to: '/impuestos' } };
     });
   }
@@ -286,17 +309,18 @@ export class TaxCalendarService implements OnModuleInit {
       for (const o of list) {
         const threshold = alertThresholdFor(o.daysLeft!, thresholds);
         if (threshold === null || !o.dueDate) continue;
-        const estimated = o.status === 'FILED' ? o.amountDue : await this.estimate(o.obligation, o.period);
-        const what = o.obligation === 'IVA' ? `la declaración de IVA de ${o.periodLabel}` : `la declaración de retenciones de ${o.periodLabel}`;
+        const estimated = o.status === 'FILED' ? o.amountDue : await this.estimate(o.obligation, o.period, o.jurisdiction);
+        const what = obligationPhrase(o);
         const message = `${o.status === 'FILED' ? `Falta pagar ${what}` : `Presenta y paga ${what}`}: ${o.dueText} (${o.dueDate}).${estimated ? ` Valor estimado: ${formatCOP(estimated)}.` : ''}`;
+        const jurisdiction = o.jurisdiction ?? '';
         const created = await this.prisma.db.taxDeadlineAlert.createMany({
-          data: [{ obligation: o.obligation, period: o.period, threshold, dueDate: toDbDate(o.dueDate), daysLeft: o.daysLeft!, estimatedAmount: estimated, message } as never],
+          data: [{ obligation: o.obligation, period: o.period, jurisdiction, threshold, dueDate: toDbDate(o.dueDate), daysLeft: o.daysLeft!, estimatedAmount: estimated, message } as never],
           skipDuplicates: true,
         });
         if (!created.count) continue;
         const to = await this.recipients(merchantId, profile.notifyEmails);
         for (const email of to) await this.mail.send(email, `Impuestos: ${what} ${o.dueText}`, `${message}\n${TAX_DISCLAIMER_SHORT}`, `${env().PANEL_URL}/impuestos`, 'Ver mis impuestos');
-        await this.prisma.db.taxDeadlineAlert.updateMany({ where: { obligation: o.obligation, period: o.period, threshold }, data: { emailedTo: to } });
+        await this.prisma.db.taxDeadlineAlert.updateMany({ where: { obligation: o.obligation, period: o.period, jurisdiction, threshold }, data: { emailedTo: to } });
         sent++;
       }
       return { sent };

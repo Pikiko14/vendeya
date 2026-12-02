@@ -16,6 +16,7 @@ import { EInvoicingService } from '../einvoicing/einvoicing.service';
 import { ModuleRef } from '@nestjs/core';
 import { CreateOrderDto, DeliveryDto, OrderItemDto, OrderQueryDto } from './orders.dto';
 import { OrderPricingService, Quote } from './order-pricing.service';
+import { plasticBagTaxFor } from '../taxes/plastic-bags';
 
 export const CONSENT_TEXT = {
   ORDER_DATA:
@@ -39,6 +40,8 @@ export type CreateOrderInput = {
   confirmNow?: boolean;
   availabilityChannel: 'CATALOG' | 'BOT' | 'B2B';
   maxPendingPerPhone?: number;
+  /** Bolsas plásticas entregadas (opcional; impuesto al consumo de bolsas, separado del ingreso al contabilizar). */
+  plasticBags?: number;
 };
 
 const ORDER_INCLUDE = {
@@ -114,6 +117,7 @@ export class OrdersService {
     if (!quote.locationId) throw new ConflictException({ message: 'No hay una sede disponible para tu pedido', code: 'ORDER_NOT_AVAILABLE' });
     const minutes = await this.reservationMinutes();
     const expiresAt = new Date(Date.now() + minutes * 60_000);
+    const bagInfo = await plasticBagTaxFor(this.prisma.system, input.plasticBags, new Date(), quote.total - quote.deliveryCost);
 
     const order = await this.prisma.tx(async (tx) => {
       let customerId = input.customerId ?? null;
@@ -159,6 +163,8 @@ export class OrdersService {
           subtotal: quote.subtotal,
           taxTotal: quote.taxTotal,
           total: quote.total,
+          plasticBags: bagInfo.bags,
+          plasticBagTax: bagInfo.tax,
           paymentMethod: input.paymentMethod ?? null,
           priceListId,
           notes: input.notes,

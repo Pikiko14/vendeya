@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatDateTime, ROLE_LABELS } from '@vendeya/shared';
-import { Bug, Database, LogOut, Monitor, Moon, RefreshCw, Sun } from 'lucide-vue-next';
+import { Bug, Database, LogOut, Monitor, Moon, RefreshCw, ShoppingBag, Sun } from 'lucide-vue-next';
 import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { isOnline, network, setSimulatedOffline } from '@/lib/network';
@@ -92,6 +92,18 @@ async function logout() {
           <component :is="t.i" class="h-4 w-4" /> {{ t.l }}
         </button>
       </div>
+    </section>
+
+    <!-- Bolsas plásticas: mientras el catálogo del POS no informe si el comercio tiene el impuesto activado. -->
+    <section v-if="auth.isPosUser && pos.bagsFlagFromServer === null" class="card p-4" data-testid="settings-bags">
+      <h2 class="mb-2 flex items-center gap-2 font-semibold"><ShoppingBag class="h-5 w-5" /> Punto de venta</h2>
+      <label class="flex min-h-12 items-center justify-between gap-3">
+        <span>
+          Contador de bolsas plásticas
+          <span class="block text-xs text-fg-muted">Actívalo si el negocio cobra el impuesto a las bolsas (Impuestos → Configuración en el panel).</span>
+        </span>
+        <input type="checkbox" aria-label="Contador de bolsas plásticas" class="h-6 w-6 accent-[rgb(var(--primary))]" :checked="pos.bagsDevicePref" @change="pos.setBagsDevicePref(($event.target as HTMLInputElement).checked)" />
+      </label>
     </section>
 
     <section v-if="network.debugEnabled" class="card p-4">

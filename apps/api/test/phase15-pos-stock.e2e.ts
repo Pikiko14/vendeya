@@ -73,6 +73,8 @@ describe('POS — control de stock', () => {
     // El catálogo del POS marca bajo pedido y expone el permiso de sobreventa.
     expect(cat.products.find((x: { variantId: string }) => x.variantId === vOnDemand).onDemand).toBe(true);
     expect(cat.settings.allowOversell).toBe(false);
+    // Bolsas plásticas: apagado por defecto (el contador de la caja no aparece).
+    expect(cat.settings.plasticBagsEnabled).toBe(false);
     expect(await available(vBox)).toBe(6);
   });
 

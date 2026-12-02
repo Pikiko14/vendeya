@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { TaxDeclaration } from '@prisma/client';
-import { DECLARATION_STATUSES, fileDeclarationSchema, IVA_PERIODICITIES, parseTaxPeriod, payDeclarationSchema, TAX_MESSAGES, TAX_OBLIGATIONS, type TaxObligation } from '@vendeya/shared';
+import { DECLARATION_STATUSES, fileDeclarationSchema, IVA_PERIODICITIES, parseTaxPeriod, payDeclarationSchema, TAX_B_MESSAGES, TAX_MESSAGES, TAX_OBLIGATION_KEYS, TAX_OBLIGATIONS, type TaxObligation, type TaxPeriod } from '@vendeya/shared';
 import { randomUUID } from 'node:crypto';
 import { AccountingPostingService } from '../accounting/accounting-posting.service';
 import type { RetentionPaymentData } from '../accounting/accounting-taxes.plans';
@@ -10,18 +10,27 @@ import { ctx, requireMerchantId } from '../common/context';
 import { PrismaService } from '../prisma/prisma.service';
 import { detectType, processImage } from '../storage/images';
 import { StorageService } from '../storage/storage.service';
+import { TaxIncService } from './taxes-inc.service';
 import { TaxIvaService } from './taxes-iva.service';
+import { TaxLocalService } from './taxes-local.service';
+import { obligationLink } from './taxes-obligations-b.service';
 import { TaxParamsService } from './taxes-params.service';
 import { TaxProfileService } from './taxes-profile.service';
+import { TaxSimpleService } from './taxes-simple.service';
 import { TaxWithholdingService } from './taxes-withholding.service';
 import { dbDay, periodOrFail, taxBad, taxConflict, taxNotFound, toDbDate } from './taxes.util';
 
 type Attachment = { id: string; key: string; name: string; kind: 'FORM' | 'RECEIPT' | 'OTHER'; contentType: string; uploadedAt: string };
+type Casilla = { number: number; label: string; section: string; value: number; verified?: boolean; note?: string; overridden?: boolean };
+
+/** Obligaciones con asiento al presentar (cierre): IVA, ICA y SIMPLE anual. Las demás solo generan el egreso al pagar. */
+const SETTLES = new Set<TaxObligation>(['IVA', 'ICA', 'SIMPLE_ANUAL']);
+const MUNICIPAL = new Set<TaxObligation>(['ICA', 'RETEICA']);
 
 /**
- * Registro de declaraciones por obligación y periodo: PENDING → FILED (número de formulario y fecha; IVA: cierre
- * contable automático) → PAID (fecha, valor y cuenta; comprobante de egreso automático). Idempotente con
- * AccountingSourceLog (`TAX_DECLARATION` · SETTLEMENT / TAX_PAYMENT). Adjuntos por el pipeline seguro de subidas.
+ * Registro de declaraciones por obligación, periodo y municipio (ICA/ReteICA): PENDING → FILED (número de formulario
+ * y fecha; IVA, ICA y SIMPLE anual: asiento automático) → PAID (fecha, valor y cuenta; comprobante de egreso
+ * automático). Idempotente con AccountingSourceLog (`TAX_DECLARATION` · SETTLEMENT / TAX_PAYMENT).
  */
 @Injectable()
 export class TaxDeclarationsService {
@@ -29,6 +38,9 @@ export class TaxDeclarationsService {
     private readonly prisma: PrismaService,
     private readonly iva: TaxIvaService,
     private readonly withholding: TaxWithholdingService,
+    private readonly local: TaxLocalService,
+    private readonly inc: TaxIncService,
+    private readonly simple: TaxSimpleService,
     private readonly profile: TaxProfileService,
     private readonly params: TaxParamsService,
     private readonly posting: AccountingPostingService,
@@ -37,13 +49,30 @@ export class TaxDeclarationsService {
   ) {}
 
   private obligationOf(o: string): TaxObligation {
-    const k = String(o ?? '').toUpperCase();
-    if (k !== 'IVA' && k !== 'RETENCION') taxBad('Obligación inválida (IVA o RETENCION)', 'INVALID_OBLIGATION');
+    const k = String(o ?? '').toUpperCase() as TaxObligation;
+    if (!TAX_OBLIGATION_KEYS.includes(k)) taxBad(`Obligación inválida (${TAX_OBLIGATION_KEYS.join(', ')})`, 'INVALID_OBLIGATION');
     return k;
   }
 
-  private periodFor(obligation: TaxObligation, period: string) {
-    return periodOrFail(period, obligation === 'RETENCION' ? ['MONTH'] : ['BIMESTER', 'QUADRIMESTER']);
+  private periodFor(obligation: TaxObligation, period: string): TaxPeriod {
+    const kinds: Record<TaxObligation, Array<TaxPeriod['kind']>> = {
+      IVA: ['BIMESTER', 'QUADRIMESTER', 'YEAR'],
+      RETENCION: ['MONTH'],
+      ICA: ['BIMESTER', 'YEAR'],
+      RETEICA: ['BIMESTER', 'MONTH'],
+      INC: ['BIMESTER'],
+      SIMPLE_ANTICIPO: ['BIMESTER'],
+      SIMPLE_ANUAL: ['YEAR'],
+    };
+    return periodOrFail(period, kinds[obligation]);
+  }
+
+  /** Municipio de la declaración: obligatorio (5 dígitos) en ICA y ReteICA; '' en las nacionales. */
+  private jurisdictionFor(obligation: TaxObligation, j: string | undefined | null): string {
+    if (!MUNICIPAL.has(obligation)) return '';
+    const v = String(j ?? '').trim();
+    if (!/^\d{5}$/.test(v)) taxBad(TAX_B_MESSAGES.JURISDICTION_REQUIRED, 'JURISDICTION_REQUIRED');
+    return v;
   }
 
   async view(d: TaxDeclaration) {
@@ -60,6 +89,8 @@ export class TaxDeclarationsService {
       obligationLabel: TAX_OBLIGATIONS[d.obligation as TaxObligation]?.label ?? d.obligation,
       period: d.period,
       periodLabel: p?.label ?? d.period,
+      jurisdiction: d.jurisdiction || null,
+      jurisdictionName: d.jurisdiction ? await this.params.cityName(d.jurisdiction) : null,
       status: d.status,
       statusLabel: DECLARATION_STATUSES[d.status as keyof typeof DECLARATION_STATUSES]?.label ?? d.status,
       dueDate: dbDay(d.dueDate),
@@ -80,67 +111,131 @@ export class TaxDeclarationsService {
       paymentVoucher: v(d.paymentVoucherId),
       attachments: ((d.attachments ?? []) as Attachment[]).map(({ key: _k, ...a }) => a),
       notes: d.notes,
+      link: obligationLink(d.obligation as TaxObligation, d.period, d.jurisdiction),
       updatedAt: d.updatedAt,
     };
   }
 
-  async list(q: { obligation?: string; year?: string; status?: string }) {
+  async list(q: { obligation?: string; year?: string; status?: string; jurisdiction?: string }) {
     const where: Record<string, unknown> = {};
     if (q.obligation) where.obligation = this.obligationOf(q.obligation);
-    if (q.year && /^\d{4}$/.test(q.year)) where.period = { startsWith: `${q.year}-` };
+    if (q.year && /^\d{4}$/.test(q.year)) where.OR = [{ period: { startsWith: `${q.year}-` } }, { period: q.year }];
     if (q.status && q.status in DECLARATION_STATUSES) where.status = q.status;
+    if (q.jurisdiction && /^\d{5}$/.test(q.jurisdiction)) where.jurisdiction = q.jurisdiction;
     const rows = await this.prisma.db.taxDeclaration.findMany({ where, orderBy: [{ period: 'desc' }, { obligation: 'asc' }], take: 200 });
     return Promise.all(rows.map((r) => this.view(r)));
   }
 
-  async get(obligationIn: string, period: string) {
+  private async dueFor(obligation: TaxObligation, p: TaxPeriod, jurisdiction: string): Promise<string | null> {
+    if (obligation === 'ICA') return (await this.local.icaLiquidation(jurisdiction, p.key)).dueDate;
+    if (obligation === 'RETEICA') return (await this.local.reteIcaLiquidation(jurisdiction, p.key)).dueDate;
+    const profile = await this.profile.resolved();
+    return (await this.params.dueDate(obligation, p.key, profile))?.dueDate ?? null;
+  }
+
+  async get(obligationIn: string, period: string, jurisdictionIn?: string) {
     const obligation = this.obligationOf(obligationIn);
     const p = this.periodFor(obligation, period);
-    const d = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key } });
+    const jurisdiction = this.jurisdictionFor(obligation, jurisdictionIn);
+    const d = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key, jurisdiction } });
     if (d) return this.view(d);
-    const profile = await this.profile.resolved();
-    const due = await this.params.dueDate(obligation, p.key, profile);
-    return { id: null, obligation, obligationLabel: TAX_OBLIGATIONS[obligation].label, period: p.key, periodLabel: p.label, status: 'PENDING', statusLabel: DECLARATION_STATUSES.PENDING.label, dueDate: due?.dueDate ?? null, attachments: [], casillas: [] };
+    const dueDate = await this.dueFor(obligation, p, jurisdiction).catch(() => null);
+    return { id: null, obligation, obligationLabel: TAX_OBLIGATIONS[obligation].label, period: p.key, periodLabel: p.label, jurisdiction: jurisdiction || null, jurisdictionName: jurisdiction ? await this.params.cityName(jurisdiction) : null, status: 'PENDING', statusLabel: DECLARATION_STATUSES.PENDING.label, dueDate, attachments: [], casillas: [], link: obligationLink(obligation, p.key, jurisdiction) };
   }
 
   private async posted(id: string, kind: 'SETTLEMENT' | 'TAX_PAYMENT') {
-    const r = await this.posting.processSource({ sourceType: 'TAX_DECLARATION', sourceId: id, kind });
-    return r;
+    return this.posting.processSource({ sourceType: 'TAX_DECLARATION', sourceId: id, kind });
   }
 
-  /** Registra la presentación: guarda una copia del borrador (casillas) y, en IVA, hace el cierre contable. */
-  async file(obligationIn: string, period: string, body: unknown) {
+  private overridden(casillas: Casilla[], overrides: Record<number, number>) {
+    return casillas.map((c) => (c.number in overrides ? { ...c, value: overrides[c.number]!, overridden: true } : c));
+  }
+
+  /** Registra la presentación: guarda una copia del borrador (casillas) y, en IVA, ICA y SIMPLE anual, el asiento. */
+  async file(obligationIn: string, period: string, body: unknown, jurisdictionIn?: string) {
     const obligation = this.obligationOf(obligationIn);
     const p = this.periodFor(obligation, period);
+    const jurisdiction = this.jurisdictionFor(obligation, jurisdictionIn);
     const dto = fileDeclarationSchema.parse(body);
     const profile = await this.profile.resolved();
     if (!profile.nit) taxBad(TAX_MESSAGES.PROFILE_REQUIRED, 'TAX_PROFILE_REQUIRED');
-    const existing = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key } });
+    const existing = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key, jurisdiction } });
     if (existing && existing.status !== 'PENDING') taxConflict(TAX_MESSAGES.ALREADY_FILED, 'ALREADY_FILED');
     if (dto.filedAt < p.toExclusive) taxBad('La fecha de presentación debe ser posterior al fin del periodo', 'FILED_BEFORE_PERIOD_END');
-    if (obligation === 'IVA' && profile.periodicityConfirmed && profile.periodicity && IVA_PERIODICITIES[profile.periodicity].prefix !== p.code[0]) taxBad(TAX_MESSAGES.PERIOD_MISMATCH, 'PERIOD_MISMATCH');
+    if (obligation === 'IVA') {
+      const isSimple = (await this.prisma.db.taxProfile.findFirst({ select: { taxRegime: true } }))?.taxRegime === 'SIMPLE';
+      if (p.kind === 'YEAR' ? !isSimple : profile.periodicityConfirmed && profile.periodicity && IVA_PERIODICITIES[profile.periodicity].prefix !== p.code[0]) taxBad(TAX_MESSAGES.PERIOD_MISMATCH, 'PERIOD_MISMATCH');
+    }
     const overrides = Object.fromEntries(Object.entries(dto.casillas ?? {}).map(([k, v]) => [Number(k), v]));
     let values: Record<string, unknown>;
     let amountDue: number;
     let saldoAFavor = 0;
     let formVersion: string;
-    if (obligation === 'IVA') {
-      const l = await this.iva.liquidation(p.key, { reteIvaPeriods: dto.reteIvaPeriods });
-      const casillas = l.form.casillas.map((c) => (c.number in overrides ? { ...c, value: overrides[c.number]!, overridden: true } : c));
-      const c = (n: number) => casillas.find((x) => x.number === n)?.value ?? 0;
-      amountDue = dto.amountDue ?? c(88);
-      saldoAFavor = dto.saldoAFavor ?? (c(93) || c(89));
-      formVersion = l.form.version;
-      values = { casillas, values: l.values, totals: l.totals, reteIvaApplied: l.reteIvaApplied, previousBalance: l.previousBalance, settlement: l.settlement, reconciliation: { balanced: l.reconciliation.balanced, complete: l.reconciliation.complete, messages: l.reconciliation.messages } };
-    } else {
-      const l = await this.withholding.liquidation(p.key);
-      const casillas = l.form.casillas.map((c) => (c.number in overrides ? { ...c, value: overrides[c.number]!, overridden: true } : c));
-      amountDue = dto.amountDue ?? casillas.find((x) => x.number === 87)?.value ?? 0;
-      formVersion = l.form.version;
-      const payment: RetentionPaymentData = { lines: l.liabilities.map((x) => ({ accountId: x.accountId, thirdPartyId: x.thirdPartyId, amount: x.amount })) };
-      values = { casillas, values: l.values, totals: l.totals, payment, reconciliation: { balanced: l.reconciliation.balanced, complete: l.reconciliation.complete, messages: l.reconciliation.messages } };
+    const c = (list: Casilla[], n: number) => list.find((x) => x.number === n)?.value ?? 0;
+    switch (obligation) {
+      case 'IVA': {
+        const l = await this.iva.liquidation(p.key, { reteIvaPeriods: dto.reteIvaPeriods });
+        const casillas = this.overridden(l.form.casillas, overrides);
+        amountDue = dto.amountDue ?? c(casillas, 88);
+        saldoAFavor = dto.saldoAFavor ?? (c(casillas, 93) || c(casillas, 89));
+        formVersion = l.form.version;
+        values = { casillas, values: l.values, totals: l.totals, reteIvaApplied: l.reteIvaApplied, previousBalance: l.previousBalance, settlement: l.settlement, reconciliation: { balanced: l.reconciliation.balanced, complete: l.reconciliation.complete, messages: l.reconciliation.messages } };
+        break;
+      }
+      case 'RETENCION': {
+        const l = await this.withholding.liquidation(p.key);
+        const casillas = this.overridden(l.form.casillas, overrides);
+        amountDue = dto.amountDue ?? c(casillas, 87);
+        formVersion = l.form.version;
+        const payment: RetentionPaymentData = { lines: l.liabilities.map((x) => ({ accountId: x.accountId, thirdPartyId: x.thirdPartyId, amount: x.amount })) };
+        values = { casillas, values: l.values, totals: l.totals, payment, reconciliation: { balanced: l.reconciliation.balanced, complete: l.reconciliation.complete, messages: l.reconciliation.messages } };
+        break;
+      }
+      case 'ICA': {
+        const l = await this.local.icaLiquidation(jurisdiction, p.key);
+        if (!l.form) taxBad(TAX_B_MESSAGES.CITY_NOT_LOADED, 'CITY_NOT_LOADED');
+        const casillas = this.overridden(l.form.casillas, overrides);
+        amountDue = dto.amountDue ?? c(casillas, 40);
+        saldoAFavor = dto.saldoAFavor ?? c(casillas, 41);
+        formVersion = `${jurisdiction}-${p.year}`;
+        values = { casillas, values: l.values, totals: l.totals, settlement: l.settlement, establishments: l.establishments, periodicity: l.periodicity, messages: l.messages };
+        break;
+      }
+      case 'RETEICA': {
+        const l = await this.local.reteIcaLiquidation(jurisdiction, p.key);
+        const casillas = this.overridden(l.form?.casillas ?? [], overrides);
+        amountDue = dto.amountDue ?? (l.form ? c(casillas, 21) : l.result.toPay);
+        formVersion = `${jurisdiction}-${p.year}`;
+        values = { casillas, values: l.values, totals: l.totals, payment: { lines: l.liabilities }, reconciliation: l.reconciliation, messages: l.messages };
+        break;
+      }
+      case 'INC': {
+        const l = await this.inc.liquidation(p.key);
+        const casillas = this.overridden(l.form.casillas, overrides);
+        amountDue = dto.amountDue ?? c(casillas, 52);
+        formVersion = l.form.version;
+        values = { casillas, values: l.values, totals: l.totals, payment: l.payment, messages: l.messages };
+        break;
+      }
+      case 'SIMPLE_ANTICIPO': {
+        const l = await this.simple.anticipo(p.key);
+        const casillas = this.overridden(l.form.casillas, overrides);
+        amountDue = dto.amountDue ?? c(casillas, 30);
+        formVersion = l.form.version;
+        values = { casillas, values: l.values, totals: l.totals, ica: l.ica, payment: { lines: amountDue ? [{ role: 'simpleAdvance', thirdPartyId: null, amount: amountDue }] : [] }, messages: l.messages };
+        break;
+      }
+      case 'SIMPLE_ANUAL': {
+        const l = await this.simple.annual(p.key);
+        const casillas = this.overridden(l.form.casillas, overrides);
+        amountDue = dto.amountDue ?? c(casillas, 40);
+        saldoAFavor = dto.saldoAFavor ?? c(casillas, 41);
+        formVersion = l.form.version;
+        values = { casillas, values: l.values, totals: l.totals, settlement: l.settlement, anticipos: l.anticipos, messages: l.messages };
+        break;
+      }
     }
-    const due = await this.params.dueDate(obligation, p.key, profile);
+    const dueDate = await this.dueFor(obligation, p, jurisdiction).catch(() => null);
     const data = {
       status: 'FILED',
       formNumber: dto.formNumber,
@@ -150,7 +245,7 @@ export class TaxDeclarationsService {
       values: values as never,
       amountDue,
       saldoAFavor,
-      dueDate: due ? toDbDate(due.dueDate) : null,
+      dueDate: dueDate ? toDbDate(dueDate) : null,
       notes: dto.notes ?? null,
     };
     // Reclamo atómico: si dos personas registran a la vez, solo una pasa de PENDING a FILED.
@@ -161,14 +256,14 @@ export class TaxDeclarationsService {
       d = (await this.prisma.db.taxDeclaration.findFirst({ where: { id: existing.id } }))!;
     } else {
       try {
-        d = await this.prisma.db.taxDeclaration.create({ data: { obligation, period: p.key, ...data } as never });
+        d = await this.prisma.db.taxDeclaration.create({ data: { obligation, period: p.key, jurisdiction, ...data } as never });
       } catch {
         taxConflict(TAX_MESSAGES.ALREADY_FILED, 'ALREADY_FILED');
       }
     }
-    await this.audit.log('taxes.declaration.file', 'TaxDeclaration', d.id, existing, { obligation, period: p.key, formNumber: dto.formNumber, filedAt: dto.filedAt, amountDue, saldoAFavor, overrides: dto.casillas ?? null });
+    await this.audit.log('taxes.declaration.file', 'TaxDeclaration', d.id, existing, { obligation, period: p.key, jurisdiction: jurisdiction || null, formNumber: dto.formNumber, filedAt: dto.filedAt, amountDue, saldoAFavor, overrides: dto.casillas ?? null });
     let posting: unknown = null;
-    if (obligation === 'IVA') {
+    if (SETTLES.has(obligation)) {
       const r = await this.posted(d.id, 'SETTLEMENT');
       posting = r;
       if (r.voucherId) d = await this.prisma.db.taxDeclaration.update({ where: { id: d.id }, data: { settlementVoucherId: r.voucherId } });
@@ -177,11 +272,12 @@ export class TaxDeclarationsService {
   }
 
   /** Registra el pago: valor = valor a pagar + intereses; genera el comprobante de egreso (idempotente). */
-  async pay(obligationIn: string, period: string, body: unknown) {
+  async pay(obligationIn: string, period: string, body: unknown, jurisdictionIn?: string) {
     const obligation = this.obligationOf(obligationIn);
     const p = this.periodFor(obligation, period);
+    const jurisdiction = this.jurisdictionFor(obligation, jurisdictionIn);
     const dto = payDeclarationSchema.parse(body);
-    const d0 = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key } });
+    const d0 = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key, jurisdiction } });
     if (!d0 || d0.status === 'PENDING') taxConflict(TAX_MESSAGES.NOT_FILED, 'NOT_FILED');
     if (d0.status === 'PAID') taxConflict(TAX_MESSAGES.ALREADY_PAID, 'ALREADY_PAID');
     if (d0.amountDue <= 0) taxConflict(TAX_MESSAGES.NOTHING_TO_PAY, 'NOTHING_TO_PAY');
@@ -205,14 +301,15 @@ export class TaxDeclarationsService {
   }
 
   /** Reintenta los asientos (si quedaron pendientes por un mes cerrado o una cuenta inactiva). Idempotente. */
-  async repost(obligationIn: string, period: string) {
+  async repost(obligationIn: string, period: string, jurisdictionIn?: string) {
     const obligation = this.obligationOf(obligationIn);
     const p = this.periodFor(obligation, period);
-    const d = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key } });
+    const jurisdiction = this.jurisdictionFor(obligation, jurisdictionIn);
+    const d = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key, jurisdiction } });
     if (!d || d.status === 'PENDING') taxConflict(TAX_MESSAGES.NOT_FILED, 'NOT_FILED');
     const out: Record<string, unknown> = {};
     const data: Record<string, string> = {};
-    if (obligation === 'IVA') {
+    if (SETTLES.has(obligation)) {
       const s = await this.posted(d.id, 'SETTLEMENT');
       out.settlement = s;
       if (s.voucherId) data.settlementVoucherId = s.voucherId;
@@ -228,15 +325,16 @@ export class TaxDeclarationsService {
 
   // ───── Adjuntos (formulario presentado, recibo de pago) ─────
 
-  async attach(obligationIn: string, period: string, kindIn: string | undefined, file: Express.Multer.File | undefined) {
+  async attach(obligationIn: string, period: string, kindIn: string | undefined, file: Express.Multer.File | undefined, jurisdictionIn?: string) {
     const obligation = this.obligationOf(obligationIn);
     const p = this.periodFor(obligation, period);
+    const jurisdiction = this.jurisdictionFor(obligation, jurisdictionIn);
     const kind = (['FORM', 'RECEIPT', 'OTHER'] as const).find((k) => k === String(kindIn ?? 'OTHER').toUpperCase()) ?? 'OTHER';
     if (!file?.buffer?.length) throw new BadRequestException({ message: 'Adjunta el PDF del formulario o del recibo (o una foto JPG, PNG o WebP)', code: 'FILE_REQUIRED' });
     const type = detectType(file.buffer);
     if (type !== 'pdf' && type !== 'jpeg' && type !== 'png' && type !== 'webp') throw new BadRequestException({ message: 'Solo PDF o imágenes JPG, PNG o WebP', code: 'FILE_TYPE' });
-    let d = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key } });
-    if (!d) d = await this.prisma.db.taxDeclaration.create({ data: { obligation, period: p.key } as never });
+    let d = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key, jurisdiction } });
+    if (!d) d = await this.prisma.db.taxDeclaration.create({ data: { obligation, period: p.key, jurisdiction } as never });
     const list = (d.attachments ?? []) as Attachment[];
     if (list.length >= 10) taxConflict('Máximo 10 adjuntos por declaración', 'ATTACHMENT_LIMIT');
     const merchantId = requireMerchantId();
@@ -260,10 +358,11 @@ export class TaxDeclarationsService {
   }
 
   /** URL firmada de corta vigencia (5 minutos) del adjunto. */
-  async attachmentUrl(obligationIn: string, period: string, attachmentId: string) {
+  async attachmentUrl(obligationIn: string, period: string, attachmentId: string, jurisdictionIn?: string) {
     const obligation = this.obligationOf(obligationIn);
     const p = this.periodFor(obligation, period);
-    const d = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key } });
+    const jurisdiction = this.jurisdictionFor(obligation, jurisdictionIn);
+    const d = await this.prisma.db.taxDeclaration.findFirst({ where: { obligation, period: p.key, jurisdiction } });
     const att = ((d?.attachments ?? []) as Attachment[]).find((a) => a.id === attachmentId);
     if (!att) taxNotFound('No encontramos ese adjunto', 'ATTACHMENT_NOT_FOUND');
     return { url: await this.storage.signedUrl(att.key, 'private'), name: att.name, contentType: att.contentType };

@@ -343,9 +343,22 @@ export class AccountingPostingService {
       const acc = await this.core.ruleAccount(tx, 'SALE', 'income');
       incomeBy.set(acc.id, goods);
     }
-    for (const [accountId, amount] of incomeBy) credit.push({ accountId, debit: 0, credit: amount, description: 'Ingreso por ventas', ...extra });
+    // Bolsas plásticas: el impuesto (bolsas × tarifa del año, guardado en el pedido) se separa del ingreso (art. 512-15 E.T.).
+    let bagTax = Math.min(o.plasticBagTax ?? 0, [...incomeBy.values()].reduce((s, v) => s + v, 0));
+    if (bagTax > 0) {
+      let rest = bagTax;
+      for (const [accountId, amount] of [...incomeBy.entries()].sort((a, b) => b[1] - a[1])) {
+        const take = Math.min(rest, amount);
+        incomeBy.set(accountId, amount - take);
+        rest -= take;
+        if (!rest) break;
+      }
+      bagTax -= rest;
+    }
+    for (const [accountId, amount] of incomeBy) if (amount || !(o.plasticBagTax > 0)) credit.push({ accountId, debit: 0, credit: amount, description: 'Ingreso por ventas', ...extra });
     if (inv?.ivaTotal) credit.push({ accountId: (await this.core.ruleAccount(tx, 'SALE', 'iva')).id, debit: 0, credit: inv.ivaTotal, description: 'IVA generado', ...extra });
     if (inv?.incTotal) credit.push({ accountId: (await this.core.ruleAccount(tx, 'SALE', 'inc')).id, debit: 0, credit: inv.incTotal, description: 'Impuesto al consumo (INC)', ...extra });
+    if (bagTax > 0) credit.push({ accountId: (await this.core.ruleAccount(tx, 'SALE', 'plasticBags')).id, debit: 0, credit: bagTax, description: `Impuesto a las bolsas plásticas (${o.plasticBags} bolsa${o.plasticBags === 1 ? '' : 's'})`, ...extra });
     if (!pos && o.deliveryCost > 0) credit.push({ accountId: (await this.core.ruleAccount(tx, 'SALE', 'shipping')).id, debit: 0, credit: o.deliveryCost, description: 'Domicilio', ...extra });
 
     const debit: LineSpec[] = [];

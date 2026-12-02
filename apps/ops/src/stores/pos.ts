@@ -23,7 +23,7 @@ import { posApi, type PosVoidResult } from '@/pos/api';
 import { applyStockDelta, baseQtyByVariant, checkStock, PosStockError, setAvailable, type InsufficientStockDetails } from '@/pos/stock';
 import { mergeShiftSales, receiptToRecord, type ServerShiftItem, type ShiftItem } from '@/pos/shift';
 import { isCloseApprovalError } from '@/pos/close';
-import { cartTotals, closeSummary, computeExpected, provisionalNumber, registerShortCode, taxSummary } from '@/pos/logic';
+import { BAGS_DEVICE_KEY, bagRateFor, bagsCounterVisible, cartTotals, clampBags, closeSummary, computeExpected, provisionalNumber, registerShortCode, taxSummary } from '@/pos/logic';
 import { enqueuePosOp, listPosOps, processPosQueue, recordMovement, recordOpenSession, recordSale, resetPosSending, retryAllFailed, retryPosOp, type PosSyncSender } from '@/pos/queue';
 import type {
   CartLine,
@@ -77,6 +77,16 @@ export interface CheckoutInput {
   customer: PosCustomer | null;
   document: 'NONE' | 'POS' | 'INVOICE';
   supervisorApproval?: string;
+  /** Bolsas plásticas entregadas (opcional; no cambia el total, el API separa el impuesto al contabilizar). */
+  plasticBags?: number;
+}
+
+function readBagsPref(): boolean {
+  try {
+    return localStorage.getItem(BAGS_DEVICE_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -117,6 +127,19 @@ export const usePosStore = defineStore('pos', () => {
     cashDiffSupervisorThreshold: catalog.value?.settings?.cashDiffSupervisorThreshold ?? POS_CASH_DIFF_SUPERVISOR_THRESHOLD,
   }));
   const stockRules = computed(() => ({ allowOversell: settings.value.allowOversell }));
+  /** Contador «Bolsas»: lo decide el comercio (catálogo) o, si el catálogo no trae el dato, este dispositivo. */
+  const bagsDevicePref = ref(readBagsPref());
+  const bagsFlagFromServer = computed(() => (typeof catalog.value?.settings?.plasticBagsEnabled === 'boolean' ? catalog.value.settings.plasticBagsEnabled : null));
+  const bagsEnabled = computed(() => bagsCounterVisible(catalog.value?.settings, bagsDevicePref.value));
+  const bagRate = computed(() => bagRateFor(catalog.value?.settings, new Date().toISOString().slice(0, 10)));
+  function setBagsDevicePref(on: boolean) {
+    bagsDevicePref.value = on;
+    try {
+      localStorage.setItem(BAGS_DEVICE_KEY, on ? '1' : '0');
+    } catch {
+      /* sin almacenamiento */
+    }
+  }
   const expected = computed(() => computeExpected(session.value?.openingFloat ?? 0, sales.value, movements.value));
   const sessionUnsynced = computed(() => (session.value ? ops.value.filter((o) => o.sessionClientId === session.value!.clientId && o.status !== 'synced').length : 0));
 
@@ -425,6 +448,8 @@ export const usePosStore = defineStore('pos', () => {
         document: input.document,
         ...(input.supervisorApproval ? { supervisorApproval: input.supervisorApproval } : {}),
         offline,
+        // Opcional y compatible: las ventas en cola sin este campo siguen siendo válidas.
+        ...(clampBags(input.plasticBags) ? { plasticBags: clampBags(input.plasticBags) } : {}),
       });
       const record: PosSaleRecord = {
         clientId,
@@ -886,6 +911,11 @@ export const usePosStore = defineStore('pos', () => {
     unsyncedCount,
     sessionUnsynced,
     settings,
+    bagsEnabled,
+    bagsDevicePref,
+    bagsFlagFromServer,
+    bagRate,
+    setBagsDevicePref,
     stockRules,
     expected,
     init,

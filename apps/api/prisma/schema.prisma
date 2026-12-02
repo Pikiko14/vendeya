@@ -713,6 +713,9 @@ model Order {
   discountTotal        Int                  @default(0)
   total                Int                  @default(0)
   paidTotal            Int                  @default(0)
+  /// Bolsas plásticas entregadas (impuesto al consumo de bolsas) y su impuesto (bolsas × tarifa del año, incluido en el total).
+  plasticBags          Int                  @default(0)
+  plasticBagTax        Int                  @default(0)
   paymentMethod        String?
   paymentStatus        String               @default("UNPAID")
   priceListId          String?              @db.Uuid
@@ -1380,6 +1383,8 @@ model PosSale {
   globalDiscount    Int       @default(0)
   total             Int
   taxTotal          Int       @default(0)
+  /// Bolsas plásticas entregadas en la venta (impuesto al consumo de bolsas).
+  plasticBags       Int       @default(0)
   payments          Json
   byMethod          Json
   cashIn            Int       @default(0)
@@ -1642,21 +1647,21 @@ model AccountingSourceLog {
 
 /// Configuración de compras y retenciones que practica el comercio.
 model PurchaseSettings {
-  merchantId       String   @id @db.Uuid
+  merchantId            String   @id @db.Uuid
   /// Agente de retención en la fuente.
-  withholdingAgent Boolean  @default(false)
+  withholdingAgent      Boolean  @default(false)
   /// Practica ReteIVA (gran contribuyente o agente designado).
-  reteIvaAgent     Boolean  @default(false)
+  reteIvaAgent          Boolean  @default(false)
   /// GRAN_CONTRIBUYENTE | DESIGNATED | STATE (null = según el RUT del comercio; ver RETEIVA_RULES).
-  reteIvaAgentType String?
+  reteIvaAgentType      String?
   /// Tarifa de ReteICA por mil (0 = no practica).
-  reteIcaPerMil    Decimal  @default(0) @db.Decimal(7, 3)
+  reteIcaPerMil         Decimal  @default(0) @db.Decimal(7, 3)
   /// Bases mínimas municipales de ReteICA en UVT (bienes / servicios; 0 = sin base).
-  reteIcaMinGoodsUvt    Decimal @default(0) @db.Decimal(8, 2)
-  reteIcaMinServicesUvt Decimal @default(0) @db.Decimal(8, 2)
+  reteIcaMinGoodsUvt    Decimal  @default(0) @db.Decimal(8, 2)
+  reteIcaMinServicesUvt Decimal  @default(0) @db.Decimal(8, 2)
   /// El IVA de las compras es descontable (comercio responsable de IVA). Si no, suma al costo/gasto.
-  ivaDeductible    Boolean  @default(true)
-  updatedAt        DateTime @updatedAt
+  ivaDeductible         Boolean  @default(true)
+  updatedAt             DateTime @updatedAt
 }
 
 /// Factura de compra (INVOICE) o gasto (EXPENSE). Lo que se debe = payable − paidTotal − creditedTotal.
@@ -1896,66 +1901,66 @@ model PettyCashMovement {
 /// Factura electrónica recibida de un proveedor (XML UBL 2.1 o AttachedDocument de la DIAN). Única por comercio + CUFE.
 /// Montos en CENTAVOS (como ElectronicDocument). El archivo original queda en el almacenamiento privado.
 model ReceivedDocument {
-  id                String                  @id @default(uuid()) @db.Uuid
-  merchantId        String                  @db.Uuid
-  cufe              String
-  invoiceTypeCode   String?
+  id                   String                  @id @default(uuid()) @db.Uuid
+  merchantId           String                  @db.Uuid
+  cufe                 String
+  invoiceTypeCode      String?
   /// Ambiente del documento (ProfileExecutionID): 1 producción, 2 pruebas.
-  environment       String?
-  prefix            String?
-  number            String
-  issueDate         DateTime                @db.Date
-  issueTime         String?
-  dueDate           DateTime?               @db.Date
-  currency          String                  @default("COP")
-  supplierDocType   String
-  supplierDocNumber String
-  supplierDv        Int?
-  supplierName      String
+  environment          String?
+  prefix               String?
+  number               String
+  issueDate            DateTime                @db.Date
+  issueTime            String?
+  dueDate              DateTime?               @db.Date
+  currency             String                  @default("COP")
+  supplierDocType      String
+  supplierDocNumber    String
+  supplierDv           Int?
+  supplierName         String
   /// Datos del proveedor tal como vienen en el XML (régimen, responsabilidades, correo, dirección).
-  supplier          Json
-  receiver          Json
-  lines             Json
-  taxSubtotals      Json                    @default("[]")
-  withholdings      Json                    @default("[]")
-  lineExtension     BigInt
-  taxExclusive      BigInt                  @default(0)
-  ivaTotal          BigInt                  @default(0)
-  incTotal          BigInt                  @default(0)
-  taxTotal          BigInt                  @default(0)
-  allowanceTotal    BigInt                  @default(0)
-  chargeTotal       BigInt                  @default(0)
-  payable           BigInt
-  withholdingTotal  BigInt                  @default(0)
+  supplier             Json
+  receiver             Json
+  lines                Json
+  taxSubtotals         Json                    @default("[]")
+  withholdings         Json                    @default("[]")
+  lineExtension        BigInt
+  taxExclusive         BigInt                  @default(0)
+  ivaTotal             BigInt                  @default(0)
+  incTotal             BigInt                  @default(0)
+  taxTotal             BigInt                  @default(0)
+  allowanceTotal       BigInt                  @default(0)
+  chargeTotal          BigInt                  @default(0)
+  payable              BigInt
+  withholdingTotal     BigInt                  @default(0)
   /// INVOICE_XML | ATTACHED_DOCUMENT | ZIP
-  sourceFormat      String
-  fileKey           String
-  fileName          String
-  fileSize          Int
-  fileSha256        String
+  sourceFormat         String
+  fileKey              String
+  fileName             String
+  fileSize             Int
+  fileSha256           String
   /// RECEIVED | ACKNOWLEDGED | GOODS_RECEIVED | ACCEPTED | CLAIMED
-  status            String                  @default("RECEIVED")
-  thirdPartyId      String?                 @db.Uuid
+  status               String                  @default("RECEIVED")
+  thirdPartyId         String?                 @db.Uuid
   /// Compra (de Compras) que registró esta factura: lo guarda el evento einvoice.received.linked.
-  purchaseInvoiceId String?                 @db.Uuid
-  linkedAt          DateTime?
-  goodsReceivedAt   DateTime?
-  uploadedById      String?                 @db.Uuid
-  createdAt         DateTime                @default(now())
-  updatedAt         DateTime                @updatedAt
+  purchaseInvoiceId    String?                 @db.Uuid
+  linkedAt             DateTime?
+  goodsReceivedAt      DateTime?
+  uploadedById         String?                 @db.Uuid
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
   /// INVOICE | CREDIT_NOTE | DEBIT_NOTE. En las notas, `cufe` guarda el CUDE.
-  kind                 String               @default("INVOICE")
+  kind                 String                  @default("INVOICE")
   /// Notas: facturas que corrigen [{number, cufe, issueDate}] (BillingReference).
-  billingReferences    Json                 @default("[]")
+  billingReferences    Json                    @default("[]")
   /// Notas: concepto de la corrección {referenceId, code, label, description} (DiscrepancyResponse).
   discrepancy          Json?
   referencedCufe       String?
   referencedNumber     String?
   /// Notas: factura recibida (de este comercio) que corrige; se completa también si llega después.
-  referencedDocumentId String?              @db.Uuid
+  referencedDocumentId String?                 @db.Uuid
   /// Nota crédito: nota crédito de Compras que la registró (se detecta por el CUDE).
-  purchaseCreditNoteId String?              @db.Uuid
-  events            ReceivedDocumentEvent[]
+  purchaseCreditNoteId String?                 @db.Uuid
+  events               ReceivedDocumentEvent[]
 
   @@unique([merchantId, cufe])
   @@index([merchantId, status, issueDate])
@@ -2061,17 +2066,88 @@ model TaxProfile {
   notifyEmails             String[]  @default([])
   /// Expedir y enviar solos los certificados periódicos (ReteIVA bimestral, retención anual).
   autoCertificates         Boolean   @default(true)
+  /// Parte B: ORDINARIO | SIMPLE (Régimen Simple de Tributación).
+  taxRegime                String?
+  /// Grupo de actividad del SIMPLE (art. 908 E.T.): 1 | 2 | 3 | 3P | 6.
+  simpleGroup              String?
+  /// Responsable del impuesto al consumo de restaurantes y bares (null = según la sugerencia).
+  incResponsible           Boolean?
+  /// Vende comidas y bebidas bajo franquicia (no causa INC).
+  incFranchise             Boolean   @default(false)
+  /// Entrega bolsas plásticas y cobra el impuesto (art. 512-15 E.T.).
+  plasticBagsEnabled       Boolean   @default(false)
+  /// Ingresos del año anterior escritos por el contador si la contabilidad no tiene el año completo: {"2025": 123}
+  prevYearIncome           Json?
   updatedAt                DateTime  @updatedAt
+}
+
+/// Parte B: parámetros de ICA y ReteICA por municipio (código DANE) y año. Sembrados desde shared; edita la plataforma.
+model MunicipalTaxParams {
+  cityCode  String
+  year      Int
+  name      String
+  /// MunicipalTaxConfig sin calendario: ica (tarifas, periodicidad, regímenes, avisos, bomberil), reteIca, forms, researched.
+  config    Json
+  /// [{obligation: ICA|RETEICA|ICA_SIMPLIFICADO, period, digits, dueDates, verified, source}]
+  calendar  Json     @default("[]")
+  source    String
+  verified  Boolean  @default(false)
+  notes     String?
+  updatedAt DateTime @updatedAt
+
+  @@id([cityCode, year])
+}
+
+/// Parte B: parámetros nacionales por año (bolsas plásticas, INC, tablas del SIMPLE y su calendario).
+model TaxNationalParams {
+  year      Int      @id
+  config    Json
+  calendar  Json     @default("[]")
+  source    String
+  verified  Boolean  @default(false)
+  notes     String?
+  updatedAt DateTime @updatedAt
+}
+
+/// Parte B: establecimiento de comercio (sede → ciudad) con su actividad CIIU para el ICA.
+model TaxEstablishment {
+  id             String    @id @default(uuid()) @db.Uuid
+  merchantId     String    @db.Uuid
+  locationId     String?   @db.Uuid
+  name           String
+  /// Código DANE del municipio (11001 Bogotá…).
+  cityCode       String
+  ciiu           String?
+  activityLabel  String?
+  icaGroup       String?
+  isMain         Boolean   @default(false)
+  hasAvisos      Boolean   @default(false)
+  /// COMUN | SIMPLIFICADO | PREFERENCIAL | NO_DECLARANTE confirmado (null = sugerido).
+  icaRegime      String?
+  /// BIMESTRAL | ANUAL confirmada (null = sugerida).
+  icaPeriodicity String?
+  /// Sujeto a la sobretasa bomberil (null = según el umbral de la ciudad).
+  bomberil       Boolean?
+  confirmedAt    DateTime?
+  confirmedById  String?   @db.Uuid
+  active         Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([merchantId, locationId])
+  @@index([merchantId, cityCode])
 }
 
 /// Declaración por obligación y periodo: PENDING → FILED (presentada) → PAID (pagada).
 model TaxDeclaration {
   id                  String    @id @default(uuid()) @db.Uuid
   merchantId          String    @db.Uuid
-  /// IVA | RETENCION
+  /// IVA | RETENCION | ICA | RETEICA | INC | SIMPLE_ANTICIPO | SIMPLE_ANUAL
   obligation          String
-  /// 2026-B6 (IVA bimestral), 2026-C3 (cuatrimestral) o 2026-11 (retención)
+  /// 2026-B6 (bimestral), 2026-C3 (cuatrimestral), 2026-11 (mensual) o 2026 (anual)
   period              String
+  /// Municipio (código DANE) de ICA y ReteICA; '' en las obligaciones nacionales.
+  jurisdiction        String    @default("")
   status              String    @default("PENDING")
   dueDate             DateTime? @db.Date
   formVersion         String?
@@ -2097,7 +2173,7 @@ model TaxDeclaration {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  @@unique([merchantId, obligation, period])
+  @@unique([merchantId, obligation, period, jurisdiction])
   @@index([merchantId, status])
 }
 
@@ -2107,6 +2183,8 @@ model TaxDeadlineAlert {
   merchantId      String   @db.Uuid
   obligation      String
   period          String
+  /// Municipio (código DANE) de ICA y ReteICA; '' en las obligaciones nacionales.
+  jurisdiction    String   @default("")
   threshold       Int
   dueDate         DateTime @db.Date
   daysLeft        Int
@@ -2115,7 +2193,7 @@ model TaxDeadlineAlert {
   emailedTo       String[] @default([])
   createdAt       DateTime @default(now())
 
-  @@unique([merchantId, obligation, period, threshold])
+  @@unique([merchantId, obligation, period, jurisdiction, threshold])
   @@index([merchantId, createdAt])
 }
 

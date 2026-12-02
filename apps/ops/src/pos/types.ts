@@ -49,6 +49,13 @@ export interface PosCatalogSettings {
   allowOversell?: boolean;
   /** Diferencia de efectivo (pesos) desde la cual cerrar caja exige PIN de supervisor y motivo. */
   cashDiffSupervisorThreshold?: number;
+  /**
+   * Impuesto a las bolsas plásticas activado en el comercio (Impuestos → Configuración). Opcional: el API aún no lo
+   * envía en el catálogo; sin el dato, el POS usa la preferencia del dispositivo (Ajustes).
+   */
+  plasticBagsEnabled?: boolean;
+  /** Tarifa por bolsa del año (opcional; sin el dato se usa la tarifa nacional compartida). */
+  plasticBagRate?: number | null;
 }
 
 export interface PosLocationInfo {

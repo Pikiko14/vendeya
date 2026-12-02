@@ -84,6 +84,8 @@ export class CreateOrderDto {
   @IsOptional() @IsUUID() priceListId?: string;
   /** Mostrador: confirma y descuenta de inmediato. */
   @IsOptional() @IsBoolean() confirmNow?: boolean;
+  /** Bolsas plásticas entregadas (opcional): el impuesto (bolsas × tarifa del año) se separa del ingreso al contabilizar. */
+  @IsOptional() @IsInt() @Min(0) @Max(500) plasticBags?: number;
 }
 
 export class OrderQueryDto extends PageQueryDto {

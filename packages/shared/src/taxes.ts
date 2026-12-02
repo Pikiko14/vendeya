@@ -43,6 +43,12 @@ export const TAX_MESSAGES = {
 export const TAX_OBLIGATIONS = {
   IVA: { label: 'Declaración de IVA', friendly: 'IVA', form: '300', accountantLabel: 'Impuesto sobre las ventas — IVA (formulario 300)' },
   RETENCION: { label: 'Retención en la fuente', friendly: 'Retenciones', form: '350', accountantLabel: 'Retenciones en la fuente (formulario 350)' },
+  // ── Parte B (municipales, consumo y SIMPLE) ──
+  ICA: { label: 'Industria y comercio (ICA)', friendly: 'ICA', form: 'ICA', accountantLabel: 'Impuesto de industria y comercio, avisos y tableros y sobretasa bomberil (declaración municipal)' },
+  RETEICA: { label: 'Retenciones de ICA (ReteICA)', friendly: 'ReteICA', form: 'RETEICA', accountantLabel: 'Retenciones de industria y comercio practicadas (declaración municipal)' },
+  INC: { label: 'Impuesto al consumo', friendly: 'Impuesto al consumo', form: '310', accountantLabel: 'Impuesto nacional al consumo y bolsas plásticas (formulario 310)' },
+  SIMPLE_ANTICIPO: { label: 'Anticipo del Régimen SIMPLE', friendly: 'Anticipo SIMPLE', form: '2593', accountantLabel: 'Recibo electrónico SIMPLE — anticipo bimestral (formulario 2593)' },
+  SIMPLE_ANUAL: { label: 'Declaración anual del Régimen SIMPLE', friendly: 'SIMPLE del año', form: '260', accountantLabel: 'Declaración anual consolidada del SIMPLE (formulario 260)' },
 } as const;
 export type TaxObligation = keyof typeof TAX_OBLIGATIONS;
 export const TAX_OBLIGATION_KEYS = Object.keys(TAX_OBLIGATIONS) as [TaxObligation, ...TaxObligation[]];
@@ -62,12 +68,21 @@ export type IvaPeriodicity = keyof typeof IVA_PERIODICITIES;
 export const IVA_PERIODICITY_KEYS = Object.keys(IVA_PERIODICITIES) as [IvaPeriodicity, ...IvaPeriodicity[]];
 
 /** Obligación del calendario (la del IVA depende de la periodicidad). */
-export const CALENDAR_OBLIGATIONS = ['IVA_BIMESTRAL', 'IVA_CUATRIMESTRAL', 'RETENCION'] as const;
+export const CALENDAR_OBLIGATIONS = ['IVA_BIMESTRAL', 'IVA_CUATRIMESTRAL', 'RETENCION', 'IVA_ANUAL', 'SIMPLE_ANTICIPO', 'SIMPLE_ANUAL'] as const;
 export type CalendarObligation = (typeof CALENDAR_OBLIGATIONS)[number];
 
-export function calendarObligation(obligation: TaxObligation, periodicity?: IvaPeriodicity | null): CalendarObligation | null {
+/**
+ * Entrada del calendario nacional de una obligación. El INC (y las bolsas plásticas) vence en las mismas fechas que
+ * el IVA bimestral (calendario DIAN 2026); IVA anual: responsables de IVA del Régimen SIMPLE (art. 915 E.T.).
+ * ICA y ReteICA usan el calendario de cada ciudad (MunicipalTaxParams).
+ */
+export function calendarObligation(obligation: TaxObligation, periodicity?: IvaPeriodicity | 'ANUAL' | null): CalendarObligation | null {
   if (obligation === 'RETENCION') return 'RETENCION';
-  if (!periodicity) return null;
+  if (obligation === 'INC') return 'IVA_BIMESTRAL';
+  if (obligation === 'SIMPLE_ANTICIPO') return 'SIMPLE_ANTICIPO';
+  if (obligation === 'SIMPLE_ANUAL') return 'SIMPLE_ANUAL';
+  if (obligation !== 'IVA' || !periodicity) return null;
+  if (periodicity === 'ANUAL') return 'IVA_ANUAL';
   return periodicity === 'BIMESTRAL' ? 'IVA_BIMESTRAL' : 'IVA_CUATRIMESTRAL';
 }
 
@@ -79,10 +94,10 @@ const pad2 = (n: number) => String(n).padStart(2, '0');
 export type TaxPeriod = {
   key: string;
   year: number;
-  kind: 'MONTH' | 'BIMESTER' | 'QUADRIMESTER';
-  /** Índice dentro del año (mes 1–12, bimestre 1–6, cuatrimestre 1–3). */
+  kind: 'MONTH' | 'BIMESTER' | 'QUADRIMESTER' | 'YEAR';
+  /** Índice dentro del año (mes 1–12, bimestre 1–6, cuatrimestre 1–3; año: 1). */
   index: number;
-  /** Código del periodo dentro del año en el calendario: '01'…'12', 'B1'…'B6', 'C1'…'C3'. */
+  /** Código del periodo dentro del año en el calendario: '01'…'12', 'B1'…'B6', 'C1'…'C3', 'A' (año). */
   code: string;
   months: string[];
   /** Primer y último día (AAAA-MM-DD) y primer día del periodo siguiente (fin exclusivo). */
@@ -96,8 +111,13 @@ function lastDay(year: number, month: number) {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-/** 'AAAA-MM' (retención mensual), 'AAAA-B1'…'B6' (IVA bimestral) o 'AAAA-C1'…'C3' (IVA cuatrimestral). */
+/** 'AAAA-MM' (retención mensual), 'AAAA-B1'…'B6' (bimestral), 'AAAA-C1'…'C3' (cuatrimestral) o 'AAAA' (anual). */
 export function parseTaxPeriod(key: string): TaxPeriod | null {
+  const y = /^(\d{4})$/.exec(String(key ?? '').trim());
+  if (y) {
+    const year = Number(y[1]);
+    return { key: String(year), year, kind: 'YEAR', index: 1, code: 'A', months: Array.from({ length: 12 }, (_, i) => `${year}-${pad2(i + 1)}`), from: `${year}-01-01`, to: `${year}-12-31`, toExclusive: `${year + 1}-01-01`, label: `año ${year}` };
+  }
   const m = /^(\d{4})-(?:(0[1-9]|1[0-2])|B([1-6])|C([1-3]))$/.exec(String(key ?? '').trim().toUpperCase());
   if (!m) return null;
   const year = Number(m[1]);
@@ -127,19 +147,33 @@ export function parseTaxPeriod(key: string): TaxPeriod | null {
   };
 }
 
-/** Periodo de una obligación que contiene un día (AAAA-MM-DD). */
-export function taxPeriodFor(obligation: TaxObligation, day: string, periodicity?: IvaPeriodicity | null): string {
+/** Periodicidad de un periodo: mensual, bimestral, cuatrimestral o anual. */
+export type PeriodFrequency = IvaPeriodicity | 'MENSUAL' | 'ANUAL';
+
+function frequencyOf(obligation: TaxObligation, periodicity?: PeriodFrequency | null): PeriodFrequency {
+  if (obligation === 'RETENCION') return 'MENSUAL';
+  if (obligation === 'SIMPLE_ANUAL') return 'ANUAL';
+  if (obligation === 'INC' || obligation === 'SIMPLE_ANTICIPO') return 'BIMESTRAL';
+  return periodicity ?? 'BIMESTRAL';
+}
+
+/** Periodo de una obligación que contiene un día (AAAA-MM-DD). IVA, ICA y ReteICA: según `periodicity`. */
+export function taxPeriodFor(obligation: TaxObligation, day: string, periodicity?: PeriodFrequency | null): string {
   const year = Number(day.slice(0, 4));
   const month = Number(day.slice(5, 7));
-  if (obligation === 'RETENCION') return `${year}-${pad2(month)}`;
-  const p = IVA_PERIODICITIES[periodicity ?? 'BIMESTRAL'];
+  const f = frequencyOf(obligation, periodicity);
+  if (f === 'MENSUAL') return `${year}-${pad2(month)}`;
+  if (f === 'ANUAL') return String(year);
+  const p = IVA_PERIODICITIES[f];
   return `${year}-${p.prefix}${Math.floor((month - 1) / p.months) + 1}`;
 }
 
 /** Todos los periodos del año de una obligación. */
-export function taxPeriodsOfYear(obligation: TaxObligation, year: number, periodicity?: IvaPeriodicity | null): string[] {
-  if (obligation === 'RETENCION') return Array.from({ length: 12 }, (_, i) => `${year}-${pad2(i + 1)}`);
-  const p = IVA_PERIODICITIES[periodicity ?? 'BIMESTRAL'];
+export function taxPeriodsOfYear(obligation: TaxObligation, year: number, periodicity?: PeriodFrequency | null): string[] {
+  const f = frequencyOf(obligation, periodicity);
+  if (f === 'MENSUAL') return Array.from({ length: 12 }, (_, i) => `${year}-${pad2(i + 1)}`);
+  if (f === 'ANUAL') return [String(year)];
+  const p = IVA_PERIODICITIES[f];
   return Array.from({ length: p.count }, (_, i) => `${year}-${p.prefix}${i + 1}`);
 }
 
@@ -148,6 +182,7 @@ export function previousTaxPeriod(key: string): string | null {
   const p = parseTaxPeriod(key);
   if (!p) return null;
   if (p.kind === 'MONTH') return p.index === 1 ? `${p.year - 1}-12` : `${p.year}-${pad2(p.index - 1)}`;
+  if (p.kind === 'YEAR') return String(p.year - 1);
   const prefix = p.kind === 'BIMESTER' ? 'B' : 'C';
   const count = p.kind === 'BIMESTER' ? 6 : 3;
   return p.index === 1 ? `${p.year - 1}-${prefix}${count}` : `${p.year}-${prefix}${p.index - 1}`;
@@ -398,8 +433,8 @@ export const RETENTION_VALUE_KEYS_HELP =
   'Retención: `rf.<CONCEPTO>.base` y `rf.<CONCEPTO>.valor` (CONCEPTO de WITHHOLDING_CONCEPTS u OTROS), `rf.anuladas` (retenciones reversadas por notas crédito o anulaciones), `rf.total`, `reteiva.base`, `reteiva.responsables.valor`, `reteiva.anuladas`, `reteiva.total`, `total`.';
 
 export type CasillaValue =
-  /** Un valor calculado (se redondea al múltiplo del formulario). */
-  | { key: string }
+  /** Un valor calculado (se redondea al múltiplo del formulario; `noRound`: cantidades, p. ej. número de bolsas). */
+  | { key: string; noRound?: boolean }
   /** Suma de valores calculados. */
   | { keys: string[] }
   /** Suma de casillas menos otras casillas; `floor0`: si es negativo, 0. */
@@ -416,8 +451,12 @@ export type FormCasilla = {
   note?: string;
 };
 
+/** Formularios nacionales como datos: 300 (IVA), 350 (retención), 310 (consumo y bolsas), 2593 (anticipo SIMPLE), 260 (SIMPLE anual). */
+export const TAX_FORMS = ['300', '350', '310', '2593', '260'] as const;
+export type TaxFormCode = (typeof TAX_FORMS)[number];
+
 export type TaxFormDefinition = {
-  form: '300' | '350';
+  form: TaxFormCode;
   version: string;
   /** Primer periodo al que aplica (AAAA-MM). */
   validFrom: string;
@@ -457,7 +496,7 @@ export function fillForm(def: Pick<TaxFormDefinition, 'casillas'> & { rounding?:
     stack.add(n);
     const v = c.value;
     let out = 0;
-    if ('key' in v) out = round(val(v.key));
+    if ('key' in v) out = v.noRound ? val(v.key) : round(val(v.key));
     else if ('keys' in v) out = round(v.keys.reduce((s, k) => s + val(k), 0));
     else if ('sum' in v) {
       out = v.sum.reduce((s, x) => s + evalCasilla(x), 0) - (v.minus ?? []).reduce((s, x) => s + evalCasilla(x), 0);
@@ -471,7 +510,7 @@ export function fillForm(def: Pick<TaxFormDefinition, 'casillas'> & { rounding?:
 }
 
 /** Versión vigente del formulario para un periodo (la de `validFrom` más reciente que no lo supere). */
-export function formForPeriod<T extends Pick<TaxFormDefinition, 'form' | 'validFrom'>>(defs: T[], form: '300' | '350', firstMonth: string): T | null {
+export function formForPeriod<T extends Pick<TaxFormDefinition, 'form' | 'validFrom'>>(defs: T[], form: TaxFormCode, firstMonth: string): T | null {
   return defs.filter((d) => d.form === form && d.validFrom <= firstMonth).sort((a, b) => b.validFrom.localeCompare(a.validFrom))[0] ?? null;
 }
 
@@ -594,7 +633,7 @@ export const fileDeclarationSchema = z
     /** Casillas que el contador cambió en la DIAN frente al borrador ({ "78": 120000 }). */
     casillas: casillaOverrides.optional(),
     /** IVA: periodos cuya ReteIVA sufrida se imputa (por defecto, la ventana completa no imputada). */
-    reteIvaPeriods: z.array(z.string().regex(/^\d{4}-(B[1-6]|C[1-3])$/)).max(3).optional(),
+    reteIvaPeriods: z.array(z.string().regex(/^\d{4}(-(B[1-6]|C[1-3]))?$/)).max(3).optional(),
     notes: text(500).optional(),
   })
   .strict();
@@ -628,7 +667,7 @@ export const certificateSendSchema = z
 export const taxCalendarEntrySchema = z
   .object({
     obligation: z.enum(CALENDAR_OBLIGATIONS),
-    period: z.string().regex(/^(0[1-9]|1[0-2]|B[1-6]|C[1-3])$/),
+    period: z.string().regex(/^(0[1-9]|1[0-2]|B[1-6]|C[1-3]|A)$/),
     taxpayerClass: z.enum(['ANY', 'GRAN_CONTRIBUYENTE', 'OTHER']).optional(),
     digits: z.union([z.literal(1), z.literal(2)]),
     dueDates: z.record(z.string().regex(/^\d{1,2}$/), day),
@@ -655,7 +694,7 @@ export const taxYearConfigSchema = z
   .strict();
 
 const casillaValueSchema: z.ZodType<CasillaValue> = z.union([
-  z.object({ key: z.string().min(1).max(80) }).strict(),
+  z.object({ key: z.string().min(1).max(80), noRound: z.boolean().optional() }).strict(),
   z.object({ keys: z.array(z.string().min(1).max(80)).min(1).max(40) }).strict(),
   z.object({ sum: z.array(z.number().int().positive()).min(1).max(60), minus: z.array(z.number().int().positive()).max(30).optional(), floor0: z.boolean().optional() }).strict(),
   z.object({ const: z.number().int() }).strict(),

@@ -1,19 +1,22 @@
-import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { TAX_DISCLAIMER, TAX_FORM_DEFAULTS, TAX_OBLIGATIONS } from '@vendeya/shared';
+import { MUNICIPALITIES, SIMPLE_GROUPS, TAX_DISCLAIMER, TAX_FORM_DEFAULTS, TAX_FORM_DEFAULTS_B, TAX_OBLIGATIONS } from '@vendeya/shared';
 import type { Response } from 'express';
 import { PlatformAdmin, RequireFeature, Roles } from '../common/decorators';
 import { uploadOptions } from '../products/products.controller';
 import { TaxCalendarService } from './taxes-calendar.service';
 import { TaxDeclarationsService } from './taxes-declarations.service';
 import { XLSX_TYPE } from './taxes-docs';
+import { TaxIncService } from './taxes-inc.service';
 import { TaxIvaService } from './taxes-iva.service';
+import { TaxLocalService } from './taxes-local.service';
+import { TaxSimpleService } from './taxes-simple.service';
 import { TaxParamsService } from './taxes-params.service';
 import { TaxProfileService } from './taxes-profile.service';
 import { TaxWithholdingService } from './taxes-withholding.service';
-import { READ_ROLES, WRITE_ROLES } from './taxes.util';
+import { READ_ROLES, taxNotFound, WRITE_ROLES } from './taxes.util';
 
 const fileName = (n: string) => n.replace(/[^\w.-]/g, '_');
 
@@ -33,6 +36,9 @@ export class TaxesController {
     private readonly declarations: TaxDeclarationsService,
     private readonly calendar: TaxCalendarService,
     private readonly params: TaxParamsService,
+    private readonly local: TaxLocalService,
+    private readonly inc: TaxIncService,
+    private readonly simple: TaxSimpleService,
   ) {}
 
   private pdf(res: Response, out: { buffer: Buffer; name: string }) {
@@ -54,7 +60,105 @@ export class TaxesController {
   @Roles(...READ_ROLES)
   @Get('meta')
   meta() {
-    return { disclaimer: TAX_DISCLAIMER, obligations: TAX_OBLIGATIONS };
+    return { disclaimer: TAX_DISCLAIMER, obligations: TAX_OBLIGATIONS, municipalities: MUNICIPALITIES.map((m) => ({ code: m.code, name: m.name, department: m.department })), simpleGroups: SIMPLE_GROUPS };
+  }
+
+  // ───── Parte B: perfil (régimen, SIMPLE, impuesto al consumo, bolsas) ─────
+  @Roles(...READ_ROLES)
+  @Get('profile/b')
+  getProfileB(@Query('year') year?: string) {
+    return this.inc.profileB(/^\d{4}$/.test(year ?? '') ? Number(year) : undefined);
+  }
+
+  @Roles(...WRITE_ROLES)
+  @Put('profile/b')
+  putProfileB(@Body() body: unknown) {
+    return this.inc.updateProfileB(body);
+  }
+
+  // ───── Parte B: ciudades y establecimientos ─────
+  @Roles(...READ_ROLES)
+  @Get('cities')
+  cities(@Query('year') year?: string) {
+    return this.params.municipalities(/^\d{4}$/.test(year ?? '') ? Number(year) : undefined);
+  }
+
+  @Roles(...READ_ROLES)
+  @Get('cities/:cityCode')
+  async city(@Param('cityCode') cityCode: string, @Query('year') year?: string) {
+    const y = /^\d{4}$/.test(year ?? '') ? Number(year) : new Date(Date.now() - 5 * 3600_000).getUTCFullYear();
+    const c = /^\d{5}$/.test(cityCode) ? await this.params.municipal(cityCode, y) : null;
+    if (!c) taxNotFound(`No están cargados los datos de ese municipio para ${y}`, 'CITY_NOT_FOUND');
+    return c;
+  }
+
+  @Roles(...READ_ROLES)
+  @Get('establishments')
+  establishments(@Query('year') year?: string) {
+    return this.local.establishments(year);
+  }
+
+  @Roles(...WRITE_ROLES)
+  @Post('establishments')
+  createEstablishment(@Body() body: unknown) {
+    return this.local.createEstablishment(body);
+  }
+
+  @Roles(...WRITE_ROLES)
+  @Post('establishments/sync')
+  @HttpCode(200)
+  syncEstablishments() {
+    return this.local.syncFromLocations();
+  }
+
+  @Roles(...WRITE_ROLES)
+  @Put('establishments/:id')
+  updateEstablishment(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.local.updateEstablishment(id, body);
+  }
+
+  // ───── Parte B: ICA, ReteICA, impuesto al consumo y SIMPLE ─────
+  @Roles(...READ_ROLES)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('ica/:cityCode/:period')
+  async ica(@Res({ passthrough: true }) res: Response, @Param('cityCode') cityCode: string, @Param('period') period: string, @Query('format') format?: string) {
+    if (format === 'pdf') return this.pdf(res, await this.local.icaPdf(cityCode, period));
+    const { settlement: _s, ...out } = await this.local.icaLiquidation(cityCode, period);
+    return out;
+  }
+
+  @Roles(...READ_ROLES)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('reteica/:cityCode/:period')
+  async reteica(@Res({ passthrough: true }) res: Response, @Param('cityCode') cityCode: string, @Param('period') period: string, @Query('format') format?: string) {
+    if (format === 'pdf') return this.pdf(res, await this.local.reteIcaPdf(cityCode, period));
+    return this.local.reteIcaLiquidation(cityCode, period);
+  }
+
+  @Roles(...WRITE_ROLES)
+  @Post('reteica/:cityCode/align')
+  @HttpCode(200)
+  alignReteIca(@Param('cityCode') cityCode: string) {
+    return this.local.alignReteIca(cityCode);
+  }
+
+  @Roles(...READ_ROLES)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('inc/:period')
+  async incLiquidation(@Res({ passthrough: true }) res: Response, @Param('period') period: string, @Query('format') format?: string) {
+    if (format === 'pdf') return this.pdf(res, await this.inc.pdfFile(period));
+    const { payment: _p, ...out } = await this.inc.liquidation(period);
+    return out;
+  }
+
+  @Roles(...READ_ROLES)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('simple/:period')
+  async simpleLiquidation(@Res({ passthrough: true }) res: Response, @Param('period') period: string, @Query('format') format?: string) {
+    if (format === 'pdf') return this.pdf(res, await this.simple.pdfFile(period));
+    const l = await this.simple.liquidation(period);
+    const { settlement: _s, payment: _p, ...out } = l as typeof l & { settlement?: unknown; payment?: unknown };
+    return out;
   }
 
   @Roles(...READ_ROLES)
@@ -162,46 +266,46 @@ export class TaxesController {
 
   @Roles(...READ_ROLES)
   @Get('declarations/:obligation/:period')
-  get(@Param('obligation') obligation: string, @Param('period') period: string) {
-    return this.declarations.get(obligation, period);
+  get(@Param('obligation') obligation: string, @Param('period') period: string, @Query('jurisdiction') jurisdiction?: string) {
+    return this.declarations.get(obligation, period, jurisdiction);
   }
 
   @Roles(...WRITE_ROLES)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('declarations/:obligation/:period/file')
   @HttpCode(200)
-  file(@Param('obligation') obligation: string, @Param('period') period: string, @Body() body: unknown) {
-    return this.declarations.file(obligation, period, body);
+  file(@Param('obligation') obligation: string, @Param('period') period: string, @Body() body: unknown, @Query('jurisdiction') jurisdiction?: string) {
+    return this.declarations.file(obligation, period, body, jurisdiction);
   }
 
   @Roles(...WRITE_ROLES)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('declarations/:obligation/:period/pay')
   @HttpCode(200)
-  pay(@Param('obligation') obligation: string, @Param('period') period: string, @Body() body: unknown) {
-    return this.declarations.pay(obligation, period, body);
+  pay(@Param('obligation') obligation: string, @Param('period') period: string, @Body() body: unknown, @Query('jurisdiction') jurisdiction?: string) {
+    return this.declarations.pay(obligation, period, body, jurisdiction);
   }
 
   @Roles(...WRITE_ROLES)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('declarations/:obligation/:period/repost')
   @HttpCode(200)
-  repost(@Param('obligation') obligation: string, @Param('period') period: string) {
-    return this.declarations.repost(obligation, period);
+  repost(@Param('obligation') obligation: string, @Param('period') period: string, @Query('jurisdiction') jurisdiction?: string) {
+    return this.declarations.repost(obligation, period, jurisdiction);
   }
 
   @Roles(...WRITE_ROLES)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Post('declarations/:obligation/:period/attachments')
   @UseInterceptors(FileInterceptor('file', uploadOptions(5 * 1024 * 1024)))
-  attach(@Param('obligation') obligation: string, @Param('period') period: string, @Body('kind') kind: string | undefined, @UploadedFile() file?: Express.Multer.File) {
-    return this.declarations.attach(obligation, period, kind, file);
+  attach(@Param('obligation') obligation: string, @Param('period') period: string, @Body('kind') kind: string | undefined, @UploadedFile() file?: Express.Multer.File, @Query('jurisdiction') jurisdiction?: string) {
+    return this.declarations.attach(obligation, period, kind, file, jurisdiction);
   }
 
   @Roles(...READ_ROLES)
   @Get('declarations/:obligation/:period/attachments/:attachmentId')
-  attachment(@Param('obligation') obligation: string, @Param('period') period: string, @Param('attachmentId') attachmentId: string) {
-    return this.declarations.attachmentUrl(obligation, period, attachmentId);
+  attachment(@Param('obligation') obligation: string, @Param('period') period: string, @Param('attachmentId') attachmentId: string, @Query('jurisdiction') jurisdiction?: string) {
+    return this.declarations.attachmentUrl(obligation, period, attachmentId, jurisdiction);
   }
 
   // ───── Formularios (definición vigente, solo lectura) ─────
@@ -226,7 +330,7 @@ export class PlatformTaxParamsController {
 
   @Get('forms')
   async forms() {
-    return { forms: await this.params.forms(), defaults: TAX_FORM_DEFAULTS.map((f) => ({ form: f.form, version: f.version })) };
+    return { forms: await this.params.forms(), defaults: [...TAX_FORM_DEFAULTS, ...TAX_FORM_DEFAULTS_B].map((f) => ({ form: f.form, version: f.version })) };
   }
 
   @Put('forms/:form/:version')
@@ -242,5 +346,50 @@ export class PlatformTaxParamsController {
   @Put(':year')
   put(@Param('year', ParseIntPipe) year: number, @Body() body: unknown) {
     return this.params.putYear(year, body);
+  }
+}
+
+/**
+ * Plataforma, parte B: parámetros de ICA/ReteICA por municipio y año (tarifas, regímenes, avisos, bomberil, calendario
+ * y casillas genéricas) y parámetros nacionales por año (bolsas, INC, tablas y calendario del SIMPLE). Auditado.
+ */
+@ApiTags('platform')
+@PlatformAdmin()
+@Controller('platform/tax-local')
+export class PlatformTaxLocalController {
+  constructor(private readonly params: TaxParamsService) {}
+
+  @Get('municipal')
+  municipal(@Query('year') year?: string) {
+    return this.params.municipalities(/^\d{4}$/.test(year ?? '') ? Number(year) : undefined);
+  }
+
+  @Get('municipal/:cityCode/:year')
+  async getMunicipal(@Param('cityCode') cityCode: string, @Param('year', ParseIntPipe) year: number) {
+    const c = await this.params.municipal(cityCode, year);
+    if (!c) taxNotFound('No hay parámetros de ese municipio para ese año', 'CITY_NOT_FOUND');
+    return c;
+  }
+
+  @Put('municipal/:cityCode/:year')
+  putMunicipal(@Param('cityCode') cityCode: string, @Param('year', ParseIntPipe) year: number, @Body() body: unknown) {
+    return this.params.putMunicipal(cityCode, year, body);
+  }
+
+  @Get('national')
+  national() {
+    return this.params.listNational();
+  }
+
+  @Get('national/:year')
+  async getNational(@Param('year', ParseIntPipe) year: number) {
+    const c = await this.params.national(year);
+    if (!c) taxNotFound(`No hay parámetros nacionales de la parte B para ${year}`, 'TAX_YEAR_NOT_FOUND');
+    return c;
+  }
+
+  @Put('national/:year')
+  putNational(@Param('year', ParseIntPipe) year: number, @Body() body: unknown) {
+    return this.params.putNational(year, body);
   }
 }

@@ -2,14 +2,17 @@ import {
   computeInvoice,
   computePosTotals,
   expectedCash,
+  formatCOP,
+  plasticBagTax,
   POS_DISCOUNT_SUPERVISOR_PCT,
   POS_PAYMENT_KEYS,
   TAX_CODES,
+  TAX_NATIONAL_DEFAULTS,
   type PosPaymentMethod,
   type PosTotals,
 } from '@vendeya/shared';
 import { matches, normalize } from '@/lib/text';
-import type { CartLine, PosCloseSummary, PosMovementRecord, PosProduct, PosRegister, PosSaleRecord, PosSaleUnit } from './types';
+import type { CartLine, PosCatalogSettings, PosCloseSummary, PosMovementRecord, PosProduct, PosRegister, PosSaleRecord, PosSaleUnit } from './types';
 
 /**
  * Lógica pura del POS (sin Vue ni IndexedDB) para poder probarla. Los totales, pagos y efectivo
@@ -183,4 +186,40 @@ export function parsePesos(v: string | number | null | undefined): number {
   if (typeof v === 'number') return Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0;
   const digits = (v ?? '').replace(/[^0-9]/g, '');
   return digits ? Math.min(1_000_000_000, Number(digits)) : 0;
+}
+
+// ───────────────────────── Bolsas plásticas ─────────────────────────
+
+/** Máximo de bolsas por venta (`posSaleSchema.plasticBags`). */
+export const MAX_PLASTIC_BAGS = 500;
+/** Preferencia del dispositivo cuando el catálogo aún no informa si el comercio tiene activado el impuesto de bolsas. */
+export const BAGS_DEVICE_KEY = 'vy-ops-pos-bags';
+
+/** Cantidad de bolsas válida (entero entre 0 y 500). */
+export function clampBags(n: unknown): number {
+  const v = Math.trunc(Number(n));
+  return Number.isFinite(v) ? Math.min(MAX_PLASTIC_BAGS, Math.max(0, v)) : 0;
+}
+
+/**
+ * ¿Mostrar el contador «Bolsas» en el POS? Manda el comercio (`settings.plasticBagsEnabled` del catálogo, cuando el
+ * API lo envíe); si el catálogo no trae el dato, se usa la preferencia guardada en este dispositivo (Ajustes).
+ */
+export function bagsCounterVisible(settings: Pick<PosCatalogSettings, 'plasticBagsEnabled'> | null | undefined, devicePref: boolean): boolean {
+  const flag = settings?.plasticBagsEnabled;
+  return typeof flag === 'boolean' ? flag : devicePref;
+}
+
+/** Tarifa por bolsa: la del catálogo (si el API la envía) o la nacional del año de la venta (datos compartidos). */
+export function bagRateFor(settings: Pick<PosCatalogSettings, 'plasticBagRate'> | null | undefined, day: string): number | null {
+  if (typeof settings?.plasticBagRate === 'number' && settings.plasticBagRate > 0) return settings.plasticBagRate;
+  const year = Number(day.slice(0, 4));
+  return TAX_NATIONAL_DEFAULTS.find((c) => c.year === year)?.plasticBag.rate ?? null;
+}
+
+/** «Impuesto de bolsas: 3 × $73 = $219 (se declara en el formulario 310)». */
+export function bagsTaxText(count: number, rate: number | null): string {
+  if (!count) return '';
+  if (!rate) return `Impuesto de bolsas: ${count} bolsa${count === 1 ? '' : 's'} (se declara en el formulario 310)`;
+  return `Impuesto de bolsas: ${count} × ${formatCOP(rate)} = ${formatCOP(plasticBagTax(count, rate))} (se declara en el formulario 310)`;
 }

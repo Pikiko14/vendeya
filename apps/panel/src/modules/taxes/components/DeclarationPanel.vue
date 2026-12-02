@@ -7,7 +7,7 @@ import Card from '@/components/ui/Card.vue';
 import Skeleton from '@/components/ui/Skeleton.vue';
 import { accountingDay } from '@/modules/accounting/api';
 import { toast } from '@/stores/toast';
-import { attachmentError, DIAN_PORTAL_URL, dueText, friendlyError, taxesApi, todayISO, type Declaration } from '../api';
+import { attachmentError, DIAN_PORTAL_URL, dueText, friendlyError, settlesOnFile, taxesApi, todayISO, type Declaration } from '../api';
 import { useTaxesStore } from '../store';
 import FileDeclarationDialog from './FileDeclarationDialog.vue';
 import PayDeclarationDialog from './PayDeclarationDialog.vue';
@@ -32,8 +32,11 @@ const props = withDefaults(
     reteIvaPeriods?: string[];
     /** false = periodo sin operaciones: no hay que presentarla. */
     required?: boolean;
+    /** ICA y ReteICA: municipio (código DANE) de la declaración. */
+    jurisdiction?: string | null;
+    jurisdictionName?: string | null;
   }>(),
-  { required: true, periodEnd: null, dueDate: null, daysLeft: null, draftSaldoAFavor: 0, reteIvaPeriods: undefined },
+  { required: true, periodEnd: null, dueDate: null, daysLeft: null, draftSaldoAFavor: 0, reteIvaPeriods: undefined, jurisdiction: null, jurisdictionName: null },
 );
 const emit = defineEmits<{ changed: [d: Declaration] }>();
 const store = useTaxesStore();
@@ -51,14 +54,23 @@ async function load() {
   loading.value = true;
   error.value = null;
   try {
-    decl.value = await taxesApi.declaration(props.obligation, props.period);
+    decl.value = await taxesApi.declaration(props.obligation, props.period, props.jurisdiction);
   } catch (e) {
     error.value = friendlyError(e, 'No pudimos consultar la declaración');
   } finally {
     loading.value = false;
   }
 }
-watch(() => [props.obligation, props.period] as const, load, { immediate: true });
+watch(() => [props.obligation, props.period, props.jurisdiction] as const, load, { immediate: true });
+/** ICA y ReteICA se presentan ante el municipio, no ante la DIAN. */
+const municipal = computed(() => props.obligation === 'ICA' || props.obligation === 'RETEICA');
+const settlementLabel = computed(() =>
+  props.obligation === 'ICA'
+    ? store.term('Gasto del ICA', 'Causación del ICA (5115 / 2412)')
+    : props.obligation === 'SIMPLE_ANUAL'
+      ? store.term('Cierre del SIMPLE del año', 'Cierre del SIMPLE (5405 / 1355 / 2404)')
+      : store.term('Cierre del IVA', 'Nota de cierre (24080101 / 24080501)'),
+);
 
 const status = computed(() => decl.value?.status ?? 'PENDING');
 const amountDue = computed(() => decl.value?.amountDue ?? props.draftAmountDue);
@@ -68,7 +80,7 @@ const canPay = computed(() => store.canManage && status.value === 'FILED' && (de
 const missingVoucher = computed(() => {
   const d = decl.value;
   if (!d || d.status === 'PENDING') return false;
-  if (d.obligation === 'IVA' && !d.settlementVoucher) return true;
+  if (settlesOnFile(d.obligation) && !d.settlementVoucher) return true;
   return d.status === 'PAID' && (d.paidAmount ?? 0) > 0 && !d.paymentVoucher;
 });
 
@@ -80,7 +92,7 @@ function onDone(d: Declaration) {
 async function repost() {
   reposting.value = true;
   try {
-    const d = await taxesApi.repost(props.obligation, props.period);
+    const d = await taxesApi.repost(props.obligation, props.period, props.jurisdiction);
     onDone(d);
     if (d.posting?.status === 'PENDING') toast.error('Aún no se pudo contabilizar', d.posting.reason ?? undefined);
     else toast.success('Contabilización al día');
@@ -93,7 +105,7 @@ async function repost() {
 
 async function openAttachment(id: string) {
   try {
-    const r = await taxesApi.attachment(props.obligation, props.period, id);
+    const r = await taxesApi.attachment(props.obligation, props.period, id, props.jurisdiction);
     window.open(r.url, '_blank', 'noopener');
   } catch (e) {
     toast.error('No pudimos abrir el archivo', friendlyError(e));
@@ -109,7 +121,7 @@ async function onPick(e: Event) {
   if (err) return void toast.error('Archivo no válido', err);
   uploading.value = true;
   try {
-    onDone(await taxesApi.attach(props.obligation, props.period, f, 'OTHER'));
+    onDone(await taxesApi.attach(props.obligation, props.period, f, 'OTHER', props.jurisdiction));
     toast.success('Archivo adjuntado');
   } catch (e2) {
     toast.error('No se pudo adjuntar', friendlyError(e2));
@@ -137,11 +149,13 @@ const KIND_LABEL = { FORM: 'Formulario', RECEIPT: 'Recibo de pago', OTHER: 'Otro
       <template v-if="status === 'PENDING' && required !== false">
         <p>
           <template v-if="dueDate">{{ dueText(daysLeft, dueDate) }} ({{ accountingDay(dueDate) }}).</template>
+          <template v-else-if="municipal">La fecha de vencimiento de {{ jurisdictionName ?? 'esta ciudad' }} aún no está cargada. Revísala en la Secretaría de Hacienda del municipio.</template>
           <template v-else>La fecha de vencimiento aún no está cargada. Revísala en el calendario de la DIAN.</template>
         </p>
         <ol class="list-decimal space-y-1 pl-5 text-fg-muted">
           <li>Revisa el borrador con tu contador.</li>
-          <li>
+          <li v-if="municipal">Preséntala en el portal o la ventanilla de la Secretaría de Hacienda de {{ jurisdictionName ?? 'tu municipio' }}.</li>
+          <li v-else>
             Preséntala en el
             <a :href="DIAN_PORTAL_URL" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 font-medium text-primary hover:underline">portal de la DIAN <ExternalLink class="h-3 w-3" aria-hidden="true" /><span class="sr-only">(se abre en otra pestaña)</span></a>.
           </li>
@@ -163,7 +177,7 @@ const KIND_LABEL = { FORM: 'Formulario', RECEIPT: 'Recibo de pago', OTHER: 'Otro
       <div v-if="decl?.settlementVoucher || decl?.paymentVoucher" class="rounded-lg bg-muted/40 p-3" data-testid="decl-vouchers">
         <p class="text-xs font-medium text-fg-muted">Movimientos contables creados automáticamente</p>
         <ul class="mt-1 space-y-0.5">
-          <li v-if="decl.settlementVoucher">{{ store.term('Cierre del IVA', 'Nota de cierre (24080101 / 24080501)') }}: <TaxLink :to="decl.settlementVoucher.link ?? `/contabilidad/comprobantes/${decl.settlementVoucher.id}`">{{ decl.settlementVoucher.number }}</TaxLink></li>
+          <li v-if="decl.settlementVoucher">{{ settlementLabel }}: <TaxLink :to="decl.settlementVoucher.link ?? `/contabilidad/comprobantes/${decl.settlementVoucher.id}`">{{ decl.settlementVoucher.number }}</TaxLink></li>
           <li v-if="decl.paymentVoucher">{{ store.term('Pago', 'Egreso') }}: <TaxLink :to="decl.paymentVoucher.link ?? `/contabilidad/comprobantes/${decl.paymentVoucher.id}`">{{ decl.paymentVoucher.number }}</TaxLink></li>
         </ul>
       </div>
@@ -202,8 +216,19 @@ const KIND_LABEL = { FORM: 'Formulario', RECEIPT: 'Recibo de pago', OTHER: 'Otro
       :draft-amount-due="draftAmountDue"
       :draft-saldo-a-favor="draftSaldoAFavor"
       :rete-iva-periods="reteIvaPeriods"
+      :jurisdiction="jurisdiction"
+      :jurisdiction-name="jurisdictionName"
       @filed="onDone"
     />
-    <PayDeclarationDialog v-model:open="payOpen" :obligation="obligation" :period="period" :amount-due="amountDue" :filed-at="decl?.filedAt ?? todayISO()" @paid="onDone" />
+    <PayDeclarationDialog
+      v-model:open="payOpen"
+      :obligation="obligation"
+      :period="period"
+      :amount-due="amountDue"
+      :filed-at="decl?.filedAt ?? todayISO()"
+      :jurisdiction="jurisdiction"
+      :jurisdiction-name="jurisdictionName"
+      @paid="onDone"
+    />
   </Card>
 </template>

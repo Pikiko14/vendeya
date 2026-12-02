@@ -217,7 +217,16 @@ export class PosService {
         });
       }
     }
-    const posSettings = { discountSupervisorPct: settings.discountSupervisorPct, defaultDocument: settings.defaultDocument, einvoicingReady: readiness.ready, receiptFooter: settings.receiptFooter, allowOversell: settings.allowOversell, cashDiffSupervisorThreshold: settings.cashDiffSupervisorThreshold };
+    // Impuesto a las bolsas plásticas: la caja muestra el contador solo si el comercio lo activó en Impuestos.
+    const taxProfile = await this.prisma.db.taxProfile.findFirst({ select: { plasticBagsEnabled: true } }).catch(() => null);
+    const plasticBagsEnabled = !!taxProfile?.plasticBagsEnabled;
+    let plasticBagRate: number | null = null;
+    if (plasticBagsEnabled) {
+      const year = Number(new Date(now.getTime() - 5 * 3600_000).toISOString().slice(0, 4));
+      const row = await this.prisma.system.taxNationalParams.findUnique({ where: { year } }).catch(() => null);
+      plasticBagRate = (row?.config as { plasticBag?: { rate?: number | null } } | undefined)?.plasticBag?.rate ?? null;
+    }
+    const posSettings = { discountSupervisorPct: settings.discountSupervisorPct, defaultDocument: settings.defaultDocument, einvoicingReady: readiness.ready, receiptFooter: settings.receiptFooter, allowOversell: settings.allowOversell, cashDiffSupervisorThreshold: settings.cashDiffSupervisorThreshold, plasticBagsEnabled, plasticBagRate };
     const version = createHash('sha256')
       .update(JSON.stringify({ items: items.map(({ imageUrl: _i, ...x }) => x), categories, posSettings }))
       .digest('hex')

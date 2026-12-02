@@ -24,6 +24,7 @@ import {
   liquidationSteps,
   periodLabelCap,
   taxesApi,
+  todayISO,
   type IvaLiquidation,
   type IvaTab,
 } from '../api';
@@ -57,8 +58,10 @@ const period = computed({
 });
 
 async function resolveDefault() {
-  await store.ensureProfile();
-  await router.replace({ name: 'taxes-iva', params: { period: currentIvaPeriod(store.profile?.periodicity) } });
+  await Promise.all([store.ensureProfile(), store.ensureProfileB()]);
+  // Régimen SIMPLE: el IVA se declara una vez al año (periodo AAAA).
+  const p = store.isSimple ? todayISO().slice(0, 4) : currentIvaPeriod(store.profile?.periodicity);
+  await router.replace({ name: 'taxes-iva', params: { period: p } });
 }
 
 async function load() {

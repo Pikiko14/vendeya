@@ -1,4 +1,4 @@
-# Impuestos — Contabilidad fase 3 (parte A)
+# Impuestos — Contabilidad fase 3 (partes A y B)
 
 IVA (formulario 300), retención en la fuente (formulario 350), certificados de retención, retenciones que te
 practicaron, calendario tributario con avisos y registro de declaraciones (presentación y pago con su
@@ -158,9 +158,133 @@ certificados): OWNER, ADMIN, ACCOUNTANT. Se auditan: `taxes.profile`, `taxes.per
 7. Cuentas del cierre (13552001, 24080501, 53052002, ajuste al peso) y el tratamiento de intereses y sanciones.
 
 ## 9. Fuera de alcance / pendientes
-Régimen Simple (declaración anual consolidada de IVA y anticipos), IVA de prestadores del exterior (F325),
-impuesto al consumo, renta (F110/F210), ICA municipal, correcciones de declaraciones (casillas 25/26) y anulación de
+IVA de prestadores del exterior (F325), renta (F110/F210), correcciones de declaraciones (casillas 25/26) y anulación de
 una presentación registrada (hoy: corrección manual con un comprobante del contador), sanciones automáticas.
 
 ## 10. Pruebas
 `apps/api/test/phase21-taxes.e2e.ts` y `packages/shared/src/taxes.test.ts`.
+
+---
+
+# Parte B — ICA y ReteICA por municipio, impuesto al consumo, bolsas plásticas y Régimen SIMPLE
+
+API en `apps/api/src/taxes/` (`taxes-local.service.ts`, `taxes-inc.service.ts`, `taxes-simple.service.ts`,
+`taxes-obligations-b.service.ts`, `plastic-bags.ts`), cálculos puros en `packages/shared/src/taxes-local.ts` y
+semillas en `packages/shared/src/tax-defaults-b.ts`. Contrato REST para el panel: `impuestos-api-B.md` (notas de la
+sesión). Misma función de plan (`accounting`), mismos roles y el mismo aviso `TAX_DISCLAIMER` que la parte A.
+
+## B1. Fuentes oficiales (investigación del 2026-12-02, `impuestos-fuentes-B.md`)
+
+| Tema | Fuente | Estado |
+|---|---|---|
+| ICA Bogotá — tarifas 2025-2026 | Acuerdo 65 de 2002 art. 3 (+ Acuerdo 780 de 2020 art. 6), SISJUR | Tarifas confirmadas; correspondencia CIIU → grupo **por validar** (`verified:false` en esas filas) |
+| ICA Bogotá — Acuerdo 1084 de 2026 | Art. 21 (sustituye el art. 3 del Acuerdo 65), compilado en el Decreto Distrital 517 de 2026 | Confirmado. Transición como datos: bimestrales desde noviembre-diciembre de 2026 (**lectura de VendeYa**, por validar), anuales desde 2027 |
+| Bogotá: periodicidad, avisos, bomberil, calendario | Res. SDH 195 de 2025; Decreto 517 de 2026 arts. 93-95, 152-153, 278, 424-439; Decreto 639 de 2025 | Confirmado: bimestral si el impuesto a cargo del año anterior supera 391 UVT; avisos 15 %; bomberil 1 % desde 43.498 UVT (2026) — 38.000 UVT del acuerdo nuevo con año de vigencia por validar |
+| Medellín | Acuerdo 093 de 2023 (Gaceta 5281) arts. 43, 61-68, 71, 76-106; calendario Res. 202550100057 de 2025 | Tarifas confirmadas en el acuerdo; modificaciones posteriores **no revisadas**. ReteICA 1,8 ‰ fija y base de 15 UVT (confirmado) |
+| Cali | Decreto 0416 de 2021 (compilado) arts. 76, 93-127; calendario Res. 0607 de 2025 | Tarifas por validar (Acuerdos 0529/2022 y 0586/2024 no legibles). Bomberil sobre el predial, no sobre el ICA |
+| Barranquilla | — | **Sin investigar**: estructura vacía, `researched:false`, `verified:false`. VendeYa no calcula su ICA hasta que la plataforma cargue los datos |
+| Bucaramanga | Decreto 0040 de 2022 (compilado) arts. 76-103, 393-401 | Compilado de 2022 (vigencia 2026 por validar); correspondencia CIIU → código municipal sugerida; calendario 2026 no localizado |
+| INC restaurantes y bares | Arts. 512-1, 512-9, 512-11 a 512-13 E.T.; formulario 310 (Res. DIAN 16 de 2019) | Confirmado: 8 %, no responsables < 3.500 UVT con un local, franquicias excluidas |
+| Bolsas plásticas | Art. 512-15 E.T.; Circular DIAN 000005 de 2025 ($73 en 2026) | 2026 confirmado; 2025 ($70) **por validar** |
+| SIMPLE | Arts. 903-916 E.T. (art. 908 mod. Ley 2277 de 2022 y Sent. C-540 de 2023); Res. DIAN 81 de 2024 (2593) y 187 de 2024 (260); calendario DIAN 2026 | Tarifas confirmadas; rangos bimestrales de profesionales (3P) **por validar**; casillas de 2593/260 genéricas (anexos no legibles) |
+
+## B2. Nada fijo por año ni por ciudad
+
+| Dato | Dónde vive | Edita |
+|---|---|---|
+| Tarifas por actividad (con vigencia `from`/`to` y `appliesTo` para transiciones), periodicidad, regímenes (simplificado, preferencial, no declarante), avisos, bomberil, ICA consolidado del SIMPLE, ReteICA (tarifa fija o de la actividad, base mínima, periodicidad), calendario y casillas genéricas | `MunicipalTaxParams` (código DANE + año) | Plataforma: `PUT /api/platform/tax-local/municipal/:cityCode/:year` (auditado `platform.tax_municipal`) |
+| Tarifa por bolsa y niveles, tarifa y umbral del INC, tablas del SIMPLE (anticipo y anual), exoneración de anticipos, calendario del SIMPLE y del IVA anual | `TaxNationalParams` (año) | Plataforma: `PUT /api/platform/tax-local/national/:year` (auditado `platform.tax_national`) |
+| Formularios 310, 2593 y 260 | `TaxFormDefinition` | `PUT /api/platform/tax-params/forms/:form/:version` |
+
+Las semillas se crean si faltan (`seedTaxParamsB`); nunca pisan lo editado. Si una ciudad o un año no tiene fechas, el
+calendario devuelve `calendarMissing` en la obligación y `missingCalendars` con el mensaje «carga las fechas…».
+
+## B3. Datos del comercio (migración `20261218110000_taxes_b`, aditiva)
+
+- `TaxEstablishment` (RLS `tenant_isolation` FORCE): sede (`locationId`) → municipio (`cityCode` DANE), actividad CIIU,
+  grupo residual, principal (`isMain`), avisos a la calle, sobretasa bomberil (null = según el umbral), régimen y
+  periodicidad confirmados por el contador (`confirmedAt`).
+- `TaxProfile`: `taxRegime` (ORDINARIO/SIMPLE), `simpleGroup` (1, 2, 3, 3P, 6), `incResponsible` (null = sugerido),
+  `incFranchise`, `plasticBagsEnabled`, `prevYearIncome` (ingresos de un año escritos por el contador).
+- `TaxDeclaration` y `TaxDeadlineAlert`: columna `jurisdiction` (municipio de ICA/ReteICA; '' en las nacionales) dentro
+  de la llave única. Obligaciones válidas: `IVA, RETENCION, ICA, RETEICA, INC, SIMPLE_ANTICIPO, SIMPLE_ANUAL`.
+- `Order.plasticBags` / `plasticBagTax` y `PosSale.plasticBags` (por defecto 0: compatible con lo existente).
+
+## B4. Cómo se calcula
+
+**Atribución de ingresos a la ciudad.** Cada venta queda en el libro con el centro de costo de su sede; la sede
+pertenece a un establecimiento y el establecimiento a un municipio. Lo que no tiene sede (facturas electrónicas
+directas, movimientos manuales) o es de una sede sin establecimiento va al **establecimiento principal** (se informa en
+`attribution.unassignedIncome`). Base = cuentas 41 (sin 4175) − 4175, sin los comprobantes de las declaraciones.
+
+**ICA** (por ciudad y periodo, `AAAA-Bn` bimestral o `AAAA` anual según el régimen): por establecimiento, base ×
+tarifa por mil de su CIIU (el código más largo; en transiciones, la tarifa vigente en el primer mes del periodo y para
+su periodicidad; si no hay, la residual del grupo, con aviso); avisos y tableros = % del ICA de los establecimientos con
+avisos; sobretasa bomberil = % del ICA si el establecimiento está marcado o si los ingresos del año llegan al umbral
+(Bogotá: solo en el último bimestre o en la anual); menos la ReteICA que te practicaron (13551801, atribuida igual que
+los ingresos) y el saldo a favor de la declaración anterior de la misma ciudad. Régimen sugerido con los ingresos del
+año anterior en la ciudad (simplificado de Medellín ≤ 2.500 UVT, preferencial de Bucaramanga < 1.500 UVT con cuota
+fija, Bogotá bimestral si el impuesto supera 391 UVT). Los regímenes que no declaran no generan obligación.
+
+**ReteICA practicada** (por ciudad; bimestral o mensual según la ciudad): comprobantes con 2368 cuya sede está en la
+ciudad (o del principal). Regla de la ciudad: Medellín 1,8 ‰ fija y 15 UVT (aviso si Compras o una retención usan otra
+tarifa; `POST /taxes/reteica/05001/align` ajusta Compras); Bogotá, Cali y Bucaramanga: tarifa de la actividad del
+proveedor (aviso para revisarla por proveedor).
+
+**Impuesto al consumo (310, bimestral, mismas fechas que el IVA bimestral)**: INC del libro (24950501) por comprobante,
+con la base del documento (líneas INC_8 del pedido o del POS, subtotales INC de la factura); bolsas (24950502) con la
+cantidad del pedido. Responsable sugerido: personas jurídicas, o naturales con ingresos del año anterior ≥ 3.500 UVT
+(UVT del año anterior) o con más de un local, que vendan productos INC_8. Franquicias: no causan INC (aviso). Casillas
+27/34 (restaurantes) y 40–49 (bolsas: cantidades sin redondear, impuesto en miles; la casilla 50 no suma cantidades).
+
+**Bolsas plásticas**: en el POS (`plasticBags` de la venta) y en los pedidos del panel (`plasticBags`). Impuesto =
+bolsas × tarifa del año, guardado en `Order.plasticBagTax`. **El total cobrado no cambia**: al contabilizar la venta el
+impuesto se separa del ingreso y va a **24950502** (regla Venta → «Impuesto a las bolsas plásticas»). Para cobrarlo al
+cliente, el comercio vende la bolsa como producto (p. ej. «Bolsa plástica» a $73, excluida) o lo incluye en el precio.
+
+**SIMPLE**: anticipo bimestral = ingresos del bimestre × tarifa del grupo según el rango del bimestre en UVT; el ICA
+consolidado por municipio (tarifa por mil del grupo en `simpleConsolidated` de la ciudad) se informa como componente
+**integrado** (componente nacional = SIMPLE − ICA) y se adiciona el INC del bimestre (24950501). Personas naturales con
+ingresos del año anterior ≤ 3.500 UVT: sin anticipos. Anual (260): tarifa anual + INC del año − anticipos presentados.
+Con SIMPLE se ocultan (lo dice la ley): retención en la fuente (art. 911 E.T.), ICA municipal (integrado, art. 907),
+INC en el 310 (va en el 2593/260, DUR 1.6.1.13.2.50 par. 2; las bolsas siguen en el 310) e IVA bimestral o
+cuatrimestral (pasa a una declaración anual `AAAA`, art. 915).
+
+## B5. Asientos (idempotentes, `TAX_DECLARATION`) — evento de reglas «ICA, impuesto al consumo y SIMPLE» (`LOCAL_TAXES`)
+
+Cuentas nuevas (versión de reglas 5, los comercios existentes las reciben una vez): 13552002 saldo a favor de ICA,
+13559501 anticipos del SIMPLE, 24040501 SIMPLE por pagar, 24120502 avisos y tableros, 24120503 sobretasa bomberil,
+24950502 bolsas plásticas, 51150501/02/03 gasto de ICA, avisos y bomberil, 54050501 impuesto SIMPLE.
+
+| Evento | Débito | Crédito |
+|---|---|---|
+| Venta con bolsas | — | 24950502 (bolsas × tarifa) en lugar de esa parte del ingreso |
+| Presentación del ICA | 51150501 ICA, 51150502 avisos, 51150503 bomberil (pesos exactos); 13552002 si queda saldo a favor | 13551801 ReteICA sufrida (por cliente), 13552002 saldo anterior, 24120501 valor a pagar (miles); ajuste al peso |
+| Pago del ICA | 24120501 (+ intereses 53052002) | Banco |
+| Pago de ReteICA | 23680101 por proveedor | Banco; ajuste al peso |
+| Pago del 310 | 24950501 y 24950502 del periodo | Banco; ajuste al peso |
+| Pago del anticipo SIMPLE | 13559501 | Banco |
+| Presentación del SIMPLE anual | 54050501 impuesto del año; 24950501 INC del año | 13559501 anticipos aplicados; 24040501 por pagar; ajuste al peso |
+| Pago del SIMPLE anual | 24040501 | Banco |
+
+Tercero de las líneas municipales: «terceros varios» (el municipio no se crea como tercero; el contador puede
+reclasificar). El ICA se registra como gasto **al presentar**: si el contador lo causa cada mes, debe ajustar la regla.
+
+## B6. Lo que el contador debe validar (parte B)
+
+1. Tarifas por validar: correspondencia CIIU de Bogotá (tabla anterior al 1084), Medellín (modificaciones posteriores
+   al Acuerdo 093), Cali (Acuerdos 0529/2022 y 0586/2024), Bucaramanga (códigos municipales y vigencia 2026).
+2. Transición del Acuerdo 1084 (desde qué bimestre aplica a los bimestrales) y el umbral de la sobretasa bomberil.
+3. **Barranquilla**: cargar tarifas, periodicidad, ReteICA, avisos, bomberil y calendario antes de usarla.
+4. Atribución de ingresos por sede y los ingresos sin sede asignados al establecimiento principal; exclusiones e
+   ingresos fuera del municipio (casilla 12 genérica en 0).
+5. Casillas municipales y del 2593/260: diseño **genérico** (no son los formularios oficiales).
+6. SIMPLE: rangos bimestrales del grupo 3P, tratamiento del componente ICA (integrado en la tarifa) y tarifas del ICA
+   consolidado por ciudad (en las semillas solo está Bogotá 2027); INC del SIMPLE en la declaración anual.
+7. Bolsas: tarifa 2025 ($70) sin confirmar; niveles diferenciales (VendeYa usa la tarifa plena); la factura
+   electrónica aún no lleva el tributo de bolsas (debe indicar el número de bolsas y su valor).
+8. Calendarios no cargados: ICA anual 2026 de Medellín y Cali, Barranquilla, Bucaramanga, SIMPLE anual e IVA anual del
+   año gravable 2026 (vencen en 2027).
+
+## B7. Pruebas
+`apps/api/test/phase22-taxes-b.e2e.ts` y `packages/shared/src/taxes-local.test.ts`.

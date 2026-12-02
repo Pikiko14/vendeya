@@ -9,7 +9,7 @@ import FormField from '@/components/ui/FormField.vue';
 import Input from '@/components/ui/Input.vue';
 import FileDrop from '@/modules/purchases/components/FileDrop.vue';
 import PaidFromField from '@/modules/purchases/components/PaidFromField.vue';
-import { ATTACH_ACCEPT, attachmentError, friendlyError, payErrors, payPayload, periodLabel, taxesApi, todayISO, type Declaration, type PayForm } from '../api';
+import { ATTACH_ACCEPT, attachmentError, friendlyError, obligationShort, payErrors, payPayload, periodLabel, taxesApi, todayISO, type Declaration, type PayForm } from '../api';
 import TaxLink from './TaxLink.vue';
 
 /**
@@ -17,7 +17,8 @@ import TaxLink from './TaxLink.vue';
  * el dinero y el recibo. VendeYa crea solo el egreso contable y lo enlaza.
  */
 const open = defineModel<boolean>('open', { default: false });
-const props = defineProps<{ obligation: TaxObligation; period: string; amountDue: number; filedAt?: string | null }>();
+const props = defineProps<{ obligation: TaxObligation; period: string; amountDue: number; filedAt?: string | null; jurisdiction?: string | null; jurisdictionName?: string | null }>();
+const municipal = computed(() => props.obligation === 'ICA' || props.obligation === 'RETEICA');
 const emit = defineEmits<{ paid: [d: Declaration] }>();
 
 const form = reactive<PayForm>({ paidAt: todayISO(), interest: 0, method: 'TRANSFER', fromAccountId: null, reference: '' });
@@ -60,10 +61,10 @@ async function submit() {
   if (Object.keys(errors.value).length) return;
   saving.value = true;
   try {
-    let d = await taxesApi.pay(props.obligation, props.period, payPayload(form, props.amountDue));
+    let d = await taxesApi.pay(props.obligation, props.period, payPayload(form, props.amountDue), props.jurisdiction);
     if (file.value) {
       try {
-        d = { ...d, ...(await taxesApi.attach(props.obligation, props.period, file.value, 'RECEIPT')), posting: d.posting };
+        d = { ...d, ...(await taxesApi.attach(props.obligation, props.period, file.value, 'RECEIPT', props.jurisdiction)), posting: d.posting };
       } catch (e) {
         attachWarning.value = `El pago quedó registrado, pero no pudimos subir el recibo: ${friendlyError(e, 'intenta de nuevo')}`;
       }
@@ -79,7 +80,7 @@ async function submit() {
 </script>
 
 <template>
-  <Dialog v-model:open="open" variant="sheet" size="lg" :title="`Registrar pago · ${obligation === 'IVA' ? 'IVA' : 'Retención'} de ${periodLabel(period)}`" description="Hazlo cuando ya hayas pagado en el banco o en la DIAN (recibo 490).">
+  <Dialog v-model:open="open" variant="sheet" size="lg" :title="`Registrar pago · ${obligationShort(obligation, jurisdictionName)} de ${periodLabel(period)}`" :description="municipal ? 'Hazlo cuando ya hayas pagado en el banco o en la Secretaría de Hacienda del municipio.' : 'Hazlo cuando ya hayas pagado en el banco o en la DIAN (recibo 490).'">
     <div v-if="result" class="space-y-4" data-testid="pay-done" aria-live="polite">
       <p class="flex items-start gap-2 rounded-lg bg-success/5 p-3 text-sm">
         <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
@@ -104,7 +105,7 @@ async function submit() {
         </FormField>
       </div>
       <PaidFromField v-model:method="form.method" v-model:account-id="form.fromAccountId" id-prefix="tax-pay-from" />
-      <FormField label="Referencia" for="tax-pay-ref" optional :error="tried ? errors.reference : null" hint="Número del recibo 490 o de la transacción.">
+      <FormField label="Referencia" for="tax-pay-ref" optional :error="tried ? errors.reference : null" :hint="municipal ? 'Número del recibo de pago o de la transacción.' : 'Número del recibo 490 o de la transacción.'">
         <Input id="tax-pay-ref" v-model="form.reference" maxlength="80" />
       </FormField>
       <div>

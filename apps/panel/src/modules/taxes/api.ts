@@ -8,6 +8,7 @@ import {
   taxPeriodFor,
   taxPeriodsOfYear,
   type DeclarationStatus,
+  type PeriodFrequency,
   type IvaPeriodicity,
   type PaymentMethodOut,
   type PlanFeature,
@@ -55,7 +56,12 @@ export interface TaxLinks {
 }
 
 export interface HomeCard {
-  kind: 'IVA' | 'RETENCION' | 'SUFFERED';
+  kind: 'IVA' | 'RETENCION' | 'SUFFERED' | 'ICA' | 'INC' | 'SIMPLE';
+  /** ICA: municipio (código DANE) y su nombre. */
+  jurisdiction?: string | null;
+  jurisdictionName?: string | null;
+  /** INC: bolsas plásticas del bimestre. */
+  bags?: number | null;
   period?: string;
   periodLabel?: string;
   title: string;
@@ -75,7 +81,13 @@ export interface HomeCard {
 export interface Obligation {
   obligation: TaxObligation;
   obligationLabel?: string;
-  form: '300' | '350';
+  form: string;
+  /** Municipio (ICA, ReteICA); null en las nacionales. */
+  jurisdiction?: string | null;
+  jurisdictionName?: string | null;
+  /** La ciudad no tiene cargado su calendario: no hay fecha. */
+  calendarMissing?: boolean;
+  calendarMessage?: string | null;
   period: string;
   periodLabel: string;
   dueDate: string | null;
@@ -93,6 +105,8 @@ export interface Obligation {
 export interface DeclarationSummary {
   id: string | null;
   obligation: TaxObligation;
+  jurisdiction?: string | null;
+  jurisdictionName?: string | null;
   period: string;
   periodLabel?: string;
   status: DeclarationStatus;
@@ -136,6 +150,9 @@ export interface TaxHome {
   disclaimerShort?: string;
   profile: ProfileBrief;
   setup: { kind: 'PROFILE' | 'PERIODICITY'; message: string; action?: { label: string; to: string } | null }[];
+  /** Pasos de la parte B (establecimientos, ciudades sin cargar, actividad, grupo del SIMPLE). */
+  setupB?: { kind: 'ESTABLISHMENTS' | 'CITY_NOT_LOADED' | 'ACTIVITY' | 'SIMPLE_GROUP'; message: string; action?: { label: string; to: string } | null }[];
+  regime?: 'ORDINARIO' | 'SIMPLE';
   cards: HomeCard[];
   upcoming: Obligation[];
   declarations: DeclarationSummary[];
@@ -208,6 +225,8 @@ export interface CalendarView {
   calendarVerified?: boolean;
   message: string | null;
   obligations: Obligation[];
+  /** Ciudades (u obligaciones) sin calendario cargado: «carga las fechas». */
+  missingCalendars?: { obligation: TaxObligation; jurisdiction: string | null; jurisdictionName: string | null; message: string }[];
 }
 
 export interface FilledCasilla {
@@ -221,9 +240,12 @@ export interface FilledCasilla {
 }
 
 export interface FormDraft {
-  form: '300' | '350';
-  version: string;
+  /** '300', '350', '310', '2593', '260' o los genéricos municipales 'ICA' / 'RETEICA'. */
+  form: string;
+  version?: string;
   name?: string;
+  /** Nota del diseño (formularios municipales genéricos). */
+  note?: string | null;
   verified?: boolean;
   rounding?: number;
   source?: string;
@@ -430,6 +452,9 @@ export interface VoucherRef {
 export interface Declaration {
   id: string | null;
   obligation: TaxObligation;
+  jurisdiction?: string | null;
+  jurisdictionName?: string | null;
+  link?: string | null;
   obligationLabel?: string;
   period: string;
   periodLabel?: string;
@@ -533,6 +558,7 @@ export interface SufferedView {
 const T = '/taxes';
 const enc = encodeURIComponent;
 const declUrl = (o: TaxObligation, p: string) => `${T}/declarations/${o}/${enc(p)}`;
+const jur = (j: string) => ({ params: { jurisdiction: j } });
 
 export const taxesApi = {
   home: () => http.get<TaxHome>(`${T}/home`),
@@ -549,13 +575,18 @@ export const taxesApi = {
   certificateLog: (thirdPartyId?: string) => http.get<CertificateLog[]>(`${T}/certificates/log`, { params: thirdPartyId ? { thirdPartyId } : undefined }),
   sendCertificate: (b: { thirdPartyId: string; kind: CertificateKind; period: string; to?: string }) => http.post<{ sent: boolean; to: string; total: number; kind: CertificateKind; period: string }>(`${T}/certificates/send`, b),
   suffered: (period: string) => http.get<SufferedView>(`${T}/withholdings-suffered`, { params: { period } }),
-  declarations: (params: { obligation?: TaxObligation; year?: number; status?: DeclarationStatus } = {}) => http.get<Declaration[]>(`${T}/declarations`, { params }),
-  declaration: (o: TaxObligation, p: string) => http.get<Declaration>(declUrl(o, p)),
-  file: (o: TaxObligation, p: string, b: FileDeclarationBody) => http.post<Declaration>(`${declUrl(o, p)}/file`, b),
-  pay: (o: TaxObligation, p: string, b: PayDeclarationBody) => http.post<Declaration>(`${declUrl(o, p)}/pay`, b),
-  repost: (o: TaxObligation, p: string) => http.post<Declaration>(`${declUrl(o, p)}/repost`, {}),
-  attach: (o: TaxObligation, p: string, file: File, kind: AttachmentKind) => uploadFile<Declaration>(`${declUrl(o, p)}/attachments`, file, 'file', { kind }),
-  attachment: (o: TaxObligation, p: string, id: string) => http.get<{ url: string; name: string; contentType: string }>(`${declUrl(o, p)}/attachments/${enc(id)}`),
+  declarations: (params: { obligation?: TaxObligation; year?: number; status?: DeclarationStatus; jurisdiction?: string } = {}) => http.get<Declaration[]>(`${T}/declarations`, { params }),
+  // ICA y ReteICA exigen `?jurisdiction=` (municipio); las nacionales no lo llevan.
+  declaration: (o: TaxObligation, p: string, j?: string | null) => (j ? http.get<Declaration>(declUrl(o, p), jur(j)) : http.get<Declaration>(declUrl(o, p))),
+  file: (o: TaxObligation, p: string, b: FileDeclarationBody, j?: string | null) => (j ? http.post<Declaration>(`${declUrl(o, p)}/file`, b, jur(j)) : http.post<Declaration>(`${declUrl(o, p)}/file`, b)),
+  pay: (o: TaxObligation, p: string, b: PayDeclarationBody, j?: string | null) => (j ? http.post<Declaration>(`${declUrl(o, p)}/pay`, b, jur(j)) : http.post<Declaration>(`${declUrl(o, p)}/pay`, b)),
+  repost: (o: TaxObligation, p: string, j?: string | null) => (j ? http.post<Declaration>(`${declUrl(o, p)}/repost`, {}, jur(j)) : http.post<Declaration>(`${declUrl(o, p)}/repost`, {})),
+  attach: (o: TaxObligation, p: string, file: File, kind: AttachmentKind, j?: string | null) =>
+    j ? uploadFile<Declaration>(`${declUrl(o, p)}/attachments`, file, 'file', { kind }, { jurisdiction: j }) : uploadFile<Declaration>(`${declUrl(o, p)}/attachments`, file, 'file', { kind }),
+  attachment: (o: TaxObligation, p: string, id: string, j?: string | null) =>
+    j
+      ? http.get<{ url: string; name: string; contentType: string }>(`${declUrl(o, p)}/attachments/${enc(id)}`, jur(j))
+      : http.get<{ url: string; name: string; contentType: string }>(`${declUrl(o, p)}/attachments/${enc(id)}`),
 
   downloadIva: (period: string, format: 'pdf' | 'xlsx') => downloadFile(`${T}/iva/${enc(period)}`, `iva-formulario-300-${period}.${format}`, { format }),
   downloadWithholding: (period: string, format: 'pdf' | 'xlsx') => downloadFile(`${T}/withholding/${enc(period)}`, `retencion-formulario-350-${period}.${format}`, { format }),
@@ -602,6 +633,7 @@ export const periodLabelCap = (key: string | null | undefined) => periodLabel(ke
 export function nextTaxPeriod(key: string): string | null {
   const p = parseTaxPeriod(key);
   if (!p) return null;
+  if (p.kind === 'YEAR') return String(p.year + 1);
   const size = p.kind === 'MONTH' ? 12 : p.kind === 'BIMESTER' ? 6 : 3;
   if (p.index < size) {
     const idx = p.index + 1;
@@ -612,13 +644,14 @@ export function nextTaxPeriod(key: string): string | null {
 export { previousTaxPeriod };
 
 /** Periodos para elegir (del año del periodo y el anterior), del más reciente al más antiguo, sin pasar del actual. */
-export function periodOptions(obligation: TaxObligation, current: string, periodicity?: IvaPeriodicity | null, today = todayISO()) {
+export function periodOptions(obligation: TaxObligation, current: string, periodicity?: PeriodFrequency | null, today = todayISO()) {
   const p = parseTaxPeriod(current);
   const year = p?.year ?? Number(today.slice(0, 4));
-  const per = p?.kind === 'QUADRIMESTER' ? 'CUATRIMESTRAL' : p?.kind === 'BIMESTER' ? 'BIMESTRAL' : periodicity ?? 'BIMESTRAL';
-  const nowKey = obligation === 'IVA' ? taxPeriodFor('IVA', today, per) : taxPeriodFor('RETENCION', today);
+  const per: PeriodFrequency =
+    p?.kind === 'QUADRIMESTER' ? 'CUATRIMESTRAL' : p?.kind === 'BIMESTER' ? 'BIMESTRAL' : p?.kind === 'MONTH' ? 'MENSUAL' : p?.kind === 'YEAR' ? 'ANUAL' : periodicity ?? 'BIMESTRAL';
+  const nowKey = taxPeriodFor(obligation, today, per);
   const nowP = parseTaxPeriod(nowKey)!;
-  const years = [...new Set([Math.max(year, nowP.year), year, year - 1])].sort((a, b) => b - a);
+  const years = [...new Set([Math.max(year, nowP.year), year, year - 1, ...(per === 'ANUAL' ? [year - 2] : [])])].sort((a, b) => b - a);
   const keys = years.flatMap((y) => taxPeriodsOfYear(obligation, y, per).reverse()).filter((k) => parseTaxPeriod(k)!.from <= nowP.from);
   if (!keys.includes(current)) keys.unshift(current);
   return keys.map((k) => ({ value: k, label: periodLabelCap(k) }));
@@ -717,11 +750,72 @@ export const F350_FRIENDLY: Record<number, string> = {
 };
 
 /** Casillas de totales (se resaltan). */
-export const KEY_CASILLAS: Record<'300' | '350', number[]> = { '300': [41, 57, 67, 81, 88, 89, 93], '350': [78, 82, 85, 87] };
+export const KEY_CASILLAS: Record<string, number[]> = {
+  '300': [41, 57, 67, 81, 88, 89, 93],
+  '350': [78, 82, 85, 87],
+  '310': [50, 52],
+  '2593': [23, 30],
+  '260': [30, 40, 41],
+  ICA: [13, 23, 40, 41, 60],
+  RETEICA: [13, 21],
+};
 
-export function casillaLabel(form: '300' | '350', c: Pick<FilledCasilla, 'number' | 'label'>, accountant: boolean): string {
+/** Nombres sencillos de las casillas de la parte B (el oficial o el genérico se ve en Modo contador). */
+export const F310_FRIENDLY: Record<number, string> = {
+  27: 'Ventas de comidas y bebidas (base del 8 %)',
+  34: 'Impuesto al consumo del 8 %',
+  40: 'Bolsas entregadas (tarifa plena)',
+  45: 'Impuesto de las bolsas (tarifa plena)',
+  50: 'Total impuesto del bimestre',
+  51: 'Sanciones',
+  52: 'Total a pagar',
+};
+export const F2593_FRIENDLY: Record<number, string> = {
+  10: 'Ingresos del bimestre',
+  20: 'Impuesto SIMPLE',
+  21: 'Parte del ICA (va a tus municipios)',
+  22: 'Impuesto al consumo de comidas y bebidas',
+  23: 'Total del anticipo',
+  30: 'Valor a pagar',
+};
+export const F260_FRIENDLY: Record<number, string> = {
+  10: 'Ingresos del año',
+  20: 'Impuesto SIMPLE del año',
+  21: 'Impuesto al consumo del año',
+  22: 'Anticipos que ya pagaste',
+  30: 'Total impuesto a cargo',
+  40: 'Saldo a pagar',
+  41: 'Saldo a favor',
+};
+export const FICA_FRIENDLY: Record<number, string> = {
+  10: 'Lo que vendiste en la ciudad',
+  11: 'Devoluciones y descuentos',
+  12: 'Ingresos que no pagan ICA',
+  13: 'Base para el impuesto',
+  20: 'Impuesto de industria y comercio',
+  21: 'Avisos y tableros',
+  22: 'Sobretasa bomberil',
+  23: 'Total del impuesto',
+  30: 'Retenciones de ICA que te hicieron',
+  31: 'Saldo a favor que traías',
+  40: 'Saldo a pagar',
+  41: 'Saldo a favor',
+  50: 'Sanciones',
+  60: 'Total a pagar',
+};
+export const FRETEICA_FRIENDLY: Record<number, string> = {
+  10: 'Pagos a los que les retuviste',
+  11: 'Retenciones que practicaste',
+  12: 'Retenciones devueltas por anulaciones',
+  13: 'Total retenciones',
+  20: 'Sanciones',
+  21: 'Total a pagar',
+};
+const FRIENDLY_BY_FORM: Record<string, Record<number, string>> = { '300': F300_FRIENDLY, '350': F350_FRIENDLY, '310': F310_FRIENDLY, '2593': F2593_FRIENDLY, '260': F260_FRIENDLY, ICA: FICA_FRIENDLY, RETEICA: FRETEICA_FRIENDLY };
+
+export function casillaLabel(form: string, c: Pick<FilledCasilla, 'number' | 'label'>, accountant: boolean): string {
   if (accountant) return c.label;
-  return (form === '300' ? F300_FRIENDLY : F350_FRIENDLY)[c.number] ?? c.label;
+  return FRIENDLY_BY_FORM[form]?.[c.number] ?? c.label;
 }
 
 /** Agrupa las casillas por sección; sin «todas» solo deja las que tienen valor y los totales. */
@@ -810,11 +904,55 @@ export function taxLink(link: string | null | undefined): RouteLocationRaw | nul
   if (path === '/impuestos/retenciones-sufridas') return { name: 'taxes-suffered', query: q };
   if ((id = m(/^\/impuestos\/iva\/([\w-]+)$/))) return { name: 'taxes-iva', params: { period: id } };
   if ((id = m(/^\/impuestos\/retenciones\/([\w-]+)$/))) return { name: 'taxes-withholding', params: { period: id } };
+  let c: RegExpExecArray | null;
+  if ((c = /^\/impuestos\/(ica|reteica)(?:\/(\d{5})(?:\/([\w-]+))?)?$/.exec(path))) {
+    const name = c[1] === 'ica' ? 'taxes-ica' : 'taxes-reteica';
+    return c[2] ? { name, params: c[3] ? { cityCode: c[2], period: c[3] } : { cityCode: c[2] } } : { name };
+  }
+  if ((c = /^\/impuestos\/(consumo|bolsas|simple)(?:\/([\w-]+))?$/.exec(path))) {
+    const name = c[1] === 'consumo' ? 'taxes-inc' : c[1] === 'bolsas' ? 'taxes-bags' : 'taxes-simple';
+    return c[2] ? { name, params: { period: c[2] } } : { name };
+  }
   return null;
 }
 
-/** Ruta de la página de una obligación y periodo. */
-export const obligationRoute = (o: TaxObligation, period: string): RouteLocationRaw => (o === 'IVA' ? { name: 'taxes-iva', params: { period } } : { name: 'taxes-withholding', params: { period } });
+/** Ruta de la página de una obligación y periodo (ICA y ReteICA, con su municipio). */
+export function obligationRoute(o: TaxObligation, period: string, jurisdiction?: string | null): RouteLocationRaw {
+  switch (o) {
+    case 'IVA':
+      return { name: 'taxes-iva', params: { period } };
+    case 'RETENCION':
+      return { name: 'taxes-withholding', params: { period } };
+    case 'ICA':
+    case 'RETEICA':
+      return jurisdiction ? { name: o === 'ICA' ? 'taxes-ica' : 'taxes-reteica', params: { cityCode: jurisdiction, period } } : { name: 'taxes-ica' };
+    case 'INC':
+      return { name: 'taxes-inc', params: { period } };
+    default:
+      return { name: 'taxes-simple', params: { period } };
+  }
+}
+
+/** Nombre corto de la obligación para listas: «IVA», «ICA de Bogotá D.C.», «Anticipo SIMPLE»… */
+export function obligationShort(o: TaxObligation, jurisdictionName?: string | null): string {
+  const base = TAX_OBLIGATIONS[o]?.friendly ?? o;
+  return (o === 'ICA' || o === 'RETEICA') && jurisdictionName ? `${base} de ${jurisdictionName}` : base;
+}
+
+/** Casilla del valor a pagar y, si aplica, del saldo a favor, por obligación. */
+export const RESULT_CASILLAS: Record<TaxObligation, { pay: number; favor?: number }> = {
+  IVA: { pay: 88, favor: 93 },
+  RETENCION: { pay: 87 },
+  ICA: { pay: 40, favor: 41 },
+  RETEICA: { pay: 21 },
+  INC: { pay: 52 },
+  SIMPLE_ANTICIPO: { pay: 30 },
+  SIMPLE_ANUAL: { pay: 40, favor: 41 },
+};
+/** La declaración puede quedar con saldo a favor (IVA, ICA, SIMPLE anual). */
+export const hasSaldoAFavor = (o: TaxObligation) => RESULT_CASILLAS[o]?.favor !== undefined;
+/** Al presentar, VendeYa crea el asiento de cierre (IVA, ICA y SIMPLE anual); las demás, al pagar. */
+export const settlesOnFile = (o: TaxObligation) => o === 'IVA' || o === 'ICA' || o === 'SIMPLE_ANUAL';
 
 // ───────────────────────── Formularios de presentación y pago ─────────────────────────
 
@@ -835,7 +973,7 @@ export function fileErrors(f: FileForm, o: { periodEnd?: string | null; today?: 
   else if (o.today && f.filedAt > o.today) e.filedAt = 'La fecha no puede ser futura';
   else if (o.periodEnd && f.filedAt <= o.periodEnd) e.filedAt = 'Se presenta después de que termina el periodo';
   if (f.amountDue !== null && (!Number.isInteger(f.amountDue) || f.amountDue < 0)) e.amountDue = 'Usa pesos enteros, sin decimales';
-  if (o.obligation === 'IVA' && f.saldoAFavor !== null && (!Number.isInteger(f.saldoAFavor) || f.saldoAFavor < 0)) e.saldoAFavor = 'Usa pesos enteros, sin decimales';
+  if (hasSaldoAFavor(o.obligation) && f.saldoAFavor !== null && (!Number.isInteger(f.saldoAFavor) || f.saldoAFavor < 0)) e.saldoAFavor = 'Usa pesos enteros, sin decimales';
   if (f.notes.length > 500) e.notes = 'Máximo 500 caracteres';
   else if (/[<>]/.test(f.notes)) e.notes = 'No uses los caracteres < o >';
   return e;
@@ -846,7 +984,7 @@ export function filePayload(f: FileForm, obligation: TaxObligation, reteIvaPerio
     formNumber: f.formNumber.trim(),
     filedAt: f.filedAt,
     ...(f.amountDue !== null ? { amountDue: f.amountDue } : {}),
-    ...(obligation === 'IVA' && f.saldoAFavor !== null ? { saldoAFavor: f.saldoAFavor } : {}),
+    ...(hasSaldoAFavor(obligation) && f.saldoAFavor !== null ? { saldoAFavor: f.saldoAFavor } : {}),
     ...(obligation === 'IVA' && reteIvaPeriods?.length ? { reteIvaPeriods } : {}),
     ...(f.notes.trim() ? { notes: f.notes.trim() } : {}),
   };

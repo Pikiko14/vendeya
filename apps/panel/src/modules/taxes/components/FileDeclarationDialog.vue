@@ -9,7 +9,7 @@ import FormField from '@/components/ui/FormField.vue';
 import Input from '@/components/ui/Input.vue';
 import Textarea from '@/components/ui/Textarea.vue';
 import FileDrop from '@/modules/purchases/components/FileDrop.vue';
-import { ATTACH_ACCEPT, attachmentError, fileErrors, filePayload, friendlyError, periodLabel, taxesApi, todayISO, type Declaration, type FileForm } from '../api';
+import { ATTACH_ACCEPT, attachmentError, fileErrors, filePayload, friendlyError, hasSaldoAFavor, obligationShort, periodLabel, RESULT_CASILLAS, settlesOnFile, taxesApi, todayISO, type Declaration, type FileForm } from '../api';
 import TaxLink from './TaxLink.vue';
 
 /**
@@ -26,8 +26,14 @@ const props = defineProps<{
   draftAmountDue: number;
   draftSaldoAFavor?: number;
   reteIvaPeriods?: string[];
+  /** ICA y ReteICA: municipio de la declaración. */
+  jurisdiction?: string | null;
+  jurisdictionName?: string | null;
 }>();
 const emit = defineEmits<{ filed: [d: Declaration] }>();
+const favor = computed(() => hasSaldoAFavor(props.obligation));
+const casillas = computed(() => RESULT_CASILLAS[props.obligation]);
+const municipal = computed(() => props.obligation === 'ICA' || props.obligation === 'RETEICA');
 
 const form = reactive<FileForm>({ formNumber: '', filedAt: todayISO(), amountDue: 0, saldoAFavor: 0, notes: '' });
 const file = ref<File | null>(null);
@@ -54,8 +60,8 @@ watch(
 );
 
 const errors = computed(() => fileErrors(form, { periodEnd: props.periodEnd, today: todayISO(), obligation: props.obligation }));
-const changed = computed(() => form.amountDue !== props.draftAmountDue || (props.obligation === 'IVA' && form.saldoAFavor !== (props.draftSaldoAFavor ?? 0)));
-const title = computed(() => `Registrar presentación · ${props.obligation === 'IVA' ? 'IVA' : 'Retención'} de ${periodLabel(props.period)}`);
+const changed = computed(() => form.amountDue !== props.draftAmountDue || (favor.value && form.saldoAFavor !== (props.draftSaldoAFavor ?? 0)));
+const title = computed(() => `Registrar presentación · ${obligationShort(props.obligation, props.jurisdictionName)} de ${periodLabel(props.period)}`);
 
 function pick(files: File[]) {
   const f = files[0];
@@ -70,10 +76,10 @@ async function submit() {
   if (Object.keys(errors.value).length) return;
   saving.value = true;
   try {
-    let d = await taxesApi.file(props.obligation, props.period, filePayload(form, props.obligation, props.reteIvaPeriods));
+    let d = await taxesApi.file(props.obligation, props.period, filePayload(form, props.obligation, props.reteIvaPeriods), props.jurisdiction);
     if (file.value) {
       try {
-        d = { ...d, ...(await taxesApi.attach(props.obligation, props.period, file.value, 'FORM')), posting: d.posting };
+        d = { ...d, ...(await taxesApi.attach(props.obligation, props.period, file.value, 'FORM', props.jurisdiction)), posting: d.posting };
       } catch (e) {
         attachWarning.value = `La presentación quedó registrada, pero no pudimos subir el PDF: ${friendlyError(e, 'intenta de nuevo')}`;
       }
@@ -89,7 +95,7 @@ async function submit() {
 </script>
 
 <template>
-  <Dialog v-model:open="open" variant="sheet" size="lg" :title="title" description="Hazlo después de presentarla en el portal de la DIAN. Copia los datos del formulario que te devolvió la DIAN.">
+  <Dialog v-model:open="open" variant="sheet" size="lg" :title="title" :description="municipal ? `Hazlo después de presentarla ante la Secretaría de Hacienda de ${jurisdictionName ?? 'tu municipio'}. Copia los datos de la declaración presentada.` : 'Hazlo después de presentarla en el portal de la DIAN. Copia los datos del formulario que te devolvió la DIAN.'">
     <div v-if="result" class="space-y-4" data-testid="file-done" aria-live="polite">
       <p class="flex items-start gap-2 rounded-lg bg-success/5 p-3 text-sm">
         <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
@@ -102,22 +108,22 @@ async function submit() {
       <Alert v-else-if="result.posting?.status === 'PENDING'" variant="warning" title="El movimiento contable quedó pendiente">
         {{ result.posting.reason || 'Lo intentaremos de nuevo; también puedes reintentarlo desde la declaración.' }}
       </Alert>
-      <p v-else-if="obligation === 'RETENCION'" class="text-sm text-fg-muted">Las retenciones ya están en tu contabilidad; el movimiento se crea cuando registres el pago.</p>
+      <p v-else-if="!settlesOnFile(obligation)" class="text-sm text-fg-muted">Los valores ya están en tu contabilidad; el movimiento se crea cuando registres el pago.</p>
       <Alert v-if="attachWarning" variant="warning">{{ attachWarning }}</Alert>
       <p v-if="(result.amountDue ?? 0) > 0" class="text-sm">Siguiente paso: cuando pagues {{ formatCOP(result.amountDue ?? 0) }} en el banco o en la DIAN, registra el pago.</p>
     </div>
     <form v-else id="tax-file-form" class="space-y-4" novalidate @submit.prevent="submit">
       <div class="grid gap-4 sm:grid-cols-2">
-        <FormField label="Número del formulario" for="tax-file-number" required :error="tried ? errors.formNumber : null" hint="El número que asigna la DIAN (MUISCA), solo dígitos.">
+        <FormField label="Número del formulario" for="tax-file-number" required :error="tried ? errors.formNumber : null" :hint="municipal ? 'El número o radicado de la declaración, solo dígitos.' : 'El número que asigna la DIAN (MUISCA), solo dígitos.'">
           <Input id="tax-file-number" v-model="form.formNumber" inputmode="numeric" maxlength="20" autocomplete="off" :invalid="tried && !!errors.formNumber" data-testid="file-number" />
         </FormField>
         <FormField label="Fecha de presentación" for="tax-file-date" required :error="tried ? errors.filedAt : null">
           <Input id="tax-file-date" v-model="form.filedAt" type="date" :max="todayISO()" :invalid="tried && !!errors.filedAt" />
         </FormField>
-        <FormField :label="obligation === 'IVA' ? 'Valor a pagar (casilla 88)' : 'Valor a pagar (casilla 87)'" for="tax-file-amount" :error="tried ? errors.amountDue : null" hint="Viene del borrador; cámbialo si en la DIAN quedó distinto.">
+        <FormField :label="`Valor a pagar (casilla ${casillas.pay})`" for="tax-file-amount" :error="tried ? errors.amountDue : null" hint="Viene del borrador; cámbialo si en la DIAN quedó distinto.">
           <Input id="tax-file-amount" v-model="form.amountDue" type="number" min="0" step="1000" inputmode="numeric" prefix="$" :invalid="tried && !!errors.amountDue" />
         </FormField>
-        <FormField v-if="obligation === 'IVA'" label="Saldo a favor (casilla 93)" for="tax-file-favor" :error="tried ? errors.saldoAFavor : null">
+        <FormField v-if="favor" :label="`Saldo a favor (casilla ${casillas.favor})`" for="tax-file-favor" :error="tried ? errors.saldoAFavor : null">
           <Input id="tax-file-favor" v-model="form.saldoAFavor" type="number" min="0" step="1000" inputmode="numeric" prefix="$" :invalid="tried && !!errors.saldoAFavor" />
         </FormField>
       </div>
@@ -137,6 +143,8 @@ async function submit() {
       </div>
       <p class="rounded-lg bg-muted/50 p-3 text-xs text-fg-muted">
         <template v-if="obligation === 'IVA'">Al guardar creamos solo el movimiento contable del cierre del IVA (pasa el IVA del periodo a «IVA por pagar» o a saldo a favor) y lo verás enlazado aquí.</template>
+        <template v-else-if="obligation === 'ICA'">Al guardar registramos solo el gasto del ICA (con avisos y bomberil), descontamos las retenciones de ICA que te hicieron y dejamos el valor a pagar o el saldo a favor. Lo verás enlazado aquí.</template>
+        <template v-else-if="obligation === 'SIMPLE_ANUAL'">Al guardar creamos solo el movimiento del SIMPLE del año: aplica los anticipos que pagaste y deja el valor a pagar o el saldo a favor. Lo verás enlazado aquí.</template>
         <template v-else>Al guardar la marcamos como presentada. El movimiento contable se crea cuando registres el pago.</template>
       </p>
       <p v-if="serverError" class="rounded-lg bg-danger/5 p-3 text-sm text-danger" role="alert">{{ serverError }}</p>

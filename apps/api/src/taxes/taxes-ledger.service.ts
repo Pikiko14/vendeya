@@ -20,7 +20,7 @@ import { requireMerchantId } from '../common/context';
 import type { Tx } from '../prisma/prisma.service';
 import { sourceLink, voucherLink } from './taxes.util';
 
-type EntryRow = {
+export type EntryRow = {
   voucherId: string;
   accountId: string;
   code: string;
@@ -37,7 +37,7 @@ type EntryRow = {
   reversalOfId: string | null;
 };
 
-type VoucherGroup = {
+export type VoucherGroup = {
   voucherId: string;
   type: string;
   number: number | null;
@@ -126,7 +126,7 @@ const ACCOUNT_CONCEPT: Array<[string, string]> = [
  */
 @Injectable()
 export class TaxLedgerService {
-  private async rows(tx: Tx, gte: Date, lt: Date, prefixes: string[]): Promise<VoucherGroup[]> {
+  async rows(tx: Tx, gte: Date, lt: Date, prefixes: string[]): Promise<VoucherGroup[]> {
     const m = requireMerchantId();
     const likes = prefixes.map((p) => `${p}%`);
     const rows = await tx.$queryRaw<EntryRow[]>`

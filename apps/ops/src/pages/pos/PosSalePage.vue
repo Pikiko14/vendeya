@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatCOP, TAX_CODES, type PosPaymentInput } from '@vendeya/shared';
-import { FileText, History, Minus, Percent, Plus, ScanBarcode, Search, ShieldCheck, ShoppingCart, Trash2, TriangleAlert, UserRound, WifiOff, X } from 'lucide-vue-next';
+import { FileText, History, Minus, Percent, Plus, ScanBarcode, Search, ShieldCheck, ShoppingBag, ShoppingCart, Trash2, TriangleAlert, UserRound, WifiOff, X } from 'lucide-vue-next';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import CustomerPicker from '@/components/pos/CustomerPicker.vue';
 import MoneyInput from '@/components/pos/MoneyInput.vue';
@@ -14,7 +14,7 @@ import { getMeta, setMeta } from '@/db';
 import { errorMessage } from '@/lib/errors';
 import { isOnline } from '@/lib/network';
 import { timeAgo } from '@/lib/text';
-import { cartTotals, checkDiscount, findExact, initials, saleUnitPrice, searchProducts } from '@/pos/logic';
+import { bagsTaxText, cartTotals, checkDiscount, clampBags, findExact, initials, MAX_PLASTIC_BAGS, saleUnitPrice, searchProducts } from '@/pos/logic';
 import { checkAdd, isSoldOut, maxLineQty, PosStockError, remainingFor, stockText } from '@/pos/stock';
 import type { CartLine, PosCustomer, PosProduct, PosSaleUnit } from '@/pos/types';
 import { usePosStore } from '@/stores/pos';
@@ -55,6 +55,12 @@ const editing = ref<string | null>(null);
 const showGlobal = ref(false);
 const globalPct = ref(0);
 const mobileCart = ref(false);
+/** Bolsas plásticas de la venta (solo si el comercio tiene el impuesto activado). No cambia el total. */
+const plasticBags = ref(0);
+const bagsText = computed(() => bagsTaxText(plasticBags.value, pos.bagRate));
+function setBags(n: unknown) {
+  plasticBags.value = clampBags(n);
+}
 
 const totalsResult = computed(() => {
   try {
@@ -189,25 +195,30 @@ function clearCart() {
   editing.value = null;
   showGlobal.value = false;
   stockMsg.value = {};
+  plasticBags.value = 0;
   if (einvoicingReady.value && documentType.value === 'INVOICE') documentType.value = 'POS';
 }
 
 // Carrito persistido: una recarga o un corte de luz no pierde la venta en curso.
 let restoring = true;
 onMounted(async () => {
-  const saved = await getMeta<{ sessionClientId: string; lines: CartLine[]; globalDiscount: number; customer: PosCustomer | null }>(CART_KEY);
+  const saved = await getMeta<{ sessionClientId: string; lines: CartLine[]; globalDiscount: number; customer: PosCustomer | null; plasticBags?: number }>(CART_KEY);
   if (saved && saved.sessionClientId === pos.session?.clientId) {
     lines.value = saved.lines.map((l) => ({ ...l, factor: l.factor ?? 1 }));
     globalDiscount.value = saved.globalDiscount;
     customer.value = saved.customer;
+    plasticBags.value = clampBags(saved.plasticBags ?? 0);
   }
   restoring = false;
 });
 watch(
-  [lines, globalDiscount, customer],
+  [lines, globalDiscount, customer, plasticBags],
   () => {
     if (restoring || !pos.session) return;
-    void setMeta(CART_KEY, JSON.parse(JSON.stringify({ sessionClientId: pos.session.clientId, lines: lines.value, globalDiscount: globalDiscount.value, customer: customer.value })));
+    void setMeta(
+      CART_KEY,
+      JSON.parse(JSON.stringify({ sessionClientId: pos.session.clientId, lines: lines.value, globalDiscount: globalDiscount.value, customer: customer.value, plasticBags: plasticBags.value })),
+    );
   },
   { deep: true },
 );
@@ -320,6 +331,7 @@ async function pay(payments: PosPaymentInput[]) {
       customer: customer.value,
       document: documentType.value,
       ...(discount.value?.requiresApproval && approval.value ? { supervisorApproval: approval.value.token } : {}),
+      ...(pos.bagsEnabled && plasticBags.value ? { plasticBags: plasticBags.value } : {}),
     });
     paymentOpen.value = false;
     mobileCart.value = false;
@@ -501,6 +513,30 @@ function closeReceipt() {
           <p v-else class="text-xs text-fg-muted">Sin documento electrónico: la facturación electrónica no está habilitada en el comercio.</p>
         </div>
         <p v-if="invoiceProblem" class="text-xs font-medium text-warning">{{ invoiceProblem }}</p>
+
+        <div v-if="pos.bagsEnabled" class="rounded-xl bg-muted p-2" data-testid="pos-bags">
+          <div class="flex items-center gap-2">
+            <ShoppingBag class="h-5 w-5 shrink-0 text-fg-muted" aria-hidden="true" />
+            <label for="pos-bags-count" class="flex-1 text-sm font-medium">Bolsas plásticas</label>
+            <div class="inline-flex items-center rounded-lg border border-border bg-surface" role="group" aria-label="Bolsas plásticas">
+              <button class="flex h-11 w-11 items-center justify-center disabled:opacity-40" :disabled="plasticBags <= 0" aria-label="Restar una bolsa" data-testid="pos-bags-minus" @click="setBags(plasticBags - 1)"><Minus class="h-4 w-4" /></button>
+              <input
+                id="pos-bags-count"
+                :value="plasticBags"
+                type="number"
+                inputmode="numeric"
+                min="0"
+                :max="MAX_PLASTIC_BAGS"
+                class="h-11 w-12 border-x border-border bg-transparent text-center font-bold tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                data-testid="pos-bags-input"
+                @focus="($event.target as HTMLInputElement).select()"
+                @change="setBags(($event.target as HTMLInputElement).value)"
+              />
+              <button class="flex h-11 w-11 items-center justify-center disabled:opacity-40" :disabled="plasticBags >= MAX_PLASTIC_BAGS" aria-label="Sumar una bolsa" data-testid="pos-bags-plus" @click="setBags(plasticBags + 1)"><Plus class="h-4 w-4" /></button>
+            </div>
+          </div>
+          <p v-if="plasticBags" class="mt-1 text-xs text-fg-muted" aria-live="polite" data-testid="pos-bags-text">{{ bagsText }}. No cambia el total: para cobrarla, agrega el producto «Bolsa plástica».</p>
+        </div>
 
         <dl v-if="totals" class="space-y-0.5 text-sm">
           <div class="flex justify-between"><dt class="text-fg-muted">Subtotal</dt><dd class="tabular-nums">{{ formatCOP(totals.subtotal) }}</dd></div>

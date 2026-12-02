@@ -27,6 +27,23 @@ export type IvaSettlementData = {
 /** Pasivos de retención del mes (saldo crédito por cuenta y proveedor) que se pagan. */
 export type RetentionPaymentData = { lines: Array<{ accountId: string; thirdPartyId: string | null; amount: number }> };
 
+/** Parte B: pasivos que se pagan, por cuenta (ReteICA) o por papel de la regla LOCAL_TAXES (INC, bolsas, SIMPLE). */
+type PaymentLines = { lines: Array<{ accountId?: string; role?: string; thirdPartyId: string | null; amount: number }> };
+/** Parte B: cierre del ICA presentado (gasto contra ReteICA sufrida y saldo a favor anterior). */
+type IcaSettlement = { ica: number; avisos: number; bomberil: number; reteIca: Array<{ thirdPartyId: string | null; amount: number }>; previousBalance: number };
+/** Parte B: declaración anual del SIMPLE (gasto del año e INC contra los anticipos pagados). */
+type SimpleAnnualSettlement = { simple: number; inc: number; anticiposApplied: number };
+
+const OBLIGATION_TEXT: Record<string, string> = {
+  IVA: 'IVA',
+  RETENCION: 'retención en la fuente',
+  ICA: 'ICA',
+  RETEICA: 'ReteICA',
+  INC: 'impuesto al consumo',
+  SIMPLE_ANTICIPO: 'anticipo SIMPLE',
+  SIMPLE_ANUAL: 'SIMPLE anual',
+};
+
 /**
  * Asientos de Impuestos (fase 3), idempotentes por AccountingSourceLog (`TAX_DECLARATION`):
  *  - SETTLEMENT (IVA presentado): Db IVA generado; Cr IVA descontable, ReteIVA que te hicieron (por cliente) y saldo a
@@ -67,8 +84,56 @@ export class TaxPostingPlans {
     return parseTaxPeriod(d.period)?.label ?? d.period;
   }
 
+  private local(tx: Tx, role: string) {
+    return this.core.ruleAccount(tx, 'LOCAL_TAXES', role);
+  }
+
+  /** Tercero de una línea municipal: el del documento o «terceros varios». */
+  private async partyOr(tx: Tx, thirdPartyId: string | null, fallback: string) {
+    return thirdPartyId ?? fallback;
+  }
+
+  /** Cierre del ICA: Db gasto (ICA, avisos, bomberil); Cr ReteICA que te hicieron, saldo a favor anterior y ICA por pagar (o Db saldo a favor). */
+  private async icaSettlement(tx: Tx, d: TaxDeclaration, date: Date): Promise<Plan> {
+    const s = (d.values as { settlement?: IcaSettlement }).settlement;
+    if (!s) return { state: 'SKIP', reason: 'La declaración no tiene datos para el asiento del ICA', date };
+    const generic = await this.core.genericThirdParty(tx);
+    const muni = generic;
+    const lines: LineSpec[] = [];
+    if (s.ica) lines.push({ accountId: (await this.local(tx, 'icaExpense')).id, debit: s.ica, credit: 0, description: `Impuesto de industria y comercio ${this.label(d)}`, thirdPartyId: muni });
+    if (s.avisos) lines.push({ accountId: (await this.local(tx, 'avisosExpense')).id, debit: s.avisos, credit: 0, description: 'Avisos y tableros', thirdPartyId: muni });
+    if (s.bomberil) lines.push({ accountId: (await this.local(tx, 'bomberilExpense')).id, debit: s.bomberil, credit: 0, description: 'Sobretasa bomberil', thirdPartyId: muni });
+    const rete = (await this.local(tx, 'reteIcaSuffered')).id;
+    for (const r of s.reteIca) if (r.amount) lines.push({ accountId: rete, debit: 0, credit: r.amount, description: 'ReteICA que te practicaron (descontada en la declaración)', thirdPartyId: await this.partyOr(tx, r.thirdPartyId, generic) });
+    const favor = (await this.local(tx, 'icaFavor')).id;
+    if (s.previousBalance) lines.push({ accountId: favor, debit: 0, credit: s.previousBalance, description: 'Saldo a favor de la declaración anterior', thirdPartyId: muni });
+    if (d.amountDue) lines.push({ accountId: (await this.local(tx, 'icaPayable')).id, debit: 0, credit: d.amountDue, description: `ICA por pagar declaración ${d.formNumber ?? ''}`.trim(), thirdPartyId: muni });
+    if (d.saldoAFavor) lines.push({ accountId: favor, debit: d.saldoAFavor, credit: 0, description: 'Saldo a favor para la siguiente declaración', thirdPartyId: muni });
+    const all = await this.rounding(tx, lines, muni);
+    if (!all.some((l) => l.debit || l.credit)) return { state: 'SKIP', reason: 'Declaración en ceros: no requiere asiento', date };
+    return { state: 'POST', voucher: { type: 'NOTE', date, description: `ICA ${d.jurisdiction} ${this.label(d)} — formulario ${d.formNumber ?? ''}`.trim(), lines: all } };
+  }
+
+  /** Declaración anual del SIMPLE: Db gasto del año e INC; Cr anticipos aplicados y SIMPLE por pagar. */
+  private async simpleSettlement(tx: Tx, d: TaxDeclaration, date: Date): Promise<Plan> {
+    const s = (d.values as { settlement?: SimpleAnnualSettlement }).settlement;
+    if (!s) return { state: 'SKIP', reason: 'La declaración no tiene datos para el asiento del SIMPLE', date };
+    const dian = await this.dian(tx);
+    const lines: LineSpec[] = [];
+    if (s.simple) lines.push({ accountId: (await this.local(tx, 'simpleExpense')).id, debit: s.simple, credit: 0, description: `Impuesto SIMPLE ${this.label(d)}`, thirdPartyId: dian });
+    if (s.inc) lines.push({ accountId: (await this.local(tx, 'incPayable')).id, debit: s.inc, credit: 0, description: 'Impuesto al consumo del año (declarado en el SIMPLE)', thirdPartyId: dian });
+    if (s.anticiposApplied) lines.push({ accountId: (await this.local(tx, 'simpleAdvance')).id, debit: 0, credit: s.anticiposApplied, description: 'Anticipos del SIMPLE aplicados', thirdPartyId: dian });
+    if (d.amountDue) lines.push({ accountId: (await this.local(tx, 'simplePayable')).id, debit: 0, credit: d.amountDue, description: `SIMPLE por pagar declaración ${d.formNumber ?? ''}`.trim(), thirdPartyId: dian });
+    const all = await this.rounding(tx, lines, dian);
+    if (!all.some((l) => l.debit || l.credit)) return { state: 'SKIP', reason: 'Declaración en ceros: no requiere asiento', date };
+    return { state: 'POST', voucher: { type: 'NOTE', date, description: `Declaración anual SIMPLE ${this.label(d)} — formulario ${d.formNumber ?? ''}`.trim(), lines: all } };
+  }
+
   private async settlement(tx: Tx, d: TaxDeclaration): Promise<Plan> {
-    if (d.obligation !== 'IVA' || d.status === 'PENDING' || !d.filedAt) return NOT_READY;
+    if (d.status === 'PENDING' || !d.filedAt) return NOT_READY;
+    if (d.obligation === 'ICA') return this.icaSettlement(tx, d, dbDay(d.filedAt));
+    if (d.obligation === 'SIMPLE_ANUAL') return this.simpleSettlement(tx, d, dbDay(d.filedAt));
+    if (d.obligation !== 'IVA') return NOT_READY;
     const filedAt = dbDay(d.filedAt);
     const s = (d.values as { settlement?: IvaSettlementData }).settlement;
     if (!s) return { state: 'SKIP', reason: 'La declaración no tiene datos para el cierre del IVA', date: filedAt };
@@ -91,24 +156,37 @@ export class TaxPostingPlans {
   private async payment(tx: Tx, d: TaxDeclaration): Promise<Plan> {
     if (d.status !== 'PAID' || !d.paidAt || !d.paidAmount) return NOT_READY;
     const date = dbDay(d.paidAt);
-    if (d.obligation === 'IVA') {
+    if (d.obligation === 'IVA' || d.obligation === 'ICA' || d.obligation === 'SIMPLE_ANUAL') {
       const settlement = await tx.accountingSourceLog.findFirst({ where: { sourceType: 'TAX_DECLARATION', sourceId: d.id, kind: 'SETTLEMENT' } });
       if (!settlement || settlement.status === 'PENDING') return NOT_READY;
     }
-    const dian = await this.dian(tx);
+    const municipal = d.obligation === 'ICA' || d.obligation === 'RETEICA';
+    const dian = municipal ? await this.core.genericThirdParty(tx) : await this.dian(tx);
     const money = await this.purchases.moneyAccount(tx, d.paidFromAccountId, d.paidMethod ?? 'TRANSFER');
     const lines: LineSpec[] = [];
     if (d.obligation === 'IVA') {
       lines.push({ accountId: (await this.core.ruleAccount(tx, 'TAX_SETTLEMENT', 'ivaPayable')).id, debit: d.amountDue, credit: 0, description: `Pago IVA ${this.label(d)}`, thirdPartyId: dian });
+    } else if (d.obligation === 'ICA') {
+      lines.push({ accountId: (await this.local(tx, 'icaPayable')).id, debit: d.amountDue, credit: 0, description: `Pago ICA ${this.label(d)}`, thirdPartyId: dian });
+    } else if (d.obligation === 'SIMPLE_ANUAL') {
+      lines.push({ accountId: (await this.local(tx, 'simplePayable')).id, debit: d.amountDue, credit: 0, description: `Pago SIMPLE ${this.label(d)}`, thirdPartyId: dian });
+    } else if (d.obligation === 'RETEICA' || d.obligation === 'INC' || d.obligation === 'SIMPLE_ANTICIPO') {
+      const data = (d.values as { payment?: PaymentLines }).payment;
+      if (!data) return { state: 'SKIP', reason: 'La declaración no tiene el detalle de lo que se paga', date };
+      for (const l of data.lines) {
+        if (!l.amount) continue;
+        const accountId = l.accountId ?? (await this.local(tx, l.role ?? 'incPayable')).id;
+        lines.push({ accountId, debit: l.amount > 0 ? l.amount : 0, credit: l.amount < 0 ? -l.amount : 0, description: `Pago ${OBLIGATION_TEXT[d.obligation]} ${this.label(d)}`, thirdPartyId: l.thirdPartyId ?? dian });
+      }
     } else {
       const data = (d.values as { payment?: RetentionPaymentData }).payment;
       if (!data) return { state: 'SKIP', reason: 'La declaración no tiene el detalle de las retenciones por pagar', date };
       for (const l of data.lines) if (l.amount) lines.push({ accountId: l.accountId, debit: l.amount > 0 ? l.amount : 0, credit: l.amount < 0 ? -l.amount : 0, description: `Pago retenciones ${this.label(d)}`, thirdPartyId: l.thirdPartyId ?? dian });
     }
     if (d.interest) lines.push({ accountId: (await this.core.ruleAccount(tx, 'TAX_SETTLEMENT', 'interest')).id, debit: d.interest, credit: 0, description: 'Intereses de mora', thirdPartyId: dian });
-    lines.push({ accountId: money.id, debit: 0, credit: d.paidAmount, description: `Pago a la DIAN formulario ${d.formNumber ?? ''}`.trim(), thirdPartyId: dian });
+    lines.push({ accountId: money.id, debit: 0, credit: d.paidAmount, description: `Pago ${municipal ? 'al municipio' : 'a la DIAN'} formulario ${d.formNumber ?? ''}`.trim(), thirdPartyId: dian });
     const all = await this.rounding(tx, lines, dian);
-    return { state: 'POST', voucher: { type: 'DISBURSEMENT', date, description: `Pago ${d.obligation === 'IVA' ? 'IVA' : 'retención en la fuente'} ${this.label(d)} — formulario ${d.formNumber ?? ''}`.trim(), lines: all } };
+    return { state: 'POST', voucher: { type: 'DISBURSEMENT', date, description: `Pago ${OBLIGATION_TEXT[d.obligation] ?? d.obligation}${municipal ? ` ${d.jurisdiction}` : ''} ${this.label(d)} — formulario ${d.formNumber ?? ''}`.trim(), lines: all } };
   }
 }
 

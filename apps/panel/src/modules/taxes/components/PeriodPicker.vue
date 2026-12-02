@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { IvaPeriodicity, TaxObligation } from '@vendeya/shared';
+import type { PeriodFrequency, TaxObligation } from '@vendeya/shared';
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next';
 import { computed } from 'vue';
 import Button from '@/components/ui/Button.vue';
@@ -8,7 +8,7 @@ import { nextTaxPeriod, periodOptions, previousTaxPeriod } from '../api';
 
 /** Elegir periodo: flechas (anterior / siguiente) y lista de los periodos del año y el anterior. */
 const model = defineModel<string>({ required: true });
-const props = defineProps<{ obligation: TaxObligation; periodicity?: IvaPeriodicity | null; id?: string }>();
+const props = defineProps<{ obligation: TaxObligation; periodicity?: PeriodFrequency | null; id?: string }>();
 const options = computed(() => periodOptions(props.obligation, model.value, props.periodicity));
 const prev = computed(() => previousTaxPeriod(model.value));
 const next = computed(() => {
