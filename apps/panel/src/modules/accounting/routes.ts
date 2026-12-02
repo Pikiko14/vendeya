@@ -36,6 +36,7 @@ export const accountingModule: PanelModule = {
         // Alias de las rutas que usa el API en las alertas del resumen.
         { path: 'configuracion', redirect: { name: 'accounting' } },
         { path: 'comprobantes', redirect: (to) => ({ name: 'accounting-vouchers', query: to.query }) },
+        { path: 'comprobantes/:id', redirect: (to) => ({ name: 'accounting-voucher', params: { id: to.params.id } }) },
         { path: 'informes', redirect: (to) => ({ name: 'accounting-reports', query: reportQueryAlias(to.query) }) },
       ],
     },

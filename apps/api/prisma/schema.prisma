@@ -2006,3 +2006,136 @@ model SupportDocumentLink {
   @@index([merchantId, purchaseInvoiceId])
   @@index([merchantId, thirdPartyId])
 }
+
+// ── Impuestos (contabilidad fase 3) ──
+// IVA (formulario 300), retención en la fuente (formulario 350), certificados, retenciones sufridas, calendario
+// tributario, alertas y registro de declaraciones. Montos ENTEROS en pesos. Ver docs/impuestos.md.
+
+/// Parámetros anuales de impuestos (globales, editables por la plataforma con auditoría): umbral de periodicidad
+/// del IVA, días de aviso y calendario por último dígito del NIT. Se siembran desde TAX_YEAR_DEFAULTS (shared).
+model TaxYearParams {
+  year                     Int      @id
+  ivaBimonthlyThresholdUvt Decimal  @db.Decimal(12, 2)
+  alertDays                Int[]
+  /// [{obligation, period, taxpayerClass, digits, dueDates: {"1": "AAAA-MM-DD"…}, verified, source}]
+  calendar                 Json     @default("[]")
+  source                   String
+  verified                 Boolean  @default(false)
+  notes                    String?
+  updatedAt                DateTime @updatedAt
+}
+
+/// Formularios DIAN (300, 350) por versión: casillas como datos (TAX_FORM_DEFAULTS en shared).
+model TaxFormDefinition {
+  id        String   @id @default(uuid()) @db.Uuid
+  form      String
+  version   String
+  /// Primer periodo (AAAA-MM) al que aplica.
+  validFrom String
+  name      String
+  rounding  Int      @default(1000)
+  casillas  Json
+  source    String
+  verified  Boolean  @default(false)
+  notes     String?
+  updatedAt DateTime @updatedAt
+
+  @@unique([form, version])
+}
+
+/// Perfil tributario del comercio. Lo que falte se toma de Facturación electrónica (FiscalProfile).
+model TaxProfile {
+  merchantId               String    @id @db.Uuid
+  personType               String?
+  nit                      String?
+  granContribuyente        Boolean?
+  responsableIva           Boolean?
+  withholdingCity          String?
+  /// BIMESTRAL | CUATRIMESTRAL confirmada por el contador (null = sin confirmar: se usa la sugerida).
+  ivaPeriodicity           String?
+  periodicityYear          Int?
+  periodicityConfirmedAt   DateTime?
+  periodicityConfirmedById String?   @db.Uuid
+  /// {grossIncome, uvt, thresholdUvt, suggested, source, reason}
+  periodicityBasis         Json?
+  notifyEmails             String[]  @default([])
+  /// Expedir y enviar solos los certificados periódicos (ReteIVA bimestral, retención anual).
+  autoCertificates         Boolean   @default(true)
+  updatedAt                DateTime  @updatedAt
+}
+
+/// Declaración por obligación y periodo: PENDING → FILED (presentada) → PAID (pagada).
+model TaxDeclaration {
+  id                  String    @id @default(uuid()) @db.Uuid
+  merchantId          String    @db.Uuid
+  /// IVA | RETENCION
+  obligation          String
+  /// 2026-B6 (IVA bimestral), 2026-C3 (cuatrimestral) o 2026-11 (retención)
+  period              String
+  status              String    @default("PENDING")
+  dueDate             DateTime? @db.Date
+  formVersion         String?
+  formNumber          String?
+  filedAt             DateTime? @db.Date
+  filedById           String?   @db.Uuid
+  /// Copia de lo presentado: {casillas: [{number, label, value}], values, totals, reteIvaApplied: {periodo: valor}, ...}
+  values              Json      @default("{}")
+  amountDue           Int       @default(0)
+  saldoAFavor         Int       @default(0)
+  paidAt              DateTime? @db.Date
+  paidAmount          Int?
+  interest            Int       @default(0)
+  paidFromAccountId   String?   @db.Uuid
+  paidMethod          String?
+  paymentReference    String?
+  paidById            String?   @db.Uuid
+  settlementVoucherId String?   @db.Uuid
+  paymentVoucherId    String?   @db.Uuid
+  /// [{key, name, kind (FORM|RECEIPT|OTHER), contentType, uploadedAt}]
+  attachments         Json      @default("[]")
+  notes               String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@unique([merchantId, obligation, period])
+  @@index([merchantId, status])
+}
+
+/// Aviso de vencimiento enviado (uno por obligación, periodo y umbral de días: idempotente).
+model TaxDeadlineAlert {
+  id              String   @id @default(uuid()) @db.Uuid
+  merchantId      String   @db.Uuid
+  obligation      String
+  period          String
+  threshold       Int
+  dueDate         DateTime @db.Date
+  daysLeft        Int
+  estimatedAmount Int?
+  message         String
+  emailedTo       String[] @default([])
+  createdAt       DateTime @default(now())
+
+  @@unique([merchantId, obligation, period, threshold])
+  @@index([merchantId, createdAt])
+}
+
+/// Certificados de retención generados, descargados o enviados (auditoría de envíos y expedición automática).
+model TaxCertificateLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  merchantId   String   @db.Uuid
+  thirdPartyId String   @db.Uuid
+  /// RETEFUENTE | RETEIVA
+  kind         String
+  period       String
+  /// DOWNLOAD | EMAIL | AUTO_EMAIL
+  action       String
+  sentTo       String?
+  total        Int      @default(0)
+  /// Expedición automática: una por proveedor, tipo y periodo.
+  dedupeKey    String?
+  userId       String?  @db.Uuid
+  createdAt    DateTime @default(now())
+
+  @@unique([merchantId, dedupeKey])
+  @@index([merchantId, thirdPartyId, kind])
+}

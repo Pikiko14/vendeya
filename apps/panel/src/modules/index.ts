@@ -19,13 +19,14 @@ import { profileModule } from './profile/routes';
 import { purchasesModule } from './purchases/routes';
 import { settingsModule } from './settings/routes';
 import { storeModule } from './store/routes';
+import { taxesModule } from './taxes/routes';
 
 /**
  * Registro de módulos del panel. Para agregar un módulo nuevo:
  *   1. Crea `src/modules/<area>/routes.ts` exportando un `PanelModule`.
  *   2. Impórtalo y agrégalo a esta lista. Rutas, navegación y comandos se conectan solos.
  */
-export const modules: PanelModule[] = [authModule, onboardingModule, dashboardModule, ordersModule, posModule, chatModule, productsModule, inventoryModule, storeModule, assistantModule, campaignsModule, einvoicingModule, accountingModule, purchasesModule, reportsModule, aiModule, billingModule, settingsModule, profileModule, platformModule];
+export const modules: PanelModule[] = [authModule, onboardingModule, dashboardModule, ordersModule, posModule, chatModule, productsModule, inventoryModule, storeModule, assistantModule, campaignsModule, einvoicingModule, accountingModule, taxesModule, purchasesModule, reportsModule, aiModule, billingModule, settingsModule, profileModule, platformModule];
 
 export const navItems: NavItem[] = modules.flatMap((m) => m.nav ?? []).sort((a, b) => a.order - b.order);
 

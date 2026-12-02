@@ -16,6 +16,7 @@ export const purchasesModule: PanelModule = {
         { path: '', name: 'purchases', component: () => import('./pages/PurchasesHomePage.vue'), meta: meta('Compras y gastos', PUR_ALL) },
         { path: 'nueva', name: 'purchase-new', component: () => import('./pages/PurchaseFormPage.vue'), meta: meta('Registrar compra', PUR_WRITERS) },
         { path: 'facturas', name: 'purchase-invoices', component: () => import('./pages/PurchasesListPage.vue'), meta: meta('Facturas de compra') },
+        { path: 'notas-credito/:id', name: 'purchase-credit-note', component: () => import('./pages/CreditNoteRedirectPage.vue'), meta: meta('Nota crédito de proveedor') },
         { path: 'facturas/:id', name: 'purchase-invoice', component: () => import('./pages/PurchaseDetailPage.vue'), meta: meta('Compra', PUR_INVOICE_VIEWERS) },
         { path: 'por-recibir', name: 'purchases-receive', component: () => import('./pages/ReceiveGoodsPage.vue'), meta: meta('Mercancía por recibir', PUR_RECEIVERS) },
         { path: 'facturas-electronicas', name: 'purchases-received', component: () => import('./pages/ReceivedInvoicesPage.vue'), meta: meta('Facturas electrónicas recibidas') },

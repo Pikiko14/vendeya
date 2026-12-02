@@ -9,6 +9,25 @@ import { AccountingSetupService } from './accounting-setup.service';
 import { bogotaDay, csvCell, dayRange, monthName, normalizePeriod, periodRange, safeCell } from './accounting.util';
 
 type Sums = { debit: number; credit: number };
+
+export type SummaryItem = { kind: string; message: string; action: { label: string; to: string } };
+
+/**
+ * Pendientes que otros módulos agregan al inicio contable (p. ej. vencimientos de Impuestos), sin crear
+ * dependencias circulares: cada módulo registra su función al iniciar.
+ */
+@Injectable()
+export class AccountingSummaryHooks {
+  private readonly hooks: Array<() => Promise<SummaryItem[]>> = [];
+  register(fn: () => Promise<SummaryItem[]>) {
+    this.hooks.push(fn);
+  }
+  async items(): Promise<SummaryItem[]> {
+    const out: SummaryItem[] = [];
+    for (const h of this.hooks) out.push(...(await h().catch(() => [])));
+    return out;
+  }
+}
 type EntryRow = {
   id: string;
   voucherId: string;
@@ -31,6 +50,7 @@ export class AccountingReportsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly setup: AccountingSetupService,
+    private readonly hooks: AccountingSummaryHooks,
   ) {}
 
   private read<T>(fn: (tx: Tx) => Promise<T>) {
@@ -174,6 +194,7 @@ export class AccountingReportsService {
         message: `${data.unlinkedEntries === 1 ? 'Hay 1 entrada de mercancía' : `Hay ${data.unlinkedEntries} entradas de mercancía`} contabilizada${data.unlinkedEntries === 1 ? '' : 's'} sin factura de compra. Conviértela${data.unlinkedEntries === 1 ? '' : 's'} en factura para registrar el IVA, las retenciones y lo que debes al proveedor.`,
         action: { label: 'Convertir en factura', to: '/compras/entradas-sin-factura' },
       });
+    if (configured) items.push(...(await this.hooks.items()));
     if (data.cash < 0) items.push({ kind: 'NEGATIVE_CASH', message: 'Tu efectivo quedó en negativo: puede faltar registrar una entrada de dinero o una base de caja.', action: { label: 'Ver movimientos de caja', to: '/contabilidad/informes?vista=mayor&cuenta=1105' } });
     return {
       month,

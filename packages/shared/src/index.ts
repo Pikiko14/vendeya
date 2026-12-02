@@ -13,3 +13,5 @@ export * from './pos';
 export * from './accounting';
 export * from './purchases';
 export * from './einvoice-reception';
+export * from './taxes';
+export * from './tax-defaults';

@@ -690,6 +690,8 @@ export const purchasesApi = {
 
   creditNotes: (params: { invoiceId?: string; thirdPartyId?: string }) => http.get<unknown>(`${P}/credit-notes`, { params: clean(params) }),
   createCreditNote: (b: CreditNoteInput) => http.post<{ id: string; total: number; payableReduction: number }>(`${P}/credit-notes`, b),
+  /** Una nota crédito (para llegar a su compra desde los enlaces de Impuestos). */
+  creditNote: (id: string) => http.get<{ id: string; invoiceId: string | null }>(`${P}/credit-notes/${encodeURIComponent(id)}`),
 
   expenses: (params: Record<string, unknown>) => http.get<Paged<PurchaseListItem>>(`${P}/expenses`, { params: clean(params) }).then((r) => paged(r)),
   createExpense: (b: ExpenseInput) => http.post<PurchaseInvoice>(`${P}/expenses`, b),

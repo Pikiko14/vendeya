@@ -12,6 +12,7 @@ export const QUEUES = {
   aiBatch: 'ai-batch',
   einvoicing: 'einvoicing',
   accounting: 'accounting',
+  taxes: 'taxes',
 } as const;
 
 export type SignedEnvelope<T> = { payload: T; ts: number; sig: string };

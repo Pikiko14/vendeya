@@ -15,5 +15,6 @@ import { AiWorkerExtension } from '../ai/ai.controller';
 import { CampaignsWorkerExtension } from '../campaigns/campaigns.controller';
 import { EInvoicingWorkerExtension } from '../einvoicing/einvoicing.controller';
 import { ReportsWorkerExtension } from '../reports/reports.controller';
+import { TaxesWorkerExtension } from '../taxes/taxes-calendar.service';
 
-export const WORKER_EXTENSIONS: any[] = [AiWorkerExtension, CampaignsWorkerExtension, ReportsWorkerExtension, EInvoicingWorkerExtension, AccountingWorkerExtension];
+export const WORKER_EXTENSIONS: any[] = [AiWorkerExtension, CampaignsWorkerExtension, ReportsWorkerExtension, EInvoicingWorkerExtension, AccountingWorkerExtension, TaxesWorkerExtension];

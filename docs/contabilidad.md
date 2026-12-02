@@ -490,3 +490,13 @@ declarantes, borrador de gasto con IA simulada: campos, créditos y nada registr
 mercancía por recibir y recepción del bodeguero, conversión de entradas, nota crédito, gastos pagados y
 a crédito, pagos parciales y de varias facturas, antigüedad, caja menor, anulación, documento soporte,
 multi-tenant, plan y roles, idempotencia, actualización v3) y `packages/shared/src/purchases.test.ts`.
+
+
+---
+
+# Fase 3 — Impuestos
+
+IVA (formulario 300), retención en la fuente (formulario 350), certificados, retenciones sufridas, calendario
+tributario con avisos y registro de declaraciones con su contabilización: ver `docs/impuestos.md`. La versión de
+reglas sube a 4 (`ACCOUNTING_DEFAULTS_VERSION`): cuentas 13552001, 24080501, 53052002, 42958101, 53958101 y el evento
+«Declaraciones de impuestos» (`TAX_SETTLEMENT`).

@@ -15,6 +15,8 @@ export const einvoicingModule: PanelModule = {
       children: [
         { path: '', name: 'einvoicing', component: () => import('./pages/InvoicesPage.vue'), meta: meta('Facturas electrónicas') },
         { path: 'facturas/:id', name: 'einvoice', component: () => import('./pages/InvoiceDetailPage.vue'), meta: meta('Factura electrónica') },
+        // Alias que usa el API en los enlaces de Impuestos.
+        { path: 'documentos/:id', redirect: (to) => ({ name: 'einvoice', params: { id: to.params.id } }) },
         { path: 'emitir', name: 'einvoice-new', component: () => import('./pages/EmitPage.vue'), meta: meta('Emitir factura', EINVOICE_EMITTERS) },
         { path: 'reportes', name: 'einvoicing-reports', component: () => import('./pages/EInvoicingReportsPage.vue'), meta: meta('Reportes de facturación') },
         { path: 'resoluciones', name: 'einvoicing-resolutions', component: () => import('./pages/ResolutionsPage.vue'), meta: meta('Resoluciones de numeración') },

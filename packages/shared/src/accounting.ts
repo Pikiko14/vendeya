@@ -99,6 +99,8 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '13551701', name: 'ReteIVA que nos practicaron', friendlyName: 'ReteIVA que te descontaron', requiresThirdParty: true },
   { code: '135518', name: 'Impuesto de industria y comercio retenido', friendlyName: 'ReteICA que te hicieron' },
   { code: '13551801', name: 'ReteICA que nos practicaron', friendlyName: 'ReteICA que te descontaron', requiresThirdParty: true },
+  { code: '135520', name: 'Sobrantes en liquidación privada de impuestos', friendlyName: 'Saldos a favor en tus declaraciones' },
+  { code: '13552001', name: 'Saldo a favor en declaraciones de IVA', friendlyName: 'Saldo a favor de IVA (se descuenta en la próxima declaración)' },
   { code: '1380', name: 'Deudores varios', friendlyName: 'Otros que te deben' },
   { code: '138095', name: 'Otros', friendlyName: 'Otros deudores' },
   { code: '13809501', name: 'Deudores varios', friendlyName: 'Otras personas que te deben', requiresThirdParty: true },
@@ -163,6 +165,8 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '24080101', name: 'IVA generado en ventas', friendlyName: 'IVA que cobraste y debes pagar a la DIAN' },
   { code: '240802', name: 'IVA descontable', friendlyName: 'IVA que pagaste en compras' },
   { code: '24080201', name: 'IVA descontable en compras', friendlyName: 'IVA de tus compras (se descuenta)', nature: 'DEBIT' },
+  { code: '240805', name: 'IVA por pagar según declaración', friendlyName: 'IVA declarado por pagar' },
+  { code: '24080501', name: 'IVA por pagar según declaración', friendlyName: 'IVA que declaraste y falta pagar a la DIAN' },
   { code: '2412', name: 'De industria y comercio', friendlyName: 'ICA por pagar' },
   { code: '241205', name: 'Vigencia fiscal corriente', friendlyName: 'ICA del año' },
   { code: '24120501', name: 'Impuesto de industria y comercio', friendlyName: 'ICA por pagar al municipio' },
@@ -221,6 +225,8 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '4295', name: 'Diversos', friendlyName: 'Otros ingresos' },
   { code: '429595', name: 'Otros', friendlyName: 'Otros ingresos' },
   { code: '42959501', name: 'Otros ingresos diversos', friendlyName: 'Otros ingresos' },
+  { code: '429581', name: 'Ajuste al peso', friendlyName: 'Redondeos a tu favor' },
+  { code: '42958101', name: 'Ajuste al peso', friendlyName: 'Redondeo de declaraciones a tu favor' },
 
   // ── Clase 5: Gastos ──
   { code: '5', name: 'Gastos', friendlyName: 'Lo que gastaste' },
@@ -267,6 +273,10 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '53051501', name: 'Comisiones de pasarelas y datáfonos', friendlyName: 'Comisiones por cobros con tarjeta o en línea' },
   { code: '530520', name: 'Intereses', friendlyName: 'Intereses que pagaste' },
   { code: '53052001', name: 'Intereses', friendlyName: 'Intereses de préstamos' },
+  { code: '53052002', name: 'Intereses de mora por impuestos', friendlyName: 'Intereses por pagar tarde los impuestos' },
+  { code: '5395', name: 'Gastos diversos', friendlyName: 'Otros gastos' },
+  { code: '539581', name: 'Ajuste al peso', friendlyName: 'Redondeos' },
+  { code: '53958101', name: 'Ajuste al peso', friendlyName: 'Redondeo de declaraciones a tu cargo' },
   { code: '5315', name: 'Gastos extraordinarios', friendlyName: 'Pérdidas' },
   { code: '531595', name: 'Otros', friendlyName: 'Faltantes y mermas' },
   { code: '53159501', name: 'Faltantes de caja', friendlyName: 'Dinero que faltó en la caja' },
@@ -504,6 +514,21 @@ export const ACCOUNTING_EVENTS = {
       equity: { label: 'Saldos iniciales (patrimonio)', help: 'Contrapartida de los saldos con los que empiezas.', default: '37050502' },
     },
   },
+  TAX_SETTLEMENT: {
+    label: 'Declaraciones de impuestos',
+    friendly: 'Cuando presentas y pagas el IVA y las retenciones',
+    help: 'Al presentar el IVA se cierra el IVA que cobraste contra el IVA de tus compras y la ReteIVA que te hicieron: queda el IVA por pagar (o el saldo a favor). Al pagar, sale el dinero del banco. Las retenciones se pagan directo desde las cuentas 2365 y 2367. Ej.: cobraste $190.000 de IVA y pagaste $76.000 en compras: declaras y pagas $114.000.',
+    roles: {
+      ivaGenerated: { label: 'IVA generado', help: 'Se cierra al presentar.', default: '24080101' },
+      ivaDeductible: { label: 'IVA descontable', help: 'Se cierra al presentar (solo el que tiene soporte válido).', default: '24080201' },
+      reteIvaSuffered: { label: 'ReteIVA que te hicieron', help: 'Se descuenta en la declaración.', default: '13551701' },
+      ivaPayable: { label: 'IVA por pagar según declaración', help: 'Lo que quedó por pagar a la DIAN.', default: '24080501' },
+      ivaFavor: { label: 'Saldo a favor de IVA', help: 'Saldo a favor que pasa a la próxima declaración.', default: '13552001' },
+      interest: { label: 'Intereses de mora', help: 'Intereses por pagar después del vencimiento.', default: '53052002' },
+      roundingIncome: { label: 'Ajuste al peso a tu favor', help: 'La DIAN pide valores en miles: la diferencia del redondeo.', default: '42958101' },
+      roundingExpense: { label: 'Ajuste al peso a tu cargo', help: 'La DIAN pide valores en miles: la diferencia del redondeo.', default: '53958101' },
+    },
+  },
 } as const satisfies Record<string, EventDef>;
 export type AccountingEvent = keyof typeof ACCOUNTING_EVENTS;
 export const ACCOUNTING_EVENT_KEYS = Object.keys(ACCOUNTING_EVENTS) as [AccountingEvent, ...AccountingEvent[]];
@@ -557,6 +582,7 @@ export const SOURCE_TYPES = {
   PURCHASE_CREDIT_NOTE: 'Nota crédito de proveedor',
   SUPPLIER_PAYMENT: 'Pago a proveedor',
   PETTY_CASH: 'Caja menor',
+  TAX_DECLARATION: 'Declaración de impuestos',
 } as const;
 export type SourceType = keyof typeof SOURCE_TYPES;
 
@@ -580,6 +606,8 @@ export const SOURCE_KINDS = {
   LEGALIZE: 'Legalización de caja menor',
   REPLENISH: 'Reembolso de caja menor',
   COUNT: 'Arqueo de caja menor',
+  SETTLEMENT: 'Cierre del IVA del periodo (declaración presentada)',
+  TAX_PAYMENT: 'Pago de la declaración',
 } as const;
 export type SourceKind = keyof typeof SOURCE_KINDS;
 
@@ -591,7 +619,7 @@ export const CASH_SHORTAGE_TREATMENTS = {
 export type CashShortageTreatment = keyof typeof CASH_SHORTAGE_TREATMENTS;
 
 /** Versión de las cuentas y reglas por defecto (sube cuando cambian; los comercios existentes se actualizan una vez). */
-export const ACCOUNTING_DEFAULTS_VERSION = 3;
+export const ACCOUNTING_DEFAULTS_VERSION = 4;
 
 /**
  * Cuentas por defecto que cambiaron en cada versión: si la regla base del comercio sigue en la cuenta

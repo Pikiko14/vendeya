@@ -30,6 +30,7 @@ import { PrismaService, type Tx } from '../prisma/prisma.service';
 import { AccountingCoreService, type LineSpec, type VoucherSpec } from './accounting-core.service';
 import { payablesSnapshot, PurchasePostingPlans } from './accounting-purchases.plans';
 import { AccountingSetupService } from './accounting-setup.service';
+import { TaxPostingPlans } from './accounting-taxes.plans';
 import { AccountingPendingError, accountingConflict, accountingDate, bogotaDay, dayStart, distribute, isPeriodClosedError } from './accounting.util';
 
 export type SourceRef = { sourceType: SourceType; sourceId: string; kind: SourceKind };
@@ -48,6 +49,7 @@ export const KINDS_BY_TYPE: Record<SourceType, SourceKind[]> = {
   PURCHASE_CREDIT_NOTE: ['CREDIT_NOTE'],
   SUPPLIER_PAYMENT: ['PAYMENT', 'VOID'],
   PETTY_CASH: ['OPEN', 'LEGALIZE', 'REPLENISH', 'COUNT'],
+  TAX_DECLARATION: ['SETTLEMENT', 'TAX_PAYMENT'],
 };
 
 export type Plan =
@@ -81,6 +83,7 @@ export class AccountingPostingService {
     private readonly plans: PlansService,
     private readonly events: EventBus,
     private readonly purchases: PurchasePostingPlans,
+    private readonly taxes: TaxPostingPlans,
   ) {}
 
   // ───────────── Productores (eventos de dominio → cola) ─────────────
@@ -267,6 +270,9 @@ export class AccountingPostingService {
       case 'PETTY_CASH:REPLENISH':
       case 'PETTY_CASH:COUNT':
         return this.purchases.pettyCash(tx, src.sourceId, src.kind);
+      case 'TAX_DECLARATION:SETTLEMENT':
+      case 'TAX_DECLARATION:TAX_PAYMENT':
+        return this.taxes.plan(tx, src.sourceId, src.kind);
       default:
         return NOT_READY;
     }
