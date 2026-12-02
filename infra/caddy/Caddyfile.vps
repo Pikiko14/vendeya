@@ -4,7 +4,8 @@
 #   app.DOMAIN   → panel, app operativa (/ops) y API
 #   DOMAIN       → catálogo público (/t/{slug}) y API pública
 #   files.DOMAIN → archivos (URLs firmadas de MinIO)
-# Con un dominio real detrás de Cloudflare, usa Caddyfile.prod (CADDY_FILE en .env).
+# Funciona igual con Cloudflare delante (proxy): confía en CF-Connecting-IP solo desde redes de Cloudflare.
+# Caddyfile.prod es la variante con certificado comodín por DNS de Cloudflare (requiere token de API).
 {
 	order rate_limit before basicauth
 	admin off
@@ -14,6 +15,12 @@
 		disable_tlsalpn_challenge
 	}
 	servers {
+		# Con Cloudflare delante (proxy naranja), la IP real del visitante llega en CF-Connecting-IP.
+		# Solo se confía en ese encabezado si la conexión viene de las redes de Cloudflare
+		# (https://www.cloudflare.com/ips); sin Cloudflare no cambia nada. Sin esto, todos los
+		# visitantes compartirían el límite de peticiones de una IP de Cloudflare.
+		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+		client_ip_headers CF-Connecting-IP X-Forwarded-For
 		timeouts {
 			read_body 15s
 			read_header 10s
@@ -35,7 +42,9 @@ app.{$DOMAIN} {
 		max_size 10MB
 	}
 	handle /api/* {
-		reverse_proxy api:3000
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	# Las tiendas viven en el dominio base: enlaces viejos a app.DOMINIO/t/... se redirigen.
 	handle /t/* {
@@ -65,9 +74,13 @@ files.{$DOMAIN} {
 	import security_headers
 	import rate_limits
 	handle /api/* {
-		reverse_proxy api:3000
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
-	reverse_proxy storefront:3001
+	reverse_proxy storefront:3001 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 
 www.{$DOMAIN} {
@@ -83,7 +96,11 @@ https:// {
 		on_demand
 	}
 	handle /api/* {
-		reverse_proxy api:3000
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
-	reverse_proxy storefront:3001
+	reverse_proxy storefront:3001 {
+		header_up X-Forwarded-For {client_ip}
+	}
 }

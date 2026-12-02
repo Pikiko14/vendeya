@@ -7,7 +7,7 @@
 #
 # Qué se filtra (IPv4 e IPv6):
 #   - SSH (SSH_PORT, 2222 por defecto): Colombia + ALLOW_EXTRA.
-#   - HTTPS 443 (TCP y UDP/HTTP3): Colombia + Meta (webhooks de WhatsApp Cloud API) + ALLOW_EXTRA.
+#   - HTTPS 443 (TCP y UDP/HTTP3): Colombia + Meta (webhooks de WhatsApp Cloud API) + Cloudflare (proxy) + ALLOW_EXTRA.
 # Qué NO se filtra, a propósito:
 #   - Puerto 80: Let's Encrypt valida los certificados desde servidores en varios países (desafío HTTP-01).
 #     Caddy solo redirige a HTTPS y responde el desafío ACME en ese puerto.
@@ -46,6 +46,14 @@ fetch_lists() {
   whois -h whois.radb.net -- '-i origin AS32934' > "$tmp/meta" || true
   awk '/^route:/{print $2}' "$tmp/meta" | sort -u > "$tmp/meta4"
   awk '/^route6:/{print $2}' "$tmp/meta" | sort -u > "$tmp/meta6"
+  # Cloudflare (proxy delante del sitio): sus redes entregan el tráfico web; el filtro por país se hace
+  # en el WAF de Cloudflare. Si la descarga falla, se usa la última lista guardada.
+  if curl -fsSL --max-time 30 https://www.cloudflare.com/ips-v4 -o "$tmp/cf4" && curl -fsSL --max-time 30 https://www.cloudflare.com/ips-v6 -o "$tmp/cf6"; then
+    install -d -m 755 "$STATE_DIR"; cp "$tmp/cf4" "$STATE_DIR/cloudflare4.txt"; cp "$tmp/cf6" "$STATE_DIR/cloudflare6.txt"
+  else
+    cp "$STATE_DIR/cloudflare4.txt" "$tmp/cf4" 2>/dev/null || : > "$tmp/cf4"
+    cp "$STATE_DIR/cloudflare6.txt" "$tmp/cf6" 2>/dev/null || : > "$tmp/cf6"
+  fi
   [ "$(wc -l < "$tmp/co4")" -gt 100 ] || { echo "✖ Lista de Colombia (IPv4) sospechosamente corta; no se aplica nada"; exit 1; }
   [ "$(wc -l < "$tmp/co6")" -gt 10 ] || { echo "✖ Lista de Colombia (IPv6) sospechosamente corta; no se aplica nada"; exit 1; }
 }
@@ -75,8 +83,8 @@ apply_rules() {
 
   load_set geo_ssh4 inet  "$tmp/co4" "$tmp/extra4"
   load_set geo_ssh6 inet6 "$tmp/co6" "$tmp/extra6"
-  load_set geo_web4 inet  "$tmp/co4" "$tmp/meta4" "$tmp/extra4"
-  load_set geo_web6 inet6 "$tmp/co6" "$tmp/meta6" "$tmp/extra6"
+  load_set geo_web4 inet  "$tmp/co4" "$tmp/meta4" "$tmp/cf4" "$tmp/extra4"
+  load_set geo_web6 inet6 "$tmp/co6" "$tmp/meta6" "$tmp/cf6" "$tmp/extra6"
 
   # Cadenas propias (idempotente): se vacían y se rellenan, y se enganchan una sola vez.
   for ipt in iptables ip6tables; do
@@ -103,6 +111,7 @@ apply_rules() {
     echo "colombia_ipv4_rangos=$(wc -l < "$tmp/co4")"
     echo "colombia_ipv6_redes=$(wc -l < "$tmp/co6")"
     echo "meta_redes=$(( $(wc -l < "$tmp/meta4") + $(wc -l < "$tmp/meta6") ))"
+    echo "cloudflare_redes=$(( $(wc -l < "$tmp/cf4") + $(wc -l < "$tmp/cf6") ))"
     echo "excepciones=$(( $(wc -l < "$tmp/extra4") + $(wc -l < "$tmp/extra6") ))"
     echo "ssh_puerto=$SSH_PORT interfaz=$WAN_IF"
   } > "$STATUS_FILE"
