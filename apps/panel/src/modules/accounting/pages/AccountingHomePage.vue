@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BarChart3, Download, FilePlus2, Landmark } from 'lucide-vue-next';
+import { BarChart3, Download, FilePlus2, Landmark, Wallet } from 'lucide-vue-next';
 import { ref, shallowRef, watch } from 'vue';
 import PageHeader from '@/components/PageHeader.vue';
 import Alert from '@/components/ui/Alert.vue';
@@ -34,7 +34,10 @@ async function load() {
 }
 watch([month, () => store.configured], load, { immediate: true });
 
+/** Tras activar, el asistente sigue visible con el paso opcional de saldos iniciales. */
+const openingStep = ref(false);
 function onSetupDone(s: AccountingSettings) {
+  openingStep.value = true;
   store.setSettings(s);
   void store.ensureAccounts(true);
 }
@@ -44,9 +47,9 @@ function onSetupDone(s: AccountingSettings) {
   <div>
     <div v-if="!store.settings && !store.settingsError" class="space-y-3"><Skeleton class="h-8 w-60" /><Skeleton class="h-64" /></div>
 
-    <template v-else-if="store.settings && !store.settings.configured">
+    <template v-else-if="store.settings && (!store.settings.configured || openingStep)">
       <PageHeader title="Contabilidad" description="Tu contabilidad se hace sola con cada venta, pago y movimiento de inventario. Tú solo revisas." />
-      <SetupWizard v-if="store.canManage" @done="onSetupDone" />
+      <SetupWizard v-if="store.canManage" @done="onSetupDone" @close="openingStep = false" />
       <EmptyState v-else :icon="Landmark" title="La contabilidad aún no está configurada" description="Pídele al propietario, a un administrador o a tu contador que la active. Cuando esté lista verás aquí el resumen del mes." />
     </template>
 
@@ -65,6 +68,7 @@ function onSetupDone(s: AccountingSettings) {
         <div class="mt-6 flex flex-wrap gap-2">
           <Button variant="outline" :to="{ name: 'accounting-reports' }"><BarChart3 class="h-4 w-4" /> Ver reportes</Button>
           <Button variant="outline" :to="{ name: 'accounting-reports', query: { tab: 'export' } }"><Download class="h-4 w-4" /> Descargar para mi contador</Button>
+          <Button v-if="store.canManage" variant="ghost" :to="{ name: 'accounting-voucher-new', query: { tipo: 'saldos-iniciales' } }"><Wallet class="h-4 w-4" /> Saldos iniciales</Button>
           <Button v-if="store.canManage" variant="ghost" :to="{ name: 'accounting-voucher-new' }"><FilePlus2 class="h-4 w-4" /> Registrar un gasto o ajuste</Button>
         </div>
       </div>

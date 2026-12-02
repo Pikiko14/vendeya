@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '@vendeya/shared';
-import { ArrowLeft, ArrowRight, Check, Plus, Sparkles, X } from 'lucide-vue-next';
+import { ArrowLeft, ArrowRight, Check, Plus, Sparkles, Wallet, X } from 'lucide-vue-next';
 import { computed, nextTick, reactive, ref } from 'vue';
 import Alert from '@/components/ui/Alert.vue';
 import Badge from '@/components/ui/Badge.vue';
@@ -15,9 +15,17 @@ import { toast } from '@/stores/toast';
 import { accountingApi, bankNameError, firstDayOfMonth, MAX_BANKS, setupPayload, todayISO, WIZARD_STEPS, wizardErrors, type AccountingSettings, type WizardState } from '../api';
 import { BANK_KIND_LABELS, BUSINESS_TYPES, COMMON_BANKS, FRAMEWORKS, RECOMMENDED_FRAMEWORK, type BankKind, type BusinessType, type Framework } from '../labels';
 import HelpTip from './HelpTip.vue';
+import OpeningBalancesForm from './OpeningBalancesForm.vue';
 
-/** Asistente de configuración inicial (4 pasos). Valores por defecto listos: el comercio no toca el plan de cuentas. */
-const emit = defineEmits<{ done: [settings: AccountingSettings] }>();
+/**
+ * Asistente de configuración inicial (4 pasos). Valores por defecto listos: el comercio no toca el plan de cuentas.
+ * Al activar emite `done` y ofrece un paso opcional de saldos iniciales; `close` cuando el usuario lo termina u omite.
+ */
+const emit = defineEmits<{ done: [settings: AccountingSettings]; close: [] }>();
+/** setup: los 4 pasos · opening: «¿Ya tenías dinero, deudas o mercancía?» (opcional). */
+const phase = ref<'setup' | 'opening'>('setup');
+const openingForm = ref(false);
+const openingSaved = ref(false);
 
 const STEP_TITLES = ['Tu negocio', 'Marco contable', 'Bancos y billeteras', 'Desde cuándo'];
 const step = ref(0);
@@ -80,6 +88,7 @@ async function submit() {
         ? `Estamos registrando ${queued} operación(es) desde la fecha de inicio; en unos segundos las verás en tu resumen. De aquí en adelante todo se registra solo.`
         : 'Desde ahora cada venta, pago y movimiento de inventario se registra solo.',
     );
+    phase.value = 'opening';
     emit('done', { ...s, configured: true });
   } catch (e) {
     notifyError(e, 'No pudimos activar la contabilidad');
@@ -90,7 +99,24 @@ async function submit() {
 </script>
 
 <template>
-  <Card :padded="false">
+  <Card v-if="phase === 'opening'" data-testid="acc-wz-opening">
+    <div class="flex items-center gap-2 text-success"><Check class="h-5 w-5" aria-hidden="true" /><span class="text-sm font-medium">Contabilidad activada</span></div>
+    <h2 class="mt-1 flex items-center gap-2 text-lg font-semibold text-fg"><Wallet class="h-5 w-5 text-primary" aria-hidden="true" /> ¿Ya tenías dinero, deudas o mercancía?</h2>
+    <p class="mt-1 text-sm text-fg-muted">
+      Registra tus saldos iniciales para que tu contabilidad muestre cuánto tienes de verdad en caja y bancos, cuánto te deben y cuánto debes. Es opcional: puedes hacerlo después desde «Movimiento manual».
+    </p>
+    <div v-if="!openingForm" class="mt-4 flex flex-col gap-2 sm:flex-row">
+      <Button data-testid="acc-wz-opening-start" @click="openingForm = true"><Wallet class="h-4 w-4" /> Registrar mis saldos iniciales</Button>
+      <Button variant="ghost" data-testid="acc-wz-opening-skip" @click="emit('close')">Omitir por ahora</Button>
+    </div>
+    <div v-else class="mt-5">
+      <OpeningBalancesForm :default-date="state.startDate" @saved="openingSaved = true" @posted="openingSaved = true" />
+      <div class="mt-4 flex justify-end">
+        <Button :variant="openingSaved ? 'primary' : 'ghost'" @click="emit('close')">{{ openingSaved ? 'Ir a mi resumen' : 'Omitir por ahora' }}</Button>
+      </div>
+    </div>
+  </Card>
+  <Card v-else :padded="false">
     <div class="border-b border-border p-5">
       <div class="flex items-center gap-2 text-primary"><Sparkles class="h-5 w-5" aria-hidden="true" /><span class="text-sm font-medium">Configuración en 4 pasos</span></div>
       <h2 class="mt-1 text-lg font-semibold text-fg">Activa tu contabilidad automática</h2>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatCOP } from '@vendeya/shared';
-import { CheckCircle2, Plus, Save, Trash2 } from 'lucide-vue-next';
+import { ArrowLeftRight, CheckCircle2, Plus, Save, Trash2, X } from 'lucide-vue-next';
 import { computed, reactive, ref } from 'vue';
 import Alert from '@/components/ui/Alert.vue';
 import Button from '@/components/ui/Button.vue';
@@ -12,17 +12,20 @@ import { notifyError } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import { accountingApi, balanceCheck, canPostVoucher, emptyLine, lineErrors, todayISO, voucherPayload, type DraftLine, type Voucher } from '../api';
 import { MANUAL_VOUCHER_TYPES, voucherTypeLabel, type VoucherType } from '../labels';
+import { openingSideHint } from '../opening';
 import { useAccountingStore } from '../store';
 import AccountPicker from './AccountPicker.vue';
 import CostCenterPicker from './CostCenterPicker.vue';
 import HelpTip from './HelpTip.vue';
+import OpeningBalancesForm from './OpeningBalancesForm.vue';
 import ThirdPartyPicker from './ThirdPartyPicker.vue';
 
 /**
  * Movimiento manual: se guarda como borrador y se contabiliza cuando cuadra.
  * "Contabilizar" queda deshabilitado mientras débitos ≠ créditos o falte algún dato.
  */
-const props = defineProps<{ voucher?: Voucher | null }>();
+/** `initialType`: tipo con el que abre un movimiento nuevo (p. ej. OPENING desde «Saldos iniciales»). */
+const props = defineProps<{ voucher?: Voucher | null; initialType?: VoucherType | null }>();
 const emit = defineEmits<{ saved: [v: Voucher]; posted: [v: Voucher] }>();
 const store = useAccountingStore();
 void store.ensureAccounts();
@@ -38,14 +41,28 @@ const toLine = (l: NonNullable<Voucher['lines']>[number]): DraftLine => ({
 });
 
 const form = reactive({
-  type: ((props.voucher?.type as VoucherType) ?? 'ADJUSTMENT') as VoucherType,
+  type: ((props.voucher?.type as VoucherType) ?? props.initialType ?? 'ADJUSTMENT') as VoucherType,
   date: props.voucher?.date?.slice(0, 10) ?? todayISO(),
   description: props.voucher?.description ?? '',
   lines: props.voucher?.lines?.length ? props.voucher.lines.map(toLine) : [emptyLine(), emptyLine()],
 });
 const tpLabels: Record<string, string> = Object.fromEntries((props.voucher?.lines ?? []).filter((l) => l.thirdPartyId && l.thirdPartyName).map((l) => [l.thirdPartyId!, l.thirdPartyName!]));
 const submitted = ref(false);
-const errors = ref<Record<string, string>>({});
+/**
+ * Errores del encabezado: aparecen tras el primer intento de guardar y se recalculan mientras el usuario escribe
+ * (así un «mínimo 3 caracteres» viejo desaparece en cuanto la descripción es válida).
+ */
+const errors = computed<Record<string, string>>(() => {
+  if (!submitted.value) return {};
+  const e = headerErrors();
+  if (!form.lines.some((l) => l.accountId)) e.lines = 'Agrega al menos una cuenta';
+  return e;
+});
+/** Saldos iniciales: por defecto el formulario sencillo; el avanzado (débitos y créditos) queda a un clic. */
+const advanced = ref(!!props.voucher);
+const simpleOpening = computed(() => form.type === 'OPENING' && !advanced.value);
+const openingTip = ref(true);
+const sideHint = (l: DraftLine) => (form.type === 'OPENING' && l.accountId ? openingSideHint(accounts.value.get(l.accountId), l) : null);
 const busy = ref<'' | 'save' | 'post'>('');
 
 const typeOptions = computed(() => MANUAL_VOUCHER_TYPES.map((t) => ({ value: t, label: voucherTypeLabel(t, store.accountantMode) })));
@@ -89,13 +106,8 @@ function fillDiff(l: DraftLine) {
 
 async function save(andPost: boolean) {
   submitted.value = true;
-  errors.value = headerErrors();
   const hasLineErrors = Object.keys(lErrors.value).length > 0;
   if (Object.keys(errors.value).length || (andPost && (!canPost.value || hasLineErrors))) return;
-  if (!form.lines.some((l) => l.accountId)) {
-    errors.value = { ...errors.value, lines: 'Agrega al menos una cuenta' };
-    return;
-  }
   busy.value = andPost ? 'post' : 'save';
   try {
     const lines = form.lines.filter((l) => l.accountId);
@@ -111,11 +123,29 @@ async function save(andPost: boolean) {
     busy.value = '';
   }
 }
-defineExpose({ form, balance, canPost });
+defineExpose({ form, balance, canPost, errors });
 </script>
 
 <template>
-  <form class="space-y-6" novalidate @submit.prevent="save(true)">
+  <div v-if="simpleOpening" class="space-y-6">
+    <Card>
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <FormField label="Tipo" for="acc-v-type" class="sm:w-56">
+          <Select id="acc-v-type" v-model="form.type" :options="typeOptions" />
+        </FormField>
+        <Button variant="link" size="sm" data-testid="acc-opening-advanced" @click="advanced = true">Usar el formulario avanzado (débitos y créditos)</Button>
+      </div>
+    </Card>
+    <OpeningBalancesForm @saved="emit('saved', $event)" @posted="emit('posted', $event)" />
+  </div>
+  <form v-else class="space-y-6" novalidate @submit.prevent="save(true)">
+    <Alert v-if="form.type === 'OPENING' && openingTip" variant="info" data-testid="acc-opening-tip">
+      En saldos iniciales, lo que tienes va en Débito y lo que debes en Crédito; la diferencia es tu patrimonio («Saldos iniciales»).
+      <Button v-if="!voucher" variant="link" size="sm" class="ml-1" @click="advanced = false">Volver al formulario sencillo</Button>
+      <template #action>
+        <Button variant="ghost" size="icon-sm" aria-label="Ocultar consejo" @click="openingTip = false"><X class="h-4 w-4" /></Button>
+      </template>
+    </Alert>
     <Card>
       <div class="grid gap-4 sm:grid-cols-[14rem_11rem_minmax(0,1fr)]">
         <FormField label="Tipo" for="acc-v-type">
@@ -159,6 +189,10 @@ defineExpose({ form, balance, canPost });
             <Button v-if="!balance.balanced && !l.debit && !l.credit && balance.diff !== 0" variant="link" size="sm" @click="fillDiff(l)">Cuadrar aquí</Button>
             <Button variant="ghost" size="icon-sm" :disabled="form.lines.length <= 2" :aria-label="`Quitar línea ${i + 1}`" @click="removeLine(i)"><Trash2 class="h-4 w-4" /></Button>
           </div>
+          <p v-if="sideHint(l)" class="flex flex-wrap items-center gap-x-2 text-xs text-warning lg:col-span-6" :data-testid="`acc-side-hint-${i}`">
+            <ArrowLeftRight class="h-3.5 w-3.5" aria-hidden="true" />{{ sideHint(l)!.message }}
+            <Button variant="link" size="sm" :data-testid="`acc-side-fix-${i}`" @click="setAmount(l, sideHint(l)!.side, sideHint(l)!.amount)">Sí, pásalo a {{ sideHint(l)!.side === 'debit' ? 'Débito' : 'Crédito' }}</Button>
+          </p>
           <p v-if="showErrors && lErrors[i]" class="text-xs text-danger lg:col-span-6" role="alert">{{ lErrors[i] }}</p>
         </li>
       </ol>

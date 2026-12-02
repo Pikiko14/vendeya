@@ -16,6 +16,8 @@ const store = useAccountingStore();
 const voucher = shallowRef<Voucher | null>(null);
 const state = ref<'loading' | 'ready' | 'error' | 'locked'>('ready');
 const error = ref('');
+/** `?tipo=saldos-iniciales` abre el formulario sencillo de saldos iniciales. */
+const initialType = route.query.tipo === 'saldos-iniciales' ? ('OPENING' as const) : null;
 
 watch(
   () => route.params.id,
@@ -64,6 +66,6 @@ function onPosted(v: Voucher) {
       Los movimientos contabilizados no se editan. Si algo quedó mal, ábrelo y usa «Reversar».
       <RouterLink v-if="voucher" :to="{ name: 'accounting-voucher', params: { id: voucher.id } }" class="ml-1 font-medium text-primary hover:underline">Abrir movimiento</RouterLink>
     </Alert>
-    <VoucherForm v-else :key="voucher?.id ?? 'new'" :voucher="voucher" @saved="onSaved" @posted="onPosted" />
+    <VoucherForm v-else :key="voucher?.id ?? 'new'" :voucher="voucher" :initial-type="initialType" @saved="onSaved" @posted="onPosted" />
   </div>
 </template>

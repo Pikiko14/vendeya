@@ -16,10 +16,11 @@ import { DOC_TYPES, THIRD_PARTY_ROLES } from '../labels';
 
 /** Crear o editar un tercero. El DV del NIT se muestra solo (el servidor lo recalcula). */
 const open = defineModel<boolean>('open', { default: false });
-const props = defineProps<{ thirdParty?: ThirdParty | null }>();
+/** `defaultRoles`: roles marcados al crear (p. ej. proveedor desde «Lo que debes»). */
+const props = defineProps<{ thirdParty?: ThirdParty | null; defaultRoles?: string[] }>();
 const emit = defineEmits<{ saved: [t: ThirdParty] }>();
 
-const blank = (): ThirdPartyForm => ({ docType: 'CC', docNumber: '', personType: 'NATURAL', name: '', roles: ['CUSTOMER'], regime: '', responsibilities: [], cityCode: '', email: '', phone: '', active: true });
+const blank = (): ThirdPartyForm => ({ docType: 'CC', docNumber: '', personType: 'NATURAL', name: '', roles: [...(props.defaultRoles?.length ? props.defaultRoles : ['CUSTOMER'])], regime: '', responsibilities: [], cityCode: '', email: '', phone: '', active: true });
 const form = reactive<ThirdPartyForm>(blank());
 const errors = ref<Record<string, string>>({});
 const saving = ref(false);

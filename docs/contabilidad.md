@@ -500,3 +500,15 @@ IVA (formulario 300), retención en la fuente (formulario 350), certificados, re
 tributario con avisos y registro de declaraciones con su contabilización: ver `docs/impuestos.md`. La versión de
 reglas sube a 4 (`ACCOUNTING_DEFAULTS_VERSION`): cuentas 13552001, 24080501, 53052002, 42958101, 53958101 y el evento
 «Declaraciones de impuestos» (`TAX_SETTLEMENT`).
+
+## Saldos iniciales (formulario sencillo)
+
+En *Movimiento manual* con tipo «Saldos iniciales» (y como paso opcional del asistente) el panel muestra
+«¿Cuánto tenías al empezar?»: dinero en caja, bancos y billeteras (se puede crear la cuenta al vuelo),
+lo que te deben clientes (13050501, con tercero) y lo que debes (proveedores 22050501, préstamos
+21051001, otras deudas 23359501, con tercero). El usuario escribe solo valores positivos; el panel pone
+débito o crédito según la naturaleza de cada cuenta y la contrapartida por la diferencia en **37050502
+Saldos iniciales** (patrimonio), y muestra un resumen en lenguaje sencillo antes de guardar. El inventario
+inicial se registra aparte, desde Inventario › Ajustes › «Inventario inicial». En el formulario avanzado,
+con tipo «Saldos iniciales», un aviso propone mover al lado correcto un valor escrito en el lado contrario
+a la naturaleza de la cuenta (p. ej. crédito en un banco).
