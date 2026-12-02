@@ -11,3 +11,5 @@ export * from './einvoice';
 export * from './custom-css';
 export * from './pos';
 export * from './accounting';
+export * from './purchases';
+export * from './einvoice-reception';

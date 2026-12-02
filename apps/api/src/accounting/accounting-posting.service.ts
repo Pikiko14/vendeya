@@ -28,6 +28,7 @@ import { QUEUES, QueueService } from '../common/queues';
 import { PlansService } from '../plans/plans.service';
 import { PrismaService, type Tx } from '../prisma/prisma.service';
 import { AccountingCoreService, type LineSpec, type VoucherSpec } from './accounting-core.service';
+import { payablesSnapshot, PurchasePostingPlans } from './accounting-purchases.plans';
 import { AccountingSetupService } from './accounting-setup.service';
 import { AccountingPendingError, accountingConflict, accountingDate, bogotaDay, dayStart, distribute, isPeriodClosedError } from './accounting.util';
 
@@ -43,9 +44,13 @@ export const KINDS_BY_TYPE: Record<SourceType, SourceKind[]> = {
   CASH_MOVEMENT: ['MOVEMENT'],
   STOCK_ENTRY: ['PURCHASE'],
   STOCK_ADJUSTMENT: ['ADJUSTMENT'],
+  PURCHASE_INVOICE: ['PURCHASE', 'RECEPTION', 'ENTRY_REVERSAL', 'VOID', 'RECEPTION_VOID'],
+  PURCHASE_CREDIT_NOTE: ['CREDIT_NOTE'],
+  SUPPLIER_PAYMENT: ['PAYMENT', 'VOID'],
+  PETTY_CASH: ['OPEN', 'LEGALIZE', 'REPLENISH', 'COUNT'],
 };
 
-type Plan =
+export type Plan =
   | { state: 'NOT_READY' }
   | { state: 'SKIP'; reason: string; date?: Date }
   | { state: 'POST'; voucher: VoucherSpec }
@@ -75,6 +80,7 @@ export class AccountingPostingService {
     private readonly audit: AuditService,
     private readonly plans: PlansService,
     private readonly events: EventBus,
+    private readonly purchases: PurchasePostingPlans,
   ) {}
 
   // ───────────── Productores (eventos de dominio → cola) ─────────────
@@ -240,6 +246,27 @@ export class AccountingPostingService {
         return this.purchase(tx, src.sourceId);
       case 'STOCK_ADJUSTMENT:ADJUSTMENT':
         return this.inventoryAdjustment(tx, src.sourceId);
+      case 'PURCHASE_INVOICE:PURCHASE':
+        return this.purchases.invoice(tx, src.sourceId);
+      case 'PURCHASE_INVOICE:RECEPTION':
+        return this.purchases.reception(tx, src.sourceId);
+      case 'PURCHASE_INVOICE:ENTRY_REVERSAL':
+        return this.purchases.entryReversal(tx, src.sourceId);
+      case 'PURCHASE_INVOICE:VOID':
+        return this.purchases.invoiceVoid(tx, src.sourceId, 'PURCHASE');
+      case 'PURCHASE_INVOICE:RECEPTION_VOID':
+        return this.purchases.invoiceVoid(tx, src.sourceId, 'RECEPTION');
+      case 'PURCHASE_CREDIT_NOTE:CREDIT_NOTE':
+        return this.purchases.creditNote(tx, src.sourceId);
+      case 'SUPPLIER_PAYMENT:PAYMENT':
+        return this.purchases.payment(tx, src.sourceId);
+      case 'SUPPLIER_PAYMENT:VOID':
+        return this.purchases.paymentVoid(tx, src.sourceId);
+      case 'PETTY_CASH:OPEN':
+      case 'PETTY_CASH:LEGALIZE':
+      case 'PETTY_CASH:REPLENISH':
+      case 'PETTY_CASH:COUNT':
+        return this.purchases.pettyCash(tx, src.sourceId, src.kind);
       default:
         return NOT_READY;
     }
@@ -571,10 +598,16 @@ export class AccountingPostingService {
     };
   }
 
-  /** Compra (entrada de inventario): Db inventario, Cr proveedores (cuenta por pagar provisional hasta la fase 2). */
+  /**
+   * Entrada de inventario sin factura (fase 1): Db inventario, Cr proveedores. Las entradas que crea una
+   * factura de compra (o que se convirtieron en factura) se contabilizan con la compra: SKIPPED.
+   */
   private async purchase(tx: Tx, entryId: string): Promise<Plan> {
     const e = await tx.stockEntry.findFirst({ where: { id: entryId }, include: { items: true } });
     if (!e) return NOT_READY;
+    // Cualquier compra vinculada (aunque luego se anule: su anulación reversa su propio asiento).
+    const linked = await tx.purchaseInvoice.findFirst({ where: { stockEntryId: entryId }, select: { convertedFromEntry: true } });
+    if (linked) return { state: 'SKIP', reason: linked.convertedFromEntry ? 'Convertida en factura de compra: se contabiliza con la compra' : 'Entrada creada por una factura de compra: se contabiliza con la compra', date: e.createdAt };
     const total = Math.round(e.items.reduce((s, i) => s + i.quantity * Number(i.unitCost), 0));
     if (total <= 0) return { state: 'SKIP', reason: 'Entrada de mercancía sin costo', date: e.createdAt };
     const cc = await this.core.costCenterForLocation(tx, e.locationId);
@@ -730,6 +763,7 @@ export class AccountingPostingService {
     for (const m of movements) refs.push({ sourceType: 'CASH_MOVEMENT', sourceId: m.id, kind: 'MOVEMENT' });
     for (const e of entries) refs.push({ sourceType: 'STOCK_ENTRY', sourceId: e.id, kind: 'PURCHASE' });
     for (const a of adjustments) refs.push({ sourceType: 'STOCK_ADJUSTMENT', sourceId: a.id, kind: 'ADJUSTMENT' });
+    refs.push(...(await this.purchases.candidates(db as unknown as Tx, since, take)));
     // Fuera los que ya están contabilizados u omitidos (los PENDIENTES se reintentan).
     const done = new Set<string>();
     const ids = [...new Set(refs.map((r) => r.sourceId))];
@@ -738,7 +772,7 @@ export class AccountingPostingService {
       for (const l of logs) done.add(`${l.sourceType}:${l.sourceId}:${l.kind}`);
     }
     // Orden lógico: ventas y costos antes de sus reversos.
-    const rank: Record<string, number> = { SALE: 0, COST: 1, RECEIPT: 2, REVERSAL: 3, COST_REVERSAL: 4 };
+    const rank: Record<string, number> = { SALE: 0, COST: 1, PURCHASE: 1, RECEIPT: 2, RECEPTION: 3, ENTRY_REVERSAL: 3, PAYMENT: 3, CREDIT_NOTE: 3, REVERSAL: 3, COST_REVERSAL: 4, VOID: 5, RECEPTION_VOID: 5 };
     return refs.filter((r) => !done.has(`${r.sourceType}:${r.sourceId}:${r.kind}`)).sort((a, b) => (rank[a.kind] ?? 2) - (rank[b.kind] ?? 2));
   }
 
@@ -746,6 +780,8 @@ export class AccountingPostingService {
   async sweep(opts: { since?: Date } = {}) {
     const s = await this.setup.settingsRow();
     if (!s?.configured) return { processed: 0, posted: 0, pending: 0 };
+    // Cuentas y reglas nuevas para comercios existentes (una sola vez), aunque no haya nada que contabilizar.
+    if ((s.defaultsVersion ?? 1) < ACCOUNTING_DEFAULTS_VERSION) await this.setup.upgradeDefaults();
     const floor = s.startDate ?? new Date(0);
     const since = opts.since ?? new Date(Date.now() - 7 * 86_400_000);
     const refs = await this.candidates(since < floor ? floor : since, opts.since ? 20_000 : 2000);
@@ -760,7 +796,23 @@ export class AccountingPostingService {
       if (out.status === 'POSTED' && !out.replayed) posted++;
       if (out.status === 'PENDING') pend++;
     }
+    await this.payablesAlert().catch((e) => this.logger.warn(`Alerta de cuentas por pagar falló: ${(e as Error).message}`));
     return { processed: refs.length, posted, pending: pend };
+  }
+
+  /**
+   * Alerta diaria (una por día y comercio) de lo que se debe a proveedores y vence en los próximos 7 días
+   * o ya venció. La muestra el panel con las demás alertas.
+   */
+  async payablesAlert(now = new Date()) {
+    const merchantId = requireMerchantId();
+    const snap = await this.prisma.tx((tx) => payablesSnapshot(tx, now));
+    if (!snap.dueThisWeek && !snap.overdue) return null;
+    const since = dayStart(bogotaDay(now));
+    const already = await this.prisma.system.securityAlert.findFirst({ where: { merchantId, type: 'purchases.payables_due', createdAt: { gte: since } }, select: { id: true } });
+    if (already) return null;
+    await this.alerts.raise('purchases.payables_due', snap.overdue ? 'MEDIUM' : 'LOW', { dueThisWeek: snap.dueThisWeek, overdue: snap.overdue, total: snap.total, link: '/compras/por-pagar' }, merchantId);
+    return snap;
   }
 
   /**

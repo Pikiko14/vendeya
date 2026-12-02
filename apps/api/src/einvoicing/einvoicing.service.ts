@@ -7,7 +7,9 @@ import {
   DOCUMENT_TYPES,
   EDOC_STATUS_LABELS,
   FINAL_CONSUMER,
+  isSupportDocumentType,
   NUMBERING_ALERT_USED_PCT,
+  SUPPORT_DOCUMENT_TYPES,
   RESOLUTION_ALERT_DAYS,
   TAX_CODES,
   taxCodeFromRate,
@@ -166,14 +168,19 @@ export class EInvoicingService {
       reasonDescription: d.reasonDescription,
       related: related ? { fullNumber: related.fullNumber ?? '', cufe: related.cufe ?? '', issueDate: related.issueDate ?? related.createdAt } : null,
       contingency: d.contingency,
+      supplierResidency: (d.seller as unknown as { residency?: 'RESIDENT' | 'NON_RESIDENT' }).residency,
     };
   }
 
-  private async event(tx: Tx | null, documentId: string, fromStatus: string | null, toStatus: string, source: 'USER' | 'WORKER' | 'WEBHOOK' | 'SYSTEM', code?: string | null, message?: string | null) {
+  /**
+   * Historial de estados. `docType` evita anunciar como venta (einvoice.status, que dispara la
+   * contabilización de ventas) los cambios de estado del documento soporte, que es una COMPRA.
+   */
+  async event(tx: Tx | null, documentId: string, fromStatus: string | null, toStatus: string, source: 'USER' | 'WORKER' | 'WEBHOOK' | 'SYSTEM', code?: string | null, message?: string | null, docType?: string) {
     const data = { documentId, fromStatus, toStatus, source, code: code ?? null, message: message?.slice(0, 1000) ?? null, userId: ctx().userId ?? null } as never;
     if (tx) await tx.electronicDocumentEvent.create({ data });
     else await this.prisma.db.electronicDocumentEvent.create({ data });
-    if (fromStatus !== toStatus) this.bus.emit('einvoice.status', { merchantId: requireMerchantId(), documentId, status: toStatus });
+    if (fromStatus !== toStatus && !(docType && isSupportDocumentType(docType))) this.bus.emit('einvoice.status', { merchantId: requireMerchantId(), documentId, status: toStatus });
   }
 
   // ───────────── Pedidos ya facturados ─────────────
@@ -345,7 +352,7 @@ export class EInvoicingService {
    * dentro de la transacción de emisión: dos emisiones concurrentes nunca obtienen el mismo número
    * y, como el documento se crea en la misma transacción, no quedan huecos.
    */
-  private async nextNumber(tx: Tx, type: EDocumentType) {
+  async nextNumber(tx: Tx, type: EDocumentType) {
     const merchantId = requireMerchantId();
     const rows = await tx.$queryRaw<Array<{ id: string; resolutionNumber: string; prefix: string; rangeFrom: number; rangeTo: number; nextNumber: number; validFrom: Date; validTo: Date; technicalKeyEnc: string | null; internal: boolean }>>`
       SELECT id, "resolutionNumber", prefix, "rangeFrom", "rangeTo", "nextNumber", "validFrom", "validTo", "technicalKeyEnc", internal
@@ -367,17 +374,17 @@ export class EInvoicingService {
     if (issues.length) throw new ConflictException({ message: issues, code: 'EINVOICING_NOT_READY' });
   }
 
-  private retainUntil(profile: FiscalProfile | null, issue: Date) {
+  retainUntil(profile: FiscalProfile | null, issue: Date) {
     const d = new Date(issue);
     d.setUTCFullYear(d.getUTCFullYear() + (profile?.retentionYears ?? 10));
     return d;
   }
 
-  private async byIdempotency(key: string) {
+  async byIdempotency(key: string) {
     return this.prisma.db.electronicDocument.findFirst({ where: { idempotencyKey: key } });
   }
 
-  private isUniqueViolation(e: unknown) {
+  isUniqueViolation(e: unknown) {
     return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
   }
 
@@ -586,7 +593,8 @@ export class EInvoicingService {
   async list(query: unknown) {
     const q = listQuerySchema.parse(query ?? {});
     const where: Prisma.ElectronicDocumentWhereInput = {
-      ...(q.type ? { type: q.type } : {}),
+      // El documento soporte (compras) tiene su propia lista: solo aparece aquí si se filtra por su tipo.
+      ...(q.type ? { type: q.type } : { type: { notIn: [...SUPPORT_DOCUMENT_TYPES] } }),
       ...(q.status ? { status: q.status } : {}),
       ...(q.customerId ? { customerId: q.customerId } : {}),
       ...(q.from || q.to ? { issueDate: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00-05:00`) } : {}), ...(q.to ? { lte: new Date(`${q.to}T23:59:59.999-05:00`) } : {}) } } : {}),
@@ -631,9 +639,9 @@ export class EInvoicingService {
   }
 
   /** Saldo de una factura: total + notas débito − notas crédito (las notas vigentes reservan saldo). */
-  private balanceOf(inv: ElectronicDocument, notes: ElectronicDocument[]) {
+  balanceOf(inv: ElectronicDocument, notes: ElectronicDocument[]) {
     const live = notes.filter((x) => LIVE_STATUSES.includes(x.status));
-    const credited = live.filter((x) => x.type === 'CREDIT_NOTE').reduce((s, x) => s + n(x.payable), 0);
+    const credited = live.filter((x) => x.type === 'CREDIT_NOTE' || x.type === 'SUPPORT_ADJUSTMENT_NOTE').reduce((s, x) => s + n(x.payable), 0);
     const debited = live.filter((x) => x.type === 'DEBIT_NOTE').reduce((s, x) => s + n(x.payable), 0);
     return { credited, debited, balance: n(inv.payable) + debited - credited };
   }
@@ -645,9 +653,9 @@ export class EInvoicingService {
       this.prisma.db.electronicDocument.findMany({ where: { relatedDocumentId: id }, orderBy: { createdAt: 'asc' } }),
       d.relatedDocumentId ? this.prisma.db.electronicDocument.findFirst({ where: { id: d.relatedDocumentId } }) : Promise.resolve(null),
     ]);
-    const bal = d.type === 'INVOICE' || d.type === 'POS' ? this.balanceOf(d, notes) : null;
+    const bal = d.type === 'INVOICE' || d.type === 'POS' || d.type === 'SUPPORT_DOCUMENT' ? this.balanceOf(d, notes) : null;
     const credited = new Map<number, number>();
-    for (const nt of notes.filter((x) => x.type === 'CREDIT_NOTE' && LIVE_STATUSES.includes(x.status))) {
+    for (const nt of notes.filter((x) => (x.type === 'CREDIT_NOTE' || x.type === 'SUPPORT_ADJUSTMENT_NOTE') && LIVE_STATUSES.includes(x.status))) {
       for (const l of nt.lines as unknown as Line[]) if (l.sourceLineNumber) credited.set(l.sourceLineNumber, (credited.get(l.sourceLineNumber) ?? 0) + l.quantity);
     }
     const v = this.view(d);
@@ -690,10 +698,10 @@ export class EInvoicingService {
         data: { status: 'QUEUED', customer: customer as never, lastErrorCode: null, lastErrorMessage: null, errors: Prisma.DbNull },
       });
       if (c.count !== 1) conflict('El documento cambió de estado. Recarga e intenta de nuevo.', 'STATE_CHANGED');
-      await this.event(null, id, 'REJECTED', 'QUEUED', 'USER', null, 'Reenvío del documento rechazado con el mismo número');
+      await this.event(null, id, 'REJECTED', 'QUEUED', 'USER', null, 'Reenvío del documento rechazado con el mismo número', d.type);
     } else if (d.status === 'QUEUED' && d.lastErrorCode) {
       await this.prisma.db.electronicDocument.update({ where: { id }, data: { lastErrorMessage: 'Reintento manual en cola' } });
-      await this.event(null, id, 'QUEUED', 'QUEUED', 'USER', d.lastErrorCode, 'Reintento manual');
+      await this.event(null, id, 'QUEUED', 'QUEUED', 'USER', d.lastErrorCode, 'Reintento manual', d.type);
     } else {
       conflict('Solo se reintentan documentos rechazados o con falla del proveedor', 'NOT_RETRYABLE');
     }
@@ -790,9 +798,9 @@ export class EInvoicingService {
     return { ...(await this.detail(doc.id)), replayed: false };
   }
 
-  private async createNote(
+  async createNote(
     tx: Tx,
-    type: 'CREDIT_NOTE' | 'DEBIT_NOTE',
+    type: 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'SUPPORT_ADJUSTMENT_NOTE',
     inv: ElectronicDocument,
     profile: FiscalProfile | null,
     p: { key: string; reasonCode: string; reasonDescription: string; lines: Line[]; calc: ReturnType<typeof computeInvoice>; fullCredit: boolean },
@@ -835,10 +843,11 @@ export class EInvoicingService {
         createdById: ctx().userId ?? null,
       } as never,
     });
-    const label = type === 'CREDIT_NOTE' ? 'Nota crédito' : 'Nota débito';
-    await this.event(tx, created.id, null, 'QUEUED', 'USER', p.reasonCode, `${label} ${num.fullNumber} sobre la factura ${inv.fullNumber}`);
-    await this.event(tx, inv.id, inv.status, inv.status, 'USER', p.reasonCode, `${label} ${num.fullNumber} emitida por ${p.calc.payable / 100} pesos`);
-    await this.audit.log(`einvoicing.${type === 'CREDIT_NOTE' ? 'credit' : 'debit'}_note`, 'ElectronicDocument', created.id, null, { invoice: inv.fullNumber, fullNumber: num.fullNumber, payable: p.calc.payable, reason: p.reasonCode, full: p.fullCredit }, tx);
+    const label = type === 'CREDIT_NOTE' ? 'Nota crédito' : type === 'DEBIT_NOTE' ? 'Nota débito' : 'Nota de ajuste';
+    const target = type === 'SUPPORT_ADJUSTMENT_NOTE' ? 'el documento soporte' : 'la factura';
+    await this.event(tx, created.id, null, 'QUEUED', 'USER', p.reasonCode, `${label} ${num.fullNumber} sobre ${target} ${inv.fullNumber}`, type);
+    await this.event(tx, inv.id, inv.status, inv.status, 'USER', p.reasonCode, `${label} ${num.fullNumber} emitida por ${p.calc.payable / 100} pesos`, inv.type);
+    await this.audit.log(`einvoicing.${type === 'CREDIT_NOTE' ? 'credit' : type === 'DEBIT_NOTE' ? 'debit' : 'support_adjustment'}_note`, 'ElectronicDocument', created.id, null, { invoice: inv.fullNumber, fullNumber: num.fullNumber, payable: p.calc.payable, reason: p.reasonCode, full: p.fullCredit }, tx);
     return created;
   }
 
@@ -865,7 +874,7 @@ export class EInvoicingService {
           data: { status: 'SENT', sentAt: new Date(), cufe: r.documentKey, qrData: r.qrData, providerTrackingId: r.trackingId, providerName: provider.name, xmlKey, pdfKey: null, lastErrorCode: null, lastErrorMessage: null },
         });
         if (c.count !== 1) return { skipped: true };
-        await this.event(null, d.id, 'QUEUED', 'SENT', 'WORKER', null, `Enviado a ${provider.name} (seguimiento ${r.trackingId})`);
+        await this.event(null, d.id, 'QUEUED', 'SENT', 'WORKER', null, `Enviado a ${provider.name} (seguimiento ${r.trackingId})`, d.type);
         if (r.status !== 'PENDING') await this.applyResult(d.id, r.status, r.errors, 'WORKER');
         return { sent: true, trackingId: r.trackingId };
       } catch (e) {
@@ -875,13 +884,13 @@ export class EInvoicingService {
             ? 'Contingencia: el proveedor tecnológico no respondió tras varios intentos. El documento sigue en cola; reintenta cuando el servicio se restablezca.'
             : 'El proveedor tecnológico no está disponible. El documento sigue en cola y se reintentará automáticamente.';
           await this.prisma.db.electronicDocument.update({ where: { id: d.id }, data: { lastErrorCode: 'PROVIDER_UNAVAILABLE', lastErrorMessage: msg } });
-          await this.event(null, d.id, 'QUEUED', 'QUEUED', 'WORKER', 'PROVIDER_UNAVAILABLE', msg);
+          await this.event(null, d.id, 'QUEUED', 'QUEUED', 'WORKER', 'PROVIDER_UNAVAILABLE', msg, d.type);
           if (last || attempt >= 3) await this.alerts.raise('einvoicing.provider_unavailable', last ? 'HIGH' : 'MEDIUM', { documentId: d.id, fullNumber: d.fullNumber, attempt }, merchantId);
           throw e;
         }
         if (e instanceof ProviderConfigError) {
           await this.prisma.db.electronicDocument.update({ where: { id: d.id }, data: { lastErrorCode: 'PROVIDER_NOT_CONFIGURED', lastErrorMessage: e.message } });
-          await this.event(null, d.id, 'QUEUED', 'QUEUED', 'WORKER', 'PROVIDER_NOT_CONFIGURED', e.message);
+          await this.event(null, d.id, 'QUEUED', 'QUEUED', 'WORKER', 'PROVIDER_NOT_CONFIGURED', e.message, d.type);
           await this.alerts.raise('einvoicing.provider_config', 'HIGH', { documentId: d.id }, merchantId);
           return { configError: true };
         }
@@ -935,11 +944,11 @@ export class EInvoicingService {
     if (status === 'ACCEPTED') {
       const c = await this.prisma.db.electronicDocument.updateMany({ where: { id: d.id, status: 'SENT' }, data: { status: 'ACCEPTED', acceptedAt: new Date(), lastErrorCode: null, lastErrorMessage: null, errors: Prisma.DbNull } });
       if (c.count !== 1) return { status: d.status, ignored: true };
-      await this.event(null, d.id, 'SENT', 'ACCEPTED', source, null, 'Documento validado por la DIAN');
-      if (d.type === 'CREDIT_NOTE' && d.fullCredit && d.relatedDocumentId) {
+      await this.event(null, d.id, 'SENT', 'ACCEPTED', source, null, 'Documento validado por la DIAN', d.type);
+      if ((d.type === 'CREDIT_NOTE' || d.type === 'SUPPORT_ADJUSTMENT_NOTE') && d.fullCredit && d.relatedDocumentId) {
         const v = await this.prisma.db.electronicDocument.updateMany({ where: { id: d.relatedDocumentId, status: 'ACCEPTED' }, data: { status: 'VOIDED', voidedAt: new Date() } });
         if (v.count) {
-          await this.event(null, d.relatedDocumentId, 'ACCEPTED', 'VOIDED', source, d.reasonCode, `Anulada por la nota crédito ${d.fullNumber}`);
+          await this.event(null, d.relatedDocumentId, 'ACCEPTED', 'VOIDED', source, d.reasonCode, `Anulado por la ${d.type === 'CREDIT_NOTE' ? 'nota crédito' : 'nota de ajuste'} ${d.fullNumber}`, d.type);
           await this.audit.log('einvoicing.invoice.voided', 'ElectronicDocument', d.relatedDocumentId, { status: 'ACCEPTED' }, { status: 'VOIDED', creditNote: d.fullNumber });
         }
       }
@@ -948,7 +957,8 @@ export class EInvoicingService {
         await this.delivery.ensurePdf(d.id);
         const fresh = await this.find(d.id);
         const email = (fresh.customer as unknown as PartySnapshot).email;
-        if (email && !(fresh.customer as unknown as PartySnapshot).finalConsumer) await this.delivery.send(fresh, { email });
+        // El documento soporte lo genera el propio comercio (es el adquiriente): no se envía por correo.
+        if (email && !(fresh.customer as unknown as PartySnapshot).finalConsumer && !isSupportDocumentType(fresh.type)) await this.delivery.send(fresh, { email });
       } catch (err) {
         this.logger.warn(`Entrega automática de ${d.fullNumber} falló: ${(err as Error).message}`);
       }
@@ -958,7 +968,7 @@ export class EInvoicingService {
     const message = list.map((x) => `${x.code}: ${x.message}`).join(' · ').slice(0, 1000);
     const c = await this.prisma.db.electronicDocument.updateMany({ where: { id: d.id, status: 'SENT' }, data: { status: 'REJECTED', rejectedAt: new Date(), lastErrorCode: list[0]!.code, lastErrorMessage: message, errors: list as never } });
     if (c.count !== 1) return { status: d.status, ignored: true };
-    await this.event(null, d.id, 'SENT', 'REJECTED', source, list[0]!.code, message);
+    await this.event(null, d.id, 'SENT', 'REJECTED', source, list[0]!.code, message, d.type);
     return { status: 'REJECTED' };
   }
 

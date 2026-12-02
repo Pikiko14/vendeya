@@ -109,6 +109,9 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '1435', name: 'Mercancías no fabricadas por la empresa', friendlyName: 'Mercancía para vender' },
   { code: '143505', name: 'Mercancías no fabricadas por la empresa', friendlyName: 'Mercancía para vender' },
   { code: '14350501', name: 'Mercancías para la venta', friendlyName: 'Lo que tienes en inventario' },
+  { code: '1465', name: 'Inventarios en tránsito', friendlyName: 'Mercancía en camino' },
+  { code: '146505', name: 'Mercancías en tránsito', friendlyName: 'Mercancía comprada que aún no llega' },
+  { code: '14650501', name: 'Mercancías en tránsito', friendlyName: 'Mercancía comprada que aún no llega' },
   { code: '15', name: 'Propiedades, planta y equipo', friendlyName: 'Equipos y muebles' },
   { code: '1524', name: 'Equipo de oficina', friendlyName: 'Muebles y equipo' },
   { code: '152405', name: 'Muebles y enseres', friendlyName: 'Muebles' },
@@ -133,7 +136,7 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '22', name: 'Proveedores', friendlyName: 'Lo que le debes a tus proveedores' },
   { code: '2205', name: 'Nacionales', friendlyName: 'Proveedores' },
   { code: '220505', name: 'Proveedores nacionales', friendlyName: 'Proveedores' },
-  { code: '22050501', name: 'Proveedores nacionales (provisional)', friendlyName: 'Lo que le debes a tus proveedores', requiresThirdParty: true },
+  { code: '22050501', name: 'Proveedores nacionales', friendlyName: 'Lo que le debes a tus proveedores', requiresThirdParty: true },
   { code: '23', name: 'Cuentas por pagar', friendlyName: 'Cuentas por pagar' },
   { code: '2335', name: 'Costos y gastos por pagar', friendlyName: 'Gastos por pagar' },
   { code: '233595', name: 'Otros', friendlyName: 'Otros gastos por pagar' },
@@ -141,6 +144,19 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '2365', name: 'Retención en la fuente', friendlyName: 'Retenciones por pagar a la DIAN' },
   { code: '236540', name: 'Compras', friendlyName: 'Retención por compras' },
   { code: '23654001', name: 'Retención en la fuente por compras', friendlyName: 'Retención que descontaste a proveedores', requiresThirdParty: true },
+  { code: '236515', name: 'Honorarios', friendlyName: 'Retención por honorarios' },
+  { code: '23651501', name: 'Retención en la fuente por honorarios', friendlyName: 'Retención que descontaste por honorarios', requiresThirdParty: true },
+  { code: '236525', name: 'Servicios', friendlyName: 'Retención por servicios' },
+  { code: '23652501', name: 'Retención en la fuente por servicios', friendlyName: 'Retención que descontaste por servicios', requiresThirdParty: true },
+  { code: '23652502', name: 'Retención en la fuente por transporte de carga', friendlyName: 'Retención que descontaste por fletes', requiresThirdParty: true },
+  { code: '236530', name: 'Arrendamientos', friendlyName: 'Retención por arriendos' },
+  { code: '23653001', name: 'Retención en la fuente por arrendamientos', friendlyName: 'Retención que descontaste por arriendo', requiresThirdParty: true },
+  { code: '2367', name: 'Impuesto a las ventas retenido', friendlyName: 'ReteIVA por pagar a la DIAN' },
+  { code: '236701', name: 'Impuesto a las ventas retenido', friendlyName: 'ReteIVA que descontaste' },
+  { code: '23670101', name: 'ReteIVA practicado por pagar', friendlyName: 'ReteIVA que descontaste a proveedores', requiresThirdParty: true },
+  { code: '2368', name: 'Impuesto de industria y comercio retenido', friendlyName: 'ReteICA por pagar al municipio' },
+  { code: '236801', name: 'Impuesto de industria y comercio retenido', friendlyName: 'ReteICA que descontaste' },
+  { code: '23680101', name: 'ReteICA practicado por pagar', friendlyName: 'ReteICA que descontaste a proveedores', requiresThirdParty: true },
   { code: '24', name: 'Impuestos, gravámenes y tasas', friendlyName: 'Impuestos por pagar' },
   { code: '2408', name: 'Impuesto sobre las ventas por pagar', friendlyName: 'IVA por pagar' },
   { code: '240801', name: 'IVA generado', friendlyName: 'IVA que cobraste' },
@@ -212,6 +228,9 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '5105', name: 'Gastos de personal', friendlyName: 'Sueldos' },
   { code: '510506', name: 'Sueldos', friendlyName: 'Sueldos' },
   { code: '51050601', name: 'Sueldos', friendlyName: 'Sueldos de empleados', requiresThirdParty: true },
+  { code: '5110', name: 'Honorarios', friendlyName: 'Honorarios' },
+  { code: '511095', name: 'Otros', friendlyName: 'Honorarios de profesionales' },
+  { code: '51109501', name: 'Honorarios', friendlyName: 'Contador, abogado y otros profesionales', requiresThirdParty: true },
   { code: '5120', name: 'Arrendamientos', friendlyName: 'Arriendo' },
   { code: '512010', name: 'Construcciones y edificaciones', friendlyName: 'Arriendo del local' },
   { code: '51201001', name: 'Arrendamiento de local', friendlyName: 'Arriendo del local', requiresThirdParty: true },
@@ -220,14 +239,26 @@ export const PUC_SEED: PucSeedAccount[] = [
   { code: '51353001', name: 'Energía eléctrica', friendlyName: 'Recibo de la luz' },
   { code: '513535', name: 'Teléfono', friendlyName: 'Teléfono e internet' },
   { code: '51353501', name: 'Teléfono e internet', friendlyName: 'Teléfono e internet' },
+  { code: '513595', name: 'Otros', friendlyName: 'Otros servicios' },
+  { code: '51359501', name: 'Servicios públicos', friendlyName: 'Agua, luz y gas' },
+  { code: '5145', name: 'Mantenimiento y reparaciones', friendlyName: 'Mantenimiento y arreglos' },
+  { code: '514510', name: 'Construcciones y edificaciones', friendlyName: 'Arreglos del local' },
+  { code: '51451001', name: 'Mantenimiento y reparaciones del local', friendlyName: 'Mantenimiento y arreglos' },
   { code: '5195', name: 'Diversos', friendlyName: 'Otros gastos' },
+  { code: '519525', name: 'Elementos de aseo y cafetería', friendlyName: 'Aseo y cafetería' },
+  { code: '51952501', name: 'Elementos de aseo y cafetería', friendlyName: 'Productos de aseo y cafetería' },
+  { code: '519530', name: 'Útiles, papelería y fotocopias', friendlyName: 'Papelería' },
+  { code: '51953001', name: 'Útiles, papelería y fotocopias', friendlyName: 'Papelería y fotocopias' },
   { code: '519595', name: 'Otros', friendlyName: 'Otros gastos' },
   { code: '51959501', name: 'Gastos pagados desde la caja', friendlyName: 'Gastos pagados con dinero de la caja' },
   { code: '51959502', name: 'Faltantes y mermas anormales de inventario', friendlyName: 'Mercancía perdida o dañada fuera de lo normal' },
+  { code: '51959599', name: 'Otros gastos diversos', friendlyName: 'Otros gastos' },
   { code: '52', name: 'Operacionales de ventas', friendlyName: 'Gastos de ventas' },
   { code: '5235', name: 'Servicios', friendlyName: 'Servicios para vender' },
   { code: '523550', name: 'Transporte, fletes y acarreos', friendlyName: 'Domicilios y envíos' },
   { code: '52355001', name: 'Transporte, fletes y acarreos', friendlyName: 'Domicilios y envíos que pagaste' },
+  { code: '523560', name: 'Publicidad, propaganda y promoción', friendlyName: 'Publicidad' },
+  { code: '52356001', name: 'Publicidad, propaganda y promoción', friendlyName: 'Publicidad y promoción' },
   { code: '53', name: 'No operacionales', friendlyName: 'Gastos financieros y otros' },
   { code: '5305', name: 'Financieros', friendlyName: 'Gastos financieros' },
   { code: '530505', name: 'Gastos bancarios', friendlyName: 'Lo que te cobra el banco' },
@@ -400,11 +431,56 @@ export const ACCOUNTING_EVENTS = {
   },
   PURCHASE: {
     label: 'Compra de mercancía',
-    friendly: 'Cuando entra mercancía de un proveedor',
-    help: 'Entrada de inventario. Mientras llega la fase 2 (compras), se registra contra una cuenta por pagar genérica a proveedores.',
+    friendly: 'Cuando le compras a un proveedor',
+    help: 'Factura de compra: la mercancía entra al inventario (sin IVA), el IVA se descuenta y lo que debes queda por pagar al proveedor, menos las retenciones que le practicas. Ej.: compras $100.000 + IVA $19.000 con retención de $2.500: debes $116.500.',
     roles: {
       inventory: { label: 'Inventario', help: 'Mercancía que entra.', default: '14350501' },
-      payable: { label: 'Proveedores (provisional)', help: 'Lo que le debes al proveedor.', default: '22050501' },
+      inTransit: { label: 'Mercancía en tránsito', help: 'Mercancía facturada que aún no llega a la bodega.', default: '14650501' },
+      iva: { label: 'IVA descontable', help: 'IVA de tus compras que restas del IVA que cobras.', default: '24080201' },
+      payable: { label: 'Proveedores', help: 'Lo que le debes al proveedor.', default: '22050501' },
+    },
+  },
+  EXPENSE: {
+    label: 'Gastos',
+    friendly: 'Cuando pagas un gasto',
+    help: 'Cada categoría de gasto va a su cuenta. Ej.: pagas el arriendo de $1.200.000: es gasto de arriendo.',
+    roles: {
+      rent: { label: 'Arriendo', help: 'Arriendo del local o bodega.', default: '51201001' },
+      utilities: { label: 'Servicios públicos', help: 'Agua, luz y gas.', default: '51359501' },
+      internet: { label: 'Internet y teléfono', help: 'Planes de internet y celular.', default: '51353501' },
+      advertising: { label: 'Publicidad', help: 'Pauta, volantes, promoción.', default: '52356001' },
+      transport: { label: 'Transporte', help: 'Fletes, domicilios y envíos.', default: '52355001' },
+      maintenance: { label: 'Mantenimiento', help: 'Arreglos del local y equipos.', default: '51451001' },
+      fees: { label: 'Honorarios', help: 'Contador, abogado y otros profesionales.', default: '51109501' },
+      stationery: { label: 'Papelería', help: 'Útiles, papelería y fotocopias.', default: '51953001' },
+      cleaning: { label: 'Aseo', help: 'Productos de aseo y cafetería.', default: '51952501' },
+      other: { label: 'Otros gastos', help: 'Lo que no entra en otra categoría.', default: '51959599' },
+      payable: { label: 'Gastos por pagar', help: 'Gastos que quedaron a crédito.', default: '23359501' },
+    },
+  },
+  WITHHOLDING_PRACTICED: {
+    label: 'Retenciones que practicas',
+    friendly: 'Lo que le descuentas al proveedor para pagarlo a la DIAN o al municipio',
+    help: 'Si eres agente de retención, descuentas una parte del pago al proveedor y la declaras. Ej.: compra de $1.000.000 con retención del 2,5 %: le pagas $975.000 y $25.000 son para la DIAN.',
+    roles: {
+      purchases: { label: 'Retención por compras', help: 'Concepto compras.', default: '23654001' },
+      services: { label: 'Retención por servicios', help: 'Servicios en general, hoteles y restaurantes.', default: '23652501' },
+      fees: { label: 'Retención por honorarios', help: 'Profesionales independientes.', default: '23651501' },
+      rent: { label: 'Retención por arrendamientos', help: 'Arriendo de inmuebles.', default: '23653001' },
+      transport: { label: 'Retención por transporte de carga', help: 'Fletes.', default: '23652502' },
+      reteiva: { label: 'ReteIVA practicado', help: 'Parte del IVA que retienes al proveedor.', default: '23670101' },
+      reteica: { label: 'ReteICA practicado', help: 'Industria y comercio que retienes al proveedor.', default: '23680101' },
+    },
+  },
+  PETTY_CASH: {
+    label: 'Caja menor',
+    friendly: 'El fondo para gastos pequeños',
+    help: 'El fondo se crea con dinero del banco o de la caja general. Los gastos se registran en su cuenta cuando se reembolsa (legalización) y el reembolso vuelve a llenar el fondo.',
+    roles: {
+      fund: { label: 'Caja menor', help: 'Cuenta del fondo (cada fondo tiene su auxiliar 110510xx).', default: '11051001' },
+      source: { label: 'De dónde sale el dinero del fondo', help: 'Banco o caja general que llena la caja menor.', default: '11100501' },
+      shortage: { label: 'Faltantes en el arqueo', help: 'Dinero que faltó en la caja menor.', default: '53159501' },
+      overage: { label: 'Sobrantes en el arqueo', help: 'Dinero de más en la caja menor.', default: '42505001' },
     },
   },
   INVENTORY_ADJUSTMENT: {
@@ -476,6 +552,10 @@ export const SOURCE_TYPES = {
   CASH_MOVEMENT: 'Movimiento de caja',
   STOCK_ENTRY: 'Entrada de mercancía',
   STOCK_ADJUSTMENT: 'Ajuste de inventario',
+  PURCHASE_INVOICE: 'Factura de compra o gasto',
+  PURCHASE_CREDIT_NOTE: 'Nota crédito de proveedor',
+  SUPPLIER_PAYMENT: 'Pago a proveedor',
+  PETTY_CASH: 'Caja menor',
 } as const;
 export type SourceType = keyof typeof SOURCE_TYPES;
 
@@ -491,6 +571,14 @@ export const SOURCE_KINDS = {
   MOVEMENT: 'Movimiento de caja',
   PURCHASE: 'Compra',
   ADJUSTMENT: 'Ajuste de inventario',
+  RECEPTION: 'Recepción de mercancía',
+  ENTRY_REVERSAL: 'Reverso del asiento provisional de la entrada',
+  VOID: 'Anulación',
+  RECEPTION_VOID: 'Anulación de la recepción',
+  PAYMENT: 'Pago a proveedor',
+  LEGALIZE: 'Legalización de caja menor',
+  REPLENISH: 'Reembolso de caja menor',
+  COUNT: 'Arqueo de caja menor',
 } as const;
 export type SourceKind = keyof typeof SOURCE_KINDS;
 
@@ -502,7 +590,7 @@ export const CASH_SHORTAGE_TREATMENTS = {
 export type CashShortageTreatment = keyof typeof CASH_SHORTAGE_TREATMENTS;
 
 /** Versión de las cuentas y reglas por defecto (sube cuando cambian; los comercios existentes se actualizan una vez). */
-export const ACCOUNTING_DEFAULTS_VERSION = 2;
+export const ACCOUNTING_DEFAULTS_VERSION = 3;
 
 /**
  * Cuentas por defecto que cambiaron en cada versión: si la regla base del comercio sigue en la cuenta
@@ -511,6 +599,11 @@ export const ACCOUNTING_DEFAULTS_VERSION = 2;
 export const ACCOUNTING_DEFAULT_UPGRADES: Array<{ version: number; event: AccountingEvent; role: string; from: string; to: string }> = [
   { version: 2, event: 'INVENTORY_ADJUSTMENT', role: 'gain', from: '42505002', to: '61359501' },
   { version: 2, event: 'INVENTORY_ADJUSTMENT', role: 'loss', from: '53159502', to: '61359501' },
+];
+
+/** Cuentas de la semilla cuyo nombre cambió (solo se renombran si el comercio no las renombró). */
+export const ACCOUNTING_ACCOUNT_RENAMES: Array<{ version: number; code: string; from: string; to: string }> = [
+  { version: 3, code: '22050501', from: 'Proveedores nacionales (provisional)', to: 'Proveedores nacionales' },
 ];
 
 export const PERIOD_STATUSES = { OPEN: 'Abierto', CLOSED: 'Cerrado' } as const;

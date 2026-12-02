@@ -1,4 +1,4 @@
-import { DOCUMENT_TYPES, ID_TYPES, nitCheckDigit, type EDocumentType, type FiscalParty, type InvoiceLineResult, type TaxSubtotal, type WithholdingResult } from '@vendeya/shared';
+import { DOCUMENT_TYPES, ID_TYPES, isSupportDocumentType, nitCheckDigit, type EDocumentType, type FiscalParty, type InvoiceLineResult, type TaxSubtotal, type WithholdingResult } from '@vendeya/shared';
 import { createHash } from 'node:crypto';
 
 /**
@@ -52,6 +52,8 @@ export type UblDocument = {
   related: { fullNumber: string; cufe: string; issueDate: Date } | null;
   /** Emitido en contingencia (venta POS sin conexión transmitida después). Ver docs/facturacion.md. */
   contingency?: boolean;
+  /** Documento soporte: residencia del vendedor no obligado (CustomizationID 10/11). */
+  supplierResidency?: 'RESIDENT' | 'NON_RESIDENT';
 };
 
 export type SoftwareInfo = { providerNit: string; softwareId: string; softwarePin: string; technicalKey: string | null };
@@ -79,6 +81,11 @@ export const sha384 = (s: string) => createHash('sha384').update(s, 'utf8').dige
  */
 export function documentKeyString(doc: Pick<UblDocument, 'fullNumber' | 'issueDate' | 'lineExtension' | 'ivaTotal' | 'incTotal' | 'payable' | 'seller' | 'customer' | 'environment' | 'type'>, sw: Pick<SoftwareInfo, 'technicalKey' | 'softwarePin'>) {
   const { date, time } = bogotaDateTime(doc.issueDate);
+  if (isSupportDocumentType(doc.type)) {
+    // CUDS (documento soporte y nota de ajuste, anexo técnico del documento soporte):
+    // NumDS + FecDS + HorDS + ValDS + 01 + ValImp + ValTol + NumSNO (vendedor no obligado) + NITABS (comprador) + PIN + TipoAmbiente
+    return [doc.fullNumber ?? '', date, time, money(doc.lineExtension), '01', money(doc.ivaTotal), money(doc.payable), doc.seller.idNumber, doc.customer.idNumber, sw.softwarePin, ambientCode(doc.environment)].join('');
+  }
   const usesTechKey = doc.type === 'INVOICE';
   const secret = usesTechKey ? (sw.technicalKey ?? '') : sw.softwarePin;
   return [
@@ -108,8 +115,22 @@ export const qrUrl = (env: Environment, key: string) =>
   `https://catalogo-vpfe${env === 'PRODUCCION' ? '' : '-hab'}.dian.gov.co/document/searchqr?documentkey=${key}`;
 
 /** Cadena del código QR de la representación gráfica (anexo técnico, sección del QR). */
-export function qrString(doc: Pick<UblDocument, 'fullNumber' | 'issueDate' | 'lineExtension' | 'ivaTotal' | 'incTotal' | 'payable' | 'seller' | 'customer' | 'environment'>, key: string) {
+export function qrString(doc: Pick<UblDocument, 'fullNumber' | 'issueDate' | 'lineExtension' | 'ivaTotal' | 'incTotal' | 'payable' | 'seller' | 'customer' | 'environment'> & { type?: UblDocument['type'] }, key: string) {
   const { date, time } = bogotaDateTime(doc.issueDate);
+  if (doc.type && isSupportDocumentType(doc.type)) {
+    return [
+      `NumDS: ${doc.fullNumber ?? ''}`,
+      `FecDS: ${date}`,
+      `HorDS: ${time}`,
+      `NumSNO: ${doc.seller.idNumber}`,
+      `DocABS: ${doc.customer.idNumber}`,
+      `ValDS: ${money(doc.lineExtension)}`,
+      `ValIva: ${money(doc.ivaTotal)}`,
+      `ValTolDS: ${money(doc.payable)}`,
+      `CUDS: ${key}`,
+      `QRCode: ${qrUrl(doc.environment, key)}`,
+    ].join('\n');
+  }
   return [
     `NumFac: ${doc.fullNumber ?? ''}`,
     `FecFac: ${date}`,
@@ -181,7 +202,7 @@ function withholdingXml(list: WithholdingResult[]) {
     .join('');
 }
 
-function lineXml(tag: 'InvoiceLine' | 'CreditNoteLine' | 'DebitNoteLine', qtyTag: string, l: InvoiceLineResult) {
+function lineXml(tag: 'InvoiceLine' | 'CreditNoteLine' | 'DebitNoteLine', qtyTag: string, l: InvoiceLineResult, extra = '') {
   const unitBase = l.quantity ? Math.round((l.base + (l.discountGross ? Math.round((l.discountGross * l.base) / Math.max(l.gross, 1)) : 0)) / l.quantity) : 0;
   const allowance = l.discountGross
     ? `<cac:AllowanceCharge><cbc:ID>1</cbc:ID><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:AllowanceChargeReason>Descuento</cbc:AllowanceChargeReason><cbc:Amount currencyID="COP">${money(Math.round((l.discountGross * 100) / (100 + l.rate)))}</cbc:Amount></cac:AllowanceCharge>`
@@ -189,7 +210,7 @@ function lineXml(tag: 'InvoiceLine' | 'CreditNoteLine' | 'DebitNoteLine', qtyTag
   const tax = l.scheme
     ? `<cac:TaxTotal><cbc:TaxAmount currencyID="COP">${money(l.tax)}</cbc:TaxAmount><cac:TaxSubtotal><cbc:TaxableAmount currencyID="COP">${money(l.base)}</cbc:TaxableAmount><cbc:TaxAmount currencyID="COP">${money(l.tax)}</cbc:TaxAmount><cac:TaxCategory><cbc:Percent>${l.rate.toFixed(2)}</cbc:Percent><cac:TaxScheme><cbc:ID>${l.scheme === 'IVA' ? '01' : '04'}</cbc:ID><cbc:Name>${l.scheme}</cbc:Name></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>`
     : '';
-  return `<cac:${tag}><cbc:ID>${l.lineNumber}</cbc:ID><cbc:${qtyTag} unitCode="94">${l.quantity}</cbc:${qtyTag}><cbc:LineExtensionAmount currencyID="COP">${money(l.base)}</cbc:LineExtensionAmount>${allowance}${tax}<cac:Item><cbc:Description>${esc(l.description)}</cbc:Description>${
+  return `<cac:${tag}><cbc:ID>${l.lineNumber}</cbc:ID><cbc:${qtyTag} unitCode="94">${l.quantity}</cbc:${qtyTag}><cbc:LineExtensionAmount currencyID="COP">${money(l.base)}</cbc:LineExtensionAmount>${extra}${allowance}${tax}<cac:Item><cbc:Description>${esc(l.description)}</cbc:Description>${
     l.sku ? `<cac:SellersItemIdentification><cbc:ID>${esc(l.sku)}</cbc:ID></cac:SellersItemIdentification>` : ''
   }<cac:StandardItemIdentification><cbc:ID schemeID="999" schemeName="Estándar de adopción del contribuyente">${esc(l.sku ?? String(l.lineNumber))}</cbc:ID></cac:StandardItemIdentification></cac:Item><cac:Price><cbc:PriceAmount currencyID="COP">${money(unitBase)}</cbc:PriceAmount><cbc:BaseQuantity unitCode="94">1</cbc:BaseQuantity></cac:Price></cac:${tag}>`;
 }
@@ -199,15 +220,16 @@ function lineXml(tag: 'InvoiceLine' | 'CreditNoteLine' | 'DebitNoteLine', qtyTag
  * firma XAdES-EPES que aplica el proveedor tecnológico (VendeYa no custodia certificados).
  */
 export function buildUblXml(doc: UblDocument, sw: SoftwareInfo, key: string, qr: string): string {
-  const root = doc.type === 'CREDIT_NOTE' ? 'CreditNote' : doc.type === 'DEBIT_NOTE' ? 'DebitNote' : 'Invoice';
+  const support = isSupportDocumentType(doc.type);
+  const root = doc.type === 'CREDIT_NOTE' || doc.type === 'SUPPORT_ADJUSTMENT_NOTE' ? 'CreditNote' : doc.type === 'DEBIT_NOTE' ? 'DebitNote' : 'Invoice';
   const lineTag = root === 'Invoice' ? 'InvoiceLine' : root === 'CreditNote' ? 'CreditNoteLine' : 'DebitNoteLine';
   const qtyTag = root === 'Invoice' ? 'InvoicedQuantity' : root === 'CreditNote' ? 'CreditedQuantity' : 'DebitedQuantity';
   const { date, time } = bogotaDateTime(doc.issueDate);
-  const isNote = doc.type === 'CREDIT_NOTE' || doc.type === 'DEBIT_NOTE';
-  const keyName = doc.type === 'INVOICE' ? 'CUFE-SHA384' : 'CUDE-SHA384';
+  const isNote = doc.type === 'CREDIT_NOTE' || doc.type === 'DEBIT_NOTE' || doc.type === 'SUPPORT_ADJUSTMENT_NOTE';
+  const keyName = support ? 'CUDS-SHA384' : doc.type === 'INVOICE' ? 'CUFE-SHA384' : 'CUDE-SHA384';
   const r = doc.resolution;
   const pm = PAYMENT_MEANS[doc.paymentMeans] ?? PAYMENT_MEANS.CASH!;
-  const typeCode = root === 'Invoice' ? `<cbc:InvoiceTypeCode>${DOCUMENT_TYPES[doc.type].code}</cbc:InvoiceTypeCode>` : root === 'CreditNote' ? `<cbc:CreditNoteTypeCode>${DOCUMENT_TYPES.CREDIT_NOTE.code}</cbc:CreditNoteTypeCode>` : '';
+  const typeCode = root === 'Invoice' ? `<cbc:InvoiceTypeCode>${DOCUMENT_TYPES[doc.type].code}</cbc:InvoiceTypeCode>` : root === 'CreditNote' ? `<cbc:CreditNoteTypeCode>${DOCUMENT_TYPES[doc.type === 'SUPPORT_ADJUSTMENT_NOTE' ? 'SUPPORT_ADJUSTMENT_NOTE' : 'CREDIT_NOTE'].code}</cbc:CreditNoteTypeCode>` : '';
   const invoiceControl =
     r && !r.internal
       ? `<sts:InvoiceControl><sts:InvoiceAuthorization>${esc(r.resolutionNumber)}</sts:InvoiceAuthorization><sts:AuthorizationPeriod><cbc:StartDate>${r.validFrom}</cbc:StartDate><cbc:EndDate>${r.validTo}</cbc:EndDate></sts:AuthorizationPeriod><sts:AuthorizedInvoices>${r.prefix ? `<sts:Prefix>${esc(r.prefix)}</sts:Prefix>` : ''}<sts:From>${r.rangeFrom}</sts:From><sts:To>${r.rangeTo}</sts:To></sts:AuthorizedInvoices></sts:InvoiceControl>`
@@ -216,7 +238,7 @@ export function buildUblXml(doc: UblDocument, sw: SoftwareInfo, key: string, qr:
   const ext = `<ext:UBLExtensions><ext:UBLExtension><ext:ExtensionContent><sts:DianExtensions>${invoiceControl}<sts:InvoiceSource><cbc:IdentificationCode listAgencyID="6" listAgencyName="United Nations Economic Commission for Europe" listSchemeURI="urn:oasis:names:specification:ubl:codelist:gc:CountryIdentificationCode-2.1">CO</cbc:IdentificationCode></sts:InvoiceSource><sts:SoftwareProvider><sts:ProviderID schemeAgencyID="195" schemeAgencyName="CO, DIAN (Dirección de Impuestos y Aduanas Nacionales)" schemeID="${nitDv}" schemeName="31">${esc(sw.providerNit)}</sts:ProviderID><sts:SoftwareID schemeAgencyID="195" schemeAgencyName="CO, DIAN (Dirección de Impuestos y Aduanas Nacionales)">${esc(sw.softwareId)}</sts:SoftwareID></sts:SoftwareProvider><sts:SoftwareSecurityCode schemeAgencyID="195" schemeAgencyName="CO, DIAN (Dirección de Impuestos y Aduanas Nacionales)">${softwareSecurityCode(sw, doc.fullNumber ?? '')}</sts:SoftwareSecurityCode><sts:AuthorizationProvider><sts:AuthorizationProviderID schemeAgencyID="195" schemeAgencyName="CO, DIAN (Dirección de Impuestos y Aduanas Nacionales)" schemeID="4" schemeName="31">800197268</sts:AuthorizationProviderID></sts:AuthorizationProvider><sts:QRCode>${esc(qr)}</sts:QRCode></sts:DianExtensions></ext:ExtensionContent></ext:UBLExtension><ext:UBLExtension><ext:ExtensionContent><!-- Firma XAdES-EPES (ds:Signature): la aplica el proveedor tecnológico autorizado --></ext:ExtensionContent></ext:UBLExtension></ext:UBLExtensions>`;
   const billingRef =
     isNote && doc.related
-      ? `<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>${esc(doc.related.fullNumber)}</cbc:ID><cbc:UUID schemeName="CUFE-SHA384">${esc(doc.related.cufe)}</cbc:UUID><cbc:IssueDate>${bogotaDateTime(doc.related.issueDate).date}</cbc:IssueDate></cac:InvoiceDocumentReference></cac:BillingReference>`
+      ? `<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>${esc(doc.related.fullNumber)}</cbc:ID><cbc:UUID schemeName="${support ? 'CUDS-SHA384' : 'CUFE-SHA384'}">${esc(doc.related.cufe)}</cbc:UUID><cbc:IssueDate>${bogotaDateTime(doc.related.issueDate).date}</cbc:IssueDate></cac:InvoiceDocumentReference></cac:BillingReference>`
       : '';
   const discrepancy = isNote
     ? `<cac:DiscrepancyResponse><cbc:ReferenceID>${esc(doc.related?.fullNumber ?? '')}</cbc:ReferenceID><cbc:ResponseCode>${esc(doc.reasonCode ?? '')}</cbc:ResponseCode><cbc:Description>${esc(doc.reasonDescription ?? '')}</cbc:Description></cac:DiscrepancyResponse>`
@@ -230,8 +252,13 @@ export function buildUblXml(doc: UblDocument, sw: SoftwareInfo, key: string, qr:
     `xmlns="urn:oasis:names:specification:ubl:schema:xsd:${root}-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" ` +
     `xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2" xmlns:sts="dian:gov:co:facturaelectronica:Structures-2-1" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xades="http://uri.etsi.org/01903/v1.3.2#"`;
   // CustomizationID: 10 = estándar (factura), 20 = nota que referencia una factura electrónica.
-  const customization = isNote ? '20' : '10';
-  const profile = doc.type === 'INVOICE' ? 'DIAN 2.1: Factura Electrónica de Venta' : doc.type === 'CREDIT_NOTE' ? 'DIAN 2.1: Nota Crédito de Factura Electrónica de Venta' : doc.type === 'DEBIT_NOTE' ? 'DIAN 2.1: Nota Débito de Factura Electrónica de Venta' : 'DIAN 2.1: documento equivalente electrónico del tiquete de máquina registradora con sistema P.O.S.';
+  // Documento soporte y nota de ajuste: 10 = vendedor residente, 11 = no residente (anexo del documento soporte).
+  const customization = support ? (doc.supplierResidency === 'NON_RESIDENT' ? '11' : '10') : isNote ? '20' : '10';
+  const profile = doc.type === 'SUPPORT_DOCUMENT'
+    ? 'DIAN 2.1: documento soporte en adquisiciones efectuadas a no obligados a facturar.'
+    : doc.type === 'SUPPORT_ADJUSTMENT_NOTE'
+      ? 'DIAN 2.1: Nota de ajuste al documento soporte en adquisiciones efectuadas a sujetos no obligados a expedir factura o documento equivalente'
+      : doc.type === 'INVOICE' ? 'DIAN 2.1: Factura Electrónica de Venta' : doc.type === 'CREDIT_NOTE' ? 'DIAN 2.1: Nota Crédito de Factura Electrónica de Venta' : doc.type === 'DEBIT_NOTE' ? 'DIAN 2.1: Nota Débito de Factura Electrónica de Venta' : 'DIAN 2.1: documento equivalente electrónico del tiquete de máquina registradora con sistema P.O.S.';
   return [
     '<?xml version="1.0" encoding="UTF-8" standalone="no"?>',
     `<${root} ${ns}>`,
@@ -261,7 +288,8 @@ export function buildUblXml(doc: UblDocument, sw: SoftwareInfo, key: string, qr:
     taxTotalsXml(doc.taxSubtotals),
     withholdingXml(doc.withholdings),
     totals,
-    ...doc.lines.map((l) => lineXml(lineTag, qtyTag, l)),
+    // Documento soporte: cada línea indica la fecha de la compra y la forma de generación (1 = por operación).
+    ...doc.lines.map((l) => lineXml(lineTag, qtyTag, l, support ? `<cac:InvoicePeriod><cbc:StartDate>${date}</cbc:StartDate><cbc:DescriptionCode>1</cbc:DescriptionCode><cbc:Description>Por operación</cbc:Description></cac:InvoicePeriod>` : '')),
     `</${root}>`,
   ]
     .filter(Boolean)

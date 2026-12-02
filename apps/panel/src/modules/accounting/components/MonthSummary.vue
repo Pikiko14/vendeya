@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatCOP } from '@vendeya/shared';
-import { AlertTriangle, ArrowRight, CheckCircle2, PiggyBank, Scale, ShoppingBag, Wallet } from 'lucide-vue-next';
+import { AlertTriangle, ArrowRight, CheckCircle2, HandCoins, PiggyBank, Receipt, Scale, ShoppingBag, Wallet } from 'lucide-vue-next';
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import Button from '@/components/ui/Button.vue';
@@ -30,6 +30,15 @@ const cards = computed(() => [
   { key: 'profit' as const, help: 'profit', icon: PiggyBank, value: c.value.profit, tone: c.value.profit < 0 ? 'text-danger' : 'text-success' },
   { key: 'money' as const, help: 'money', icon: Wallet, value: c.value.money, tone: 'text-fg' },
 ]);
+
+/** Compras (fase 2): lo que gastaste y lo que debes a proveedores (solo si el API los envía). */
+const spent = computed(() => (props.summary.spentBreakdown ? props.summary.spentBreakdown.total : props.summary.spent ?? null));
+const spentText = computed(() => {
+  const b = props.summary.spentBreakdown;
+  if (!b) return 'Gastos del negocio con IVA, sin la mercancía para vender.';
+  return `Gastos registrados ${formatCOP(b.expenses)} · servicios en facturas de compra ${formatCOP(b.services)} · caja menor ${formatCOP(b.pettyCash)}. Incluye IVA y no incluye la mercancía para vender.`;
+});
+const payables = computed(() => props.summary.payablesDetail ?? null);
 
 const others = computed(() => props.summary.otherLines ?? []);
 /** De dónde salen las ventas: pedidos/POS, facturas directas, devoluciones y manuales (solo las que tienen valor). */
@@ -70,6 +79,31 @@ const pendingCount = computed(() => props.summary.pending?.count ?? items.value.
           <template v-if="c.margin !== null">{{ c.margin }} % de tus ventas sin IVA · </template>incluye otros ingresos y gastos ({{ signed(c.othersNet) }})
         </p>
         <p v-if="k.key === 'money'" class="text-xs text-fg-muted">Caja {{ formatCOP(c.cash) }} · Bancos {{ formatCOP(c.banks) }}</p>
+      </Card>
+    </section>
+
+    <section v-if="spent !== null || payables" aria-label="Compras y proveedores" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <Card v-if="spent !== null" class="min-w-0" data-testid="acc-card-spent">
+        <div class="flex items-center justify-between gap-2">
+          <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary"><Receipt class="h-4 w-4" aria-hidden="true" /></span>
+          <HelpTip title="Lo que gastaste" :text="spentText" example="Pagaste $1.000.000 de arriendo y $119.000 de internet: aquí ves $1.119.000." />
+        </div>
+        <p class="mt-3 text-sm font-medium text-fg">{{ store.accountantMode ? 'Gastos del mes (con IVA)' : 'Lo que gastaste' }}</p>
+        <p class="text-xs text-fg-muted">{{ store.accountantMode ? 'Gastos, servicios y caja menor' : 'Arriendo, servicios, caja menor…' }}</p>
+        <p class="mt-2 truncate text-xl font-semibold tabular-nums sm:text-2xl">{{ formatCOP(spent) }}</p>
+        <RouterLink v-if="link(summary.spentBreakdown?.link)" :to="link(summary.spentBreakdown?.link)!" class="mt-1 inline-flex text-xs font-medium text-primary hover:underline">Ver los gastos</RouterLink>
+      </Card>
+      <Card v-if="payables" class="min-w-0" data-testid="acc-card-payables">
+        <div class="flex items-center justify-between gap-2">
+          <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary"><HandCoins class="h-4 w-4" aria-hidden="true" /></span>
+          <HelpTip title="Lo que debes a proveedores" text="Facturas de compra y gastos a crédito que aún no has pagado, menos los abonos y notas crédito." align="end" />
+        </div>
+        <p class="mt-3 text-sm font-medium text-fg">{{ store.accountantMode ? 'Cuentas por pagar a proveedores' : 'Lo que debes a proveedores' }}</p>
+        <p class="text-xs text-fg-muted">{{ store.accountantMode ? 'Proveedores (2205)' : 'Facturas sin pagar' }}</p>
+        <p class="mt-2 truncate text-xl font-semibold tabular-nums sm:text-2xl">{{ formatCOP(payables.total) }}</p>
+        <p class="text-xs text-fg-muted">Vence esta semana: {{ formatCOP(payables.dueThisWeek) }}</p>
+        <p v-if="payables.overdue" class="text-xs font-semibold text-danger" data-testid="acc-payables-overdue">Vencido: {{ formatCOP(payables.overdue) }}</p>
+        <Button v-if="payables.total > 0" size="sm" variant="outline" class="mt-2" :to="link(payables.link) ?? '/compras/por-pagar'">Pagar <ArrowRight class="h-3.5 w-3.5" /></Button>
       </Card>
     </section>
 

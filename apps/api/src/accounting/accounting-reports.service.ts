@@ -1,9 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type AccountingAccount } from '@prisma/client';
-import { ACCOUNTING_CSV_COLUMNS, ACCOUNTING_MESSAGES, balanceByNature, voucherDisplayNumber, type AccountNature, type VoucherType } from '@vendeya/shared';
+import { ACCOUNTING_CSV_COLUMNS, ACCOUNTING_MESSAGES, balanceByNature, formatCOP, voucherDisplayNumber, type AccountNature, type VoucherType } from '@vendeya/shared';
 import ExcelJS from 'exceljs';
 import { requireMerchantId } from '../common/context';
 import { PrismaService, type Tx } from '../prisma/prisma.service';
+import { payablesSnapshot, unlinkedEntriesCount } from './accounting-purchases.plans';
 import { AccountingSetupService } from './accounting-setup.service';
 import { bogotaDay, csvCell, dayRange, monthName, normalizePeriod, periodRange, safeCell } from './accounting.util';
 
@@ -82,7 +83,7 @@ export class AccountingReportsService {
     const settings = await this.setup.settingsRow();
     const configured = !!settings?.configured;
     const data = await this.read(async (tx) => {
-      const [inMonth, toDate, accounts, pendingCount, drafts, adjCost, bySource] = await Promise.all([
+      const [inMonth, toDate, accounts, pendingCount, drafts, adjCost, bySource, spent, supplierPayables, unlinkedEntries] = await Promise.all([
         this.sums(tx, { gte: r.gte, lt: r.lt }),
         this.sums(tx, { lt: r.lt }),
         tx.accountingAccount.findMany({ select: { id: true, code: true, name: true, friendlyName: true } }),
@@ -90,6 +91,9 @@ export class AccountingReportsService {
         tx.accountingVoucher.count({ where: { status: 'DRAFT' } }),
         this.inventoryAdjustmentCost(tx, r),
         this.salesBySource(tx, r),
+        this.spent(tx, r),
+        payablesSnapshot(tx),
+        configured ? unlinkedEntriesCount(tx) : Promise.resolve(0),
       ]);
       const code = new Map(accounts.map((a) => [a.id, a.code]));
       const byId = new Map(accounts.map((a) => [a.id, a]));
@@ -145,6 +149,9 @@ export class AccountingReportsService {
         drafts,
         prev,
         prevOpenWithVouchers: prevVouchers > 0 && prevPeriod?.status !== 'CLOSED',
+        spent,
+        supplierPayables,
+        unlinkedEntries,
       };
     });
     const items: Array<{ kind: string; message: string; action: { label: string; to: string } }> = [];
@@ -157,6 +164,16 @@ export class AccountingReportsService {
       });
     if (data.drafts) items.push({ kind: 'DRAFT_VOUCHERS', message: `Tienes ${data.drafts} movimiento(s) en borrador que aún no cuentan en tus informes.`, action: { label: 'Ver borradores', to: '/contabilidad/comprobantes?status=DRAFT' } });
     if (data.prevOpenWithVouchers) items.push({ kind: 'CLOSE_PERIOD', message: `El mes de ${monthName(data.prev)} sigue abierto. Ciérralo cuando tu contador lo revise para que nadie lo cambie por error.`, action: { label: 'Ir a cierres', to: '/contabilidad/periodos' } });
+    if (data.supplierPayables.dueThisWeek > 0)
+      items.push({ kind: 'PAYABLES_DUE', message: `Tienes ${formatCOP(data.supplierPayables.dueThisWeek)} por pagar a proveedores que vence esta semana.`, action: { label: 'Ver cuentas por pagar', to: '/compras/por-pagar' } });
+    if (data.supplierPayables.overdue > 0)
+      items.push({ kind: 'PAYABLES_OVERDUE', message: `Tienes ${formatCOP(data.supplierPayables.overdue)} vencido con proveedores. Págalo o acuerda una nueva fecha.`, action: { label: 'Ver vencidas', to: '/compras/por-pagar?estado=vencidas' } });
+    if (data.unlinkedEntries > 0)
+      items.push({
+        kind: 'UNLINKED_ENTRIES',
+        message: `${data.unlinkedEntries === 1 ? 'Hay 1 entrada de mercancía' : `Hay ${data.unlinkedEntries} entradas de mercancía`} contabilizada${data.unlinkedEntries === 1 ? '' : 's'} sin factura de compra. Conviértela${data.unlinkedEntries === 1 ? '' : 's'} en factura para registrar el IVA, las retenciones y lo que debes al proveedor.`,
+        action: { label: 'Convertir en factura', to: '/compras/entradas-sin-factura' },
+      });
     if (data.cash < 0) items.push({ kind: 'NEGATIVE_CASH', message: 'Tu efectivo quedó en negativo: puede faltar registrar una entrada de dinero o una base de caja.', action: { label: 'Ver movimientos de caja', to: '/contabilidad/informes?vista=mayor&cuenta=1105' } });
     return {
       month,
@@ -187,8 +204,32 @@ export class AccountingReportsService {
       banks: data.banks,
       receivables: data.receivables,
       payables: data.payables,
+      /**
+       * Lo que gastaste en el mes (con IVA, según la fecha del documento): gastos registrados, servicios y
+       * gastos incluidos en facturas de compra (líneas que no son mercancía) y gastos de caja menor. No
+       * incluye la mercancía para vender (eso es inventario) ni descuenta notas crédito.
+       */
+      spent: data.spent.total,
+      spentBreakdown: data.spent,
+      /** Cuentas por pagar a proveedores (saldo de facturas y gastos a crédito) con lo que vence esta semana y lo vencido. */
+      payablesDetail: { total: data.supplierPayables.total, dueThisWeek: data.supplierPayables.dueThisWeek, overdue: data.supplierPayables.overdue, link: '/compras/por-pagar' },
       pending: { count: items.length, postings: data.pendingCount, items },
     };
+  }
+
+  /** Gasto del mes desde Compras (ver `spent` en el resumen). */
+  private async spent(tx: Tx, r: { gte: Date; lt: Date }) {
+    const m = requireMerchantId();
+    const [row] = await tx.$queryRaw<Array<{ expenses: bigint; services: bigint; petty: bigint }>>`
+      SELECT
+        (SELECT coalesce(sum(total), 0) FROM "PurchaseInvoice" WHERE "merchantId" = ${m}::uuid AND type = 'EXPENSE' AND status <> 'VOIDED' AND "issueDate" >= ${r.gte} AND "issueDate" < ${r.lt})::bigint AS expenses,
+        (SELECT coalesce(sum(l.total), 0) FROM "PurchaseInvoiceLine" l JOIN "PurchaseInvoice" p ON p.id = l."invoiceId"
+          WHERE p."merchantId" = ${m}::uuid AND p.type = 'INVOICE' AND p.status <> 'VOIDED' AND l."variantId" IS NULL AND p."issueDate" >= ${r.gte} AND p."issueDate" < ${r.lt})::bigint AS services,
+        (SELECT coalesce(sum(amount), 0) FROM "PettyCashMovement" WHERE "merchantId" = ${m}::uuid AND type = 'EXPENSE' AND date >= ${r.gte} AND date < ${r.lt})::bigint AS petty`;
+    const expenses = Number(row?.expenses ?? 0);
+    const services = Number(row?.services ?? 0);
+    const pettyCash = Number(row?.petty ?? 0);
+    return { total: expenses + services + pettyCash, expenses, services, pettyCash, link: '/compras/gastos' };
   }
 
   /**

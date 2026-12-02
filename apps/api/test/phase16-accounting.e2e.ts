@@ -493,7 +493,7 @@ describe('Fase 16 — Contabilidad', () => {
     expect(s.sales).toBe(13_000);
     expect(s.grossProfit).toBe(s.sales - s.costOfSales);
     expect(typeof s.cash).toBe('number');
-    for (const it of s.pending.items) expect(it.action.to).toMatch(/^\/contabilidad\//);
+    for (const it of s.pending.items) expect(it.action.to).toMatch(/^\/(contabilidad|compras)\//);
   });
 
   it('exportación CSV: columnas documentadas, una fila por línea y sumas cuadradas', async () => {

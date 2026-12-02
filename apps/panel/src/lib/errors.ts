@@ -17,6 +17,8 @@ export interface ApiErrorBody {
   requestId?: string;
   feature?: string;
   resource?: string;
+  /** Datos extra del error (p. ej. `invoiceId` de una compra duplicada). */
+  details?: Record<string, unknown>;
   /** Errores detallados por línea (p. ej. CSS personalizado rechazado). */
   errors?: { line: number; column: number; message: string }[];
 }
@@ -28,6 +30,7 @@ export class ApiError extends Error {
   readonly requestId?: string;
   readonly feature?: string;
   readonly resource?: string;
+  readonly details?: Record<string, unknown>;
   readonly errors?: { line: number; column: number; message: string }[];
 
   constructor(body: ApiErrorBody) {
@@ -40,6 +43,7 @@ export class ApiError extends Error {
     this.requestId = body.requestId;
     this.feature = body.feature;
     this.resource = body.resource;
+    if (body.details && typeof body.details === 'object') this.details = body.details;
     if (Array.isArray(body.errors)) {
       this.errors = body.errors
         .filter((x) => x && typeof x.line === 'number' && typeof x.message === 'string')
@@ -67,6 +71,7 @@ export function toApiError(e: unknown): ApiError {
         requestId: data.requestId,
         feature: data.feature,
         resource: data.resource,
+        details: data.details,
         errors: data.errors,
       });
     }

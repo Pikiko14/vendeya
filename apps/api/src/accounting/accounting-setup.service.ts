@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type AccountingAccount } from '@prisma/client';
 import {
+  ACCOUNTING_ACCOUNT_RENAMES,
   ACCOUNTING_DEFAULT_UPGRADES,
   ACCOUNTING_DEFAULTS_VERSION,
   ACCOUNTING_EVENT_KEYS,
@@ -104,6 +105,10 @@ export class AccountingSetupService {
         await this.seedRules(tx);
         const accounts = await tx.accountingAccount.findMany({ where: { postable: true }, select: { id: true, code: true } });
         const byCode = new Map(accounts.map((a) => [a.code, a.id]));
+        for (const r of ACCOUNTING_ACCOUNT_RENAMES.filter((x) => x.version > from)) {
+          const n = await tx.accountingAccount.updateMany({ where: { code: r.code, name: r.from }, data: { name: r.to } });
+          if (n.count) moved.push(`${r.code}: «${r.from}» → «${r.to}»`);
+        }
         for (const u of ACCOUNTING_DEFAULT_UPGRADES.filter((x) => x.version > from)) {
           const oldId = byCode.get(u.from);
           const newId = byCode.get(u.to);

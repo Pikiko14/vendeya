@@ -20,6 +20,8 @@ entrega al cliente y reportes para el contador.
 | Documento equivalente electrónico POS | La Resolución 000165 de 2023 también regula los documentos equivalentes electrónicos (tiquete de máquina registradora con sistema POS) | **Implementado desde el punto de venta** (tipo `POS`, código 20, CUDE con el PIN del software, consumidor final por defecto); ver §3.1 y `docs/pos.md`. Detalles técnicos a **validar con el proveedor** |
 | Conservación de documentos | Código de Comercio art. 60 y Ley 962 de 2005 art. 28 (10 años para libros y papeles del comerciante); Estatuto Tributario art. 632 y art. 46 Ley 962 (plazo fiscal, menor) | Configurable por comercio, **10 años por defecto** (`retentionYears`, 5–20) |
 | Parámetros por año (UVT, retenciones) | Resolución DIAN anual de UVT; DUR 1625 de 2016 y Decreto 0572 de 2025 para retenciones | Tabla `FiscalYearParams`, editable en plataforma; **`verified=false`** mientras no se confirme |
+| Eventos de la factura (RADIAN): acuse 030, recibo del bien 032, aceptación expresa 033, reclamo 031 | Resolución DIAN 000165 de 2023 (eventos y registro de la factura como título valor), Código de Comercio arts. 772–774, Decreto 1074 de 2015 | **Implementado** sobre facturas recibidas de proveedores (§8); transmisión **simulada** |
+| Documento soporte en adquisiciones a no obligados a facturar y nota de ajuste | Resolución DIAN 000167 de 2021 y su anexo técnico (CUDS SHA-384) | **Implementado** (§9); transmisión **simulada**; el proveedor real queda como esqueleto |
 
 Los valores iniciales cargados son: UVT 2025 = $49.799 (Resolución DIAN 000193 de 2024) y UVT 2026
 = $52.374 (por confirmar); retención en la fuente por compras 2,5 % con base de 27 UVT y ReteIVA 15 %.
@@ -194,6 +196,9 @@ activar Object Lock/versionado en el bucket.*
 | Set de pruebas de habilitación | **Simulado** |
 | Adaptador de proveedor real | Esqueleto (`live.provider.ts`) con `safeFetch` y TODOs |
 | Documento equivalente POS (emisión desde la caja, CUDE, QR, nota crédito de anulación, contingencia offline) | **Real** en VendeYa; transmisión **simulada** como el resto |
+| Recepción de facturas de proveedores (lectura segura del XML/AttachedDocument/ZIP, extracción, sugerencia de productos) | **Real** (§8) |
+| Eventos RADIAN (CUDE del evento, XML ApplicationResponse, orden legal, plazo de 3 días hábiles) | Reglas y CUDE **reales**; respuesta de la DIAN **simulada** (acepta siempre que el CUFE tenga forma SHA-384) |
+| Documento soporte y nota de ajuste (numeración DS/NAS, CUDS, XML tipo 05/95, PDF, estados) | **Real** en VendeYa; transmisión **simulada**; en modo real responde «no configurado» |
 
 Valores mágicos del simulador: adquiriente con documento `999999999` o nombre con “RECHAZAR” →
 rechazo `FAJ43b`; NIT sin correo → `FAK24`; código DANE inexistente → `FAK46`/`FAJ73`; observaciones
@@ -220,6 +225,14 @@ disponible.
 - [ ] Prefijos/consecutivos de notas crédito y débito exigidos por el proveedor.
 - [ ] Documento equivalente POS: CustomizationID/ProfileID, campos propios del POS y contingencia (§3.1).
 - [ ] Confirmar parámetros tributarios del año (UVT, bases y tarifas) y marcarlos `verified`.
+- [ ] **Eventos RADIAN** (`sendReceptionEvent` en `live.provider.ts`, hoy lanza «no configurado»): endpoint
+      del proveedor para ApplicationResponse, firma del evento (certificado del comercio o mandato),
+      datos de la persona que recibe (032), ubicación exacta del concepto del reclamo (031), respuesta
+      síncrona o por webhook, verificación del CUDE, consulta de eventos ya registrados en RADIAN.
+- [ ] **Documento soporte** (`send` con tipo `SUPPORT_DOCUMENT`/`SUPPORT_ADJUSTMENT_NOTE`, hoy lanza «no
+      configurado»): validar contra el anexo vigente el XML (CustomizationID 10/11, ProfileID, tipo 05/95,
+      `InvoicePeriod` por línea, partes), el CUDS, el QR y los textos de la representación gráfica.
+- [ ] Recepción por correo/buzón del proveedor (descarga automática de facturas recibidas) si se contrata.
 
 ## 6. API (resumen)
 
@@ -235,6 +248,13 @@ Plataforma: `GET/PUT /api/platform/fiscal-years/:year`. Pedidos: `invoiceId`, `i
 Domicilio: se factura como línea aparte **excluida** (cuadra con el IVA del pedido; validar con el
 contador).
 
+Recepción, RADIAN y documento soporte (detalle completo de cuerpos, respuestas y códigos de error en el
+contrato del panel): `POST /received/upload` (multipart `file`), `POST /received/upload/bulk` (`files`,
+hasta 10), `GET /received`, `GET /received/:id`, `GET /received/:id/original`,
+`POST /received/:id/events`, `GET /support-documents/readiness`, `POST /support-documents`
+(Idempotency-Key), `GET /support-documents`, `GET /support-documents/:id`, `GET /support-documents/:id/pdf|xml`,
+`POST /support-documents/:id/retry`, `POST /support-documents/:id/adjustment-notes`.
+
 ## 7. Demo
 
 Con `SEED_DEMO=true`: Moda Andina (Pro) y El Surtidor (Distribuidor) quedan con perfil fiscal,
@@ -243,3 +263,79 @@ estados (aceptadas, una rechazada con `FAJ43b` y una anulada con nota crédito `
 usa INC 8 % en sus productos, pero su plan (Emprendedor) no incluye facturación. Moda Andina y El
 Surtidor tienen además resolución `POS` (prefijo `POS`) y Moda Andina un turno de caja cerrado con
 documentos equivalentes POS aceptados (ver `docs/pos.md`).
+
+## 8. Recepción de facturas de proveedores y eventos RADIAN
+
+Cuando un proveedor le vende al comercio, le envía su factura electrónica (normalmente un ZIP por correo
+con el **AttachedDocument** de la DIAN y el PDF). En **Compras** el comercio sube ese archivo y VendeYa:
+
+1. **Lee el archivo de forma segura** (`reception-parser.ts`, parser `saxes` sin resolución de entidades):
+   - rechaza cualquier `DOCTYPE`/`ENTITY` antes de parsear (sin XXE ni «billion laughs»), también dentro
+     de la factura embebida; rechaza UTF-16 y codificaciones raras;
+   - límites: XML 2 MB, ZIP 5 MB, máx. 10 entradas y 3 XML por ZIP, 60 000 elementos, 48 niveles,
+     1000 líneas; en el ZIP solo se descomprimen los `.xml` y con tope de 2 MB **en flujo** (aunque la
+     cabecera mienta); sin rutas `..`/absolutas (zip slip) ni ZIP anidados.
+2. **Valida** UBL 2.1, CustomizationID, ProfileID, CUFE (SHA-384 de 96 caracteres), número, fecha, NIT y
+   **DV del proveedor**, y que el **NIT del comprador sea el del comercio** (si no, error claro). En el
+   AttachedDocument verifica que el CUFE del contenedor coincida y lee si la DIAN ya lo validó (código 02).
+3. **Extrae** proveedor (régimen, responsabilidades, correo, dirección), número, fechas, moneda, líneas
+   (cantidad, precio sin impuestos, descuento, IVA/INC, código del proveedor, código de barras GTIN),
+   impuestos, retenciones informadas y totales. Montos exactos en centavos; la API los entrega también
+   en pesos enteros para prellenar la compra.
+4. **Sugiere el producto** de cada línea: equivalencias del proveedor (`SupplierProductCode`, las aprende
+   Compras), código de barras único o SKU igual al código del proveedor.
+5. **Guarda** el original en el almacenamiento privado (descarga por URL firmada de 5 minutos) y la
+   factura en `ReceivedDocument`, **única por comercio + CUFE** (subirla otra vez devuelve la misma).
+   Cuando Compras registra la compra emite `einvoice.received.linked` y aquí queda el vínculo.
+
+### Eventos RADIAN (lo que el comercio le responde al proveedor ante la DIAN)
+
+| Evento | En palabras sencillas | Regla |
+|---|---|---|
+| **030** Acuse de recibo | Confirma que recibiste la factura (no que la aceptas). | Primero |
+| **032** Recibo del bien o servicio | Confirma que recibiste la mercancía o el servicio. | Después del 030 |
+| **033** Aceptación expresa | Aceptas la factura: queda lista para cobro o para negociarse (título valor). | Después del 032; excluye el 031 |
+| **031** Reclamo | Reclamas porque algo no está bien: 01 inconsistencias, 02 mercancía no entregada totalmente, 03 parcialmente, 04 servicio no prestado. | Después del 032 y dentro de **3 días hábiles**; excluye el 033 |
+
+Cada evento se envía una sola vez (también lo impide la base de datos), lleva consecutivo `RAD` del
+comercio, CUDE (SHA-384 de número + fecha + hora + NIT del comercio + NIT del proveedor + código +
+número de la factura + tipo 01 + PIN del software) y XML `ApplicationResponse`; queda en un historial de
+solo inserción y en la auditoría.
+
+Notas legales (validar con el contador): la factura es **título valor** cuando está aceptada. Si después
+del 032 pasan 3 días hábiles sin aceptar ni reclamar, opera la **aceptación tácita** (evento 034, que
+registra el **proveedor**, no el comercio): por eso VendeYa ya no deja reclamar pasado ese plazo.
+Hacer los eventos es importante para descontar costos y el IVA de la compra, y para que el proveedor
+pueda negociar la factura (factoring).
+
+**Simulado**: la respuesta de la DIAN (acepta de inmediato si el CUFE tiene forma válida; con
+`[SIMULAR-CAIDA]` en la nota simula caída del proveedor). **Real**: orden, plazos, CUDE y XML.
+El proveedor real debe implementar `sendReceptionEvent` (ver §5).
+
+## 9. Documento soporte en adquisiciones a no obligados a facturar
+
+Cuando el comercio le compra a alguien que **no está obligado a facturar** (por ejemplo, un campesino o
+una persona natural no responsable de IVA), es el **comercio** quien genera el documento soporte para poder
+tomar la compra como costo o gasto (y el IVA descontable si aplica). El vendedor va como
+`AccountingSupplierParty` y el comercio como adquiriente (`AccountingCustomerParty`).
+
+- **Numeración**: requiere resolución autorizada por la DIAN, igual que la factura: se registra en
+  Resoluciones con el tipo «Documento soporte» (prefijo sugerido `DS`; no pide clave técnica). Las notas
+  de ajuste usan un consecutivo interno `NAS`.
+- **Emisión**: `POST /api/einvoicing/support-documents` con el proveedor (tercero registrado o sus datos),
+  las líneas (en centavos; por defecto **excluidas** de IVA), retenciones informativas y, si aplica, la
+  compra (`purchaseInvoiceId`, emite `einvoice.support_document.issued`). Se reutiliza el flujo de la
+  factura: cola, estados `QUEUED → SENT → ACCEPTED/REJECTED`, webhook firmado, PDF y XML.
+- **CUDS** = SHA-384(NumDS + FecDS + HorDS + ValDS + 01 + ValIva + ValTotal + documento del vendedor +
+  NIT del comercio + PIN del software + ambiente). XML tipo **05** (nota de ajuste: `CreditNote` tipo **95**
+  con referencia al CUDS), CustomizationID 10 (residente) / 11 (no residente), `InvoicePeriod` por línea.
+- **Nota de ajuste**: sobre un documento soporte aceptado (conceptos 1 a 5; el 2 es anulación total). La
+  nota total aceptada deja el documento soporte **anulado** (`VOIDED`).
+- El documento soporte **no es una venta**: no sale en la lista de facturas ni en los reportes de
+  facturación y no dispara la contabilización de ventas (lo contabiliza Compras con la compra).
+- Si el tercero está marcado como responsable de IVA se avisa: debe expedir factura electrónica.
+- Limitación: como en la factura, un documento soporte rechazado se reenvía con el mismo número, pero los
+  datos del vendedor no se pueden corregir (contenido inmutable): se anula con nota o se genera otro.
+
+**Simulado**: transmisión y validación (rechazo con documento `999999999` o nombre con «RECHAZAR»,
+código `DSAJ43b`). En modo **real** el adaptador responde «no configurado» hasta implementarlo (ver §5).

@@ -107,6 +107,11 @@ export interface MonthSummary {
   cash: number;
   banks: number;
   pending: { count: number; items: PendingAction[] };
+  /** Lo que gastaste en el mes (gastos, servicios de compras y caja menor, con IVA; sin mercancía). */
+  spent?: number;
+  spentBreakdown?: { total: number; expenses: number; services: number; pettyCash: number; link?: string };
+  /** Cuentas por pagar a proveedores (módulo Compras). */
+  payablesDetail?: { total: number; dueThisWeek: number; overdue: number; link?: string };
 }
 
 export interface Account {

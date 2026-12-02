@@ -1,3 +1,4 @@
+import type { RadianEventDocument } from './radian';
 import type { Environment, SoftwareInfo, UblDocument } from './ubl';
 
 /**
@@ -15,6 +16,12 @@ export interface EInvoicingProviderPort {
   getStatus(trackingId: string, ctx: ProviderContext): Promise<ProviderStatusResult>;
   /** Set de pruebas de habilitación (ambiente de habilitación de la DIAN). */
   sendTestSet(docs: UblDocument[], ctx: ProviderContext): Promise<TestSetResult>;
+  /**
+   * Evento RADIAN sobre una factura RECIBIDA (030 acuse, 032 recibo del bien, 033 aceptación, 031 reclamo).
+   * Respuesta síncrona: la DIAN valida el evento al recibirlo (el simulado acepta de forma determinística).
+   * El documento soporte y su nota de ajuste NO usan un método aparte: van por `send` con su tipo.
+   */
+  sendReceptionEvent(ev: RadianEventDocument, ctx: ProviderContext): Promise<RadianEventResult>;
   /** Verifica la firma de un webhook del proveedor (HMAC, tiempo constante, ventana anti-replay). */
   verifyWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>, secret: string, now?: number): WebhookVerification;
 }
@@ -41,6 +48,17 @@ export type ProviderSendResult = {
   /** PENDING: el acuse llega por webhook. ACCEPTED/REJECTED: respuesta síncrona (algunos proveedores). */
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
   errors: DianError[];
+};
+
+export type RadianEventResult = {
+  trackingId: string;
+  /** CUDE del evento (debe coincidir con el calculado). */
+  cude: string;
+  xml: string;
+  status: 'ACCEPTED' | 'REJECTED';
+  errors: DianError[];
+  /** Respuesta de la DIAN normalizada (código y descripción del estado). */
+  dianResponse: { statusCode: string; statusDescription: string; isValid: boolean; respondedAt: string };
 };
 
 export type ProviderStatusResult = { status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'UNKNOWN'; errors: DianError[] };

@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { ElectronicDocument } from '@prisma/client';
-import { DOCUMENT_TYPES, FISCAL_RESPONSIBILITIES, formatDate, ID_TYPES, TAX_CODES, TAX_REGIMES, type EDocumentType, type FiscalResponsibility, type TaxRegime } from '@vendeya/shared';
+import { DOCUMENT_TYPES, FISCAL_RESPONSIBILITIES, formatDate, ID_TYPES, isSupportDocumentType, TAX_CODES, TAX_REGIMES, type EDocumentType, type FiscalResponsibility, type TaxRegime } from '@vendeya/shared';
 import QRCode from 'qrcode';
 import { AuditService } from '../audit/audit.service';
 import { requireMerchantId } from '../common/context';
@@ -80,20 +80,27 @@ export class EInvoicingDeliveryService {
     const taxRows = subtotals.map((t) => `<tr><td>${t.scheme} ${t.rate} %</td><td class="r">${cop(t.base)}</td><td class="r">${cop(t.tax)}</td></tr>`).join('');
     const whRows = withholdings.map((w) => `<tr><td>${w.scheme} ${esc(w.rateLabel)}</td><td class="r">${cop(w.base)}</td><td class="r">${cop(w.amount)}</td></tr>`).join('');
     const pm = PAYMENT_MEANS[d.paymentMeans];
+    const support = isSupportDocumentType(d.type);
     const resText =
       r && !r.internal
-        ? `Autorización de numeración de facturación DIAN No. ${esc(r.resolutionNumber)} del ${esc(r.validFrom)}, rango ${r.prefix ? `${esc(r.prefix)}` : ''}${r.rangeFrom} al ${r.prefix ? `${esc(r.prefix)}` : ''}${r.rangeTo}${r.prefix ? `, prefijo ${esc(r.prefix)}` : ''}, vigente hasta ${esc(r.validTo)}.`
-        : 'Consecutivo de notas del emisor.';
+        ? `Autorización de numeración de ${support ? 'documento soporte' : 'facturación'} DIAN No. ${esc(r.resolutionNumber)} del ${esc(r.validFrom)}, rango ${r.prefix ? `${esc(r.prefix)}` : ''}${r.rangeFrom} al ${r.prefix ? `${esc(r.prefix)}` : ''}${r.rangeTo}${r.prefix ? `, prefijo ${esc(r.prefix)}` : ''}, vigente hasta ${esc(r.validTo)}.`
+        : support
+          ? 'Consecutivo de notas de ajuste del adquiriente.'
+          : 'Consecutivo de notas del emisor.';
     const statusBanner =
       (d.environment !== 'PRODUCCION' ? '<div class="banner">Documento de HABILITACIÓN (pruebas): sin validez fiscal</div>' : '') +
       (d.contingency ? '<div class="banner">Emitido en contingencia: venta registrada sin conexión y transmitida posteriormente</div>' : '');
-    const keyName = d.type === 'INVOICE' ? 'CUFE' : 'CUDE';
+    const keyName = support ? 'CUDS' : d.type === 'INVOICE' ? 'CUFE' : 'CUDE';
+    // Documento soporte: lo genera el comercio (adquiriente) y el vendedor es el no obligado a facturar.
+    const headParty = support ? customer : seller;
+    const otherBox = support ? `<b>Vendedor (no obligado a facturar)</b><br>${party(seller)}` : `<b>Adquiriente</b><br>${party(customer)}`;
+    const refLabel = support ? 'Documento soporte referenciado' : 'Factura referenciada';
     return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${esc(type)} ${esc(d.fullNumber)}</title>
 <style>@page{size:letter;margin:14mm}body{font-family:Helvetica,Arial,sans-serif;color:#111;font-size:10px}h1{font-size:15px;margin:0}table{width:100%;border-collapse:collapse}td,th{padding:4px;border-bottom:1px solid #e5e7eb;text-align:left;vertical-align:top}th{background:#f3f4f6;font-size:9px;text-transform:uppercase}.r{text-align:right}.grid{display:flex;gap:16px;margin:10px 0}.box{flex:1;border:1px solid #e5e7eb;border-radius:6px;padding:8px}.muted{color:#555}.banner{background:#fef3c7;border:1px solid #f59e0b;padding:4px 8px;margin-bottom:8px;font-weight:bold;text-align:center}.head{display:flex;justify-content:space-between;align-items:flex-start}.logo{max-height:56px;max-width:180px}.tot td{font-weight:bold;font-size:12px}.key{word-break:break-all;font-family:monospace;font-size:8px}.foot{display:flex;gap:16px;align-items:flex-start;margin-top:12px}small{color:#555}</style></head><body>
 ${statusBanner}
-<div class="head"><div>${logo ? `<img class="logo" src="${logo.name}" alt=""><br>` : ''}<div class="muted">${party(seller)}</div></div>
+<div class="head"><div>${logo ? `<img class="logo" src="${logo.name}" alt=""><br>` : ''}<div class="muted">${party(headParty)}</div></div>
 <div style="text-align:right"><h1>${esc(type)}</h1><div style="font-size:14px;font-weight:bold">No. ${esc(d.fullNumber)}</div><div>Fecha de emisión: ${d.issueDate ? esc(formatDate(d.issueDate)) : ''} ${d.issueDate ? new Date(d.issueDate.getTime() - 5 * 3600_000).toISOString().slice(11, 19) : ''}</div>${d.dueDate ? `<div>Vence: ${esc(formatDate(d.dueDate))}</div>` : ''}<div>Forma de pago: ${pm?.form === '2' ? 'Crédito' : 'Contado'} · Medio: ${esc(pm?.label ?? d.paymentMeans)}</div></div></div>
-<div class="grid"><div class="box"><b>Adquiriente</b><br>${party(customer)}</div>${related ? `<div class="box"><b>Factura referenciada</b><br>No. ${esc(related.fullNumber)}<br>Concepto ${esc(d.reasonCode)}: ${esc(d.reasonDescription)}<br><span class="key">CUFE ${esc(related.cufe)}</span></div>` : ''}</div>
+<div class="grid"><div class="box">${otherBox}</div>${related ? `<div class="box"><b>${refLabel}</b><br>No. ${esc(related.fullNumber)}<br>Concepto ${esc(d.reasonCode)}: ${esc(d.reasonDescription)}<br><span class="key">${support ? 'CUDS' : 'CUFE'} ${esc(related.cufe)}</span></div>` : ''}</div>
 <table><thead><tr><th>#</th><th>Descripción</th><th class="r">Cant.</th><th class="r">Precio unit. (imp. incl.)</th><th class="r">Desc.</th><th class="r">Base</th><th>Impuesto</th><th class="r">Valor imp.</th><th class="r">Total</th></tr></thead><tbody>${rows}</tbody></table>
 <div class="grid"><div class="box"><b>Impuestos</b><table><thead><tr><th>Tributo</th><th class="r">Base</th><th class="r">Valor</th></tr></thead><tbody>${taxRows || '<tr><td colspan="3">Sin impuestos (excluido)</td></tr>'}</tbody></table>
 ${whRows ? `<b>Retenciones (informativas, las practica el comprador)</b><table><tbody>${whRows}</tbody></table>` : ''}</div>

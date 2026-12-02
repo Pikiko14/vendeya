@@ -81,7 +81,7 @@ Cada cuenta trae `friendlyName` (lenguaje sencillo); el panel muestra código y 
 | **Egreso de caja** (gasto) | 51959501 Gastos pagados desde la caja | 11050502 Caja POS |
 | **Retiro a caja fuerte** | 11050501 Caja general | 11050502 Caja POS |
 | **Cierre de caja (arqueo)** | 11050501 Caja general (contado); faltante a **53159501 Faltantes de caja** (gasto, por defecto) o a **13659501 Faltantes de caja por cobrar a cajeros** (1365 cuentas por cobrar a trabajadores) si en Avanzado se elige «Lo debe reponer el cajero» | 11050502 Caja POS (esperado); 42505001 Sobrantes de caja (4250 recuperaciones) |
-| **Compra / entrada de mercancía** | 14350501 Inventario | 22050501 Proveedores nacionales (**provisional** hasta la fase 2), tercero del proveedor (NIT) o "terceros varios" |
+| **Entrada de mercancía sin factura** (fase 1) | 14350501 Inventario | 22050501 Proveedores nacionales, tercero del proveedor (NIT) o "terceros varios". Se puede convertir en factura de compra (fase 2) |
 | **Faltante de inventario** (conteo o ajuste negativo) | 61359501 Costo de mercancías vendidas (regla *loss*) | 14350501 Inventario |
 | **Merma** (mercancía dañada o vencida) | 61359501 Costo de mercancías vendidas (regla *waste*) | 14350501 Inventario |
 | **Sobrante de inventario** (conteo o ajuste positivo) | 14350501 Inventario | 61359501 Costo de mercancías vendidas (regla *gain*) |
@@ -111,7 +111,7 @@ Decisiones que el contador debe revisar:
   «Inventario inicial → Saldos iniciales».
 - **Inventario** en 143505 (subcuenta de uso común; el PUC no define subcuentas para 1435).
 - **Billeteras** (Nequi, Daviplata) como cuentas de ahorro en 112005.
-- **Proveedores** en 220505 como cuenta por pagar **provisional**: la fase 2 (compras) la detallará.
+- **Proveedores** en 220505 (22050501 «Proveedores nacionales»; desde la fase 2 ya no es provisional).
 - Las retenciones que te practican se toman de la factura electrónica del pedido (si cubre un solo
   pedido). Las ventas POS no traen retenciones.
 
@@ -126,7 +126,7 @@ ganancia de tus ventas, y no en «Otros ingresos y gastos».
 ### Actualización de comercios existentes (versión de reglas)
 
 `AccountingSettings.defaultsVersion` guarda la versión de cuentas y reglas por defecto
-(`ACCOUNTING_DEFAULTS_VERSION`, hoy 2). La primera vez que se contabiliza algo después de actualizar,
+(`ACCOUNTING_DEFAULTS_VERSION`, hoy 3). La primera vez que se contabiliza algo después de actualizar,
 `AccountingSetupService.upgradeDefaults()` (una sola vez, auditado como `accounting.defaults_upgrade`):
 crea las cuentas nuevas de la semilla (1365…, 37050502, 51959502), agrega las reglas de papeles nuevos
 (`waste`, `shortageEmployee`, inventario inicial) y mueve las reglas base de sobrantes (42505002) y
@@ -231,3 +231,150 @@ caja a gasto y al cajero, resumen con y sin IVA, actualización de reglas y recl
 idempotente), `apps/api/test/phase16-accounting.e2e.ts` (partida doble, asientos de cada evento, idempotencia y
 concurrencia, periodo cerrado y reapertura, consecutivos en paralelo, multi-tenant, plan y roles,
 balance de prueba, CSV) y `packages/shared/src/accounting.test.ts`.
+
+
+---
+
+# Fase 2 — Compras y gastos
+
+Compras a proveedores, gastos, notas crédito de proveedor, cuentas por pagar, pagos (comprobante de
+egreso), antigüedad de saldos y caja menor. Misma función de plan `accounting`. API en
+`apps/api/src/purchases/*` (Swagger: `purchases`), asientos en
+`apps/api/src/accounting/accounting-purchases.plans.ts`, núcleo compartido (categorías, conceptos de
+retención, cálculo con enteros, esquemas) en `packages/shared/src/purchases.ts`. Migración
+`20261212110000_purchases` (aditiva, RLS `tenant_isolation` FORCE en todas las tablas nuevas):
+`PurchaseSettings`, `PurchaseInvoice` (+ líneas), `PurchaseCreditNote` (+ líneas), `SupplierPayment`
+(+ `SupplierPaymentAllocation`), `SupplierProductCode`, `PettyCashFund`, `PettyCashMovement`, y la columna
+`FiscalYearParams.withholdingConcepts`.
+
+> **Para el contador.** Las cuentas, conceptos, bases y tarifas de esta sección son una propuesta
+> razonable **por validar**. Las cuentas se cambian en *Contabilidad → Avanzado → Reglas* (eventos
+> «Compra de mercancía», «Gastos», «Retenciones que practicas» y «Caja menor»); las de cada categoría de
+> gasto también en *Compras → Configuración*.
+
+## Roles
+Registran y pagan: OWNER, ADMIN, ACCOUNTANT. Consultan: además READONLY. WAREHOUSE ve las compras de sus
+sedes **sin costos** y confirma la recepción (`POST /api/purchases/invoices/:id/receive`); no paga ni ve
+cuentas por pagar. Caja menor: el responsable del fondo (cualquier rol, incluido cajero o vendedor)
+registra gastos, adjunta soportes y hace el arqueo; el reembolso lo hacen OWNER, ADMIN o ACCOUNTANT.
+Se auditan: configuración, compras, gastos, conversiones, recepciones, anulaciones, notas crédito,
+adjuntos, pagos y sus anulaciones, y cada operación de caja menor.
+
+## Cuentas por defecto nuevas (semilla del PUC)
+
+| Código | Nombre | Uso |
+|---|---|---|
+| 1465 · 146505 · **14650501** | Mercancías en tránsito | Compra registrada con la mercancía por recibir |
+| 2365 · 236515 · **23651501** | Retención en la fuente por honorarios | Retención practicada |
+| 236525 · **23652501** | Retención en la fuente por servicios | Servicios, hoteles y restaurantes |
+| **23652502** | Retención en la fuente por transporte de carga | Fletes (bajo 236525) |
+| 236530 · **23653001** | Retención en la fuente por arrendamientos | Arriendos |
+| 236540 · 23654001 (ya existía) | Retención en la fuente por compras | Compras |
+| 2367 · 236701 · **23670101** | ReteIVA practicado por pagar | 15 % del IVA |
+| 2368 · 236801 · **23680101** | ReteICA practicado por pagar | Tarifa por mil del comercio |
+| 5110 · 511095 · **51109501** | Honorarios | Gasto «Honorarios» |
+| 513595 · **51359501** | Servicios públicos | Gasto «Servicios públicos» |
+| 5145 · 514510 · **51451001** | Mantenimiento y reparaciones del local | Gasto «Mantenimiento» |
+| 519525 · **51952501** | Elementos de aseo y cafetería | Gasto «Aseo» |
+| 519530 · **51953001** | Útiles, papelería y fotocopias | Gasto «Papelería» |
+| **51959599** | Otros gastos diversos | Gasto «Otros» |
+| 523560 · **52356001** | Publicidad, propaganda y promoción | Gasto «Publicidad» |
+| 22050501 | Proveedores nacionales (se quitó «provisional») | Lo que debes a proveedores |
+
+Categorías de gasto → cuenta: Arriendo 51201001 · Servicios públicos 51359501 · Internet y teléfono
+51353501 · Publicidad 52356001 · Transporte 52355001 · Mantenimiento 51451001 · Honorarios 51109501 ·
+Papelería 51953001 · Aseo 51952501 · Otros 51959599. Gastos a crédito: 23359501 Costos y gastos por pagar.
+Caja menor: una auxiliar por fondo bajo 110510 (el primero usa 11051001; los siguientes 11051002…).
+
+## Asientos
+
+| Evento | Débito | Crédito |
+|---|---|---|
+| **Factura de compra** (nota `NC`) | 14350501 Inventario (mercancía, costo sin IVA descontable) o la cuenta del gasto (líneas libres); 24080201 IVA descontable | Retenciones practicadas (2365xx por concepto, 23670101, 23680101); 22050501 Proveedores (tercero = proveedor) |
+| **Compra con mercancía por recibir** | 14650501 Mercancía en tránsito (en vez de 1435) | Igual |
+| **Recepción de esa mercancía** | 14350501 Inventario | 14650501 Mercancía en tránsito |
+| **Gasto pagado** (egreso `CE`) | Cuenta de la categoría; 24080201 IVA | Retenciones; caja/banco/billetera de donde salió |
+| **Gasto a crédito** (nota) | Cuenta de la categoría; 24080201 IVA | Retenciones; 23359501 Gastos por pagar |
+| **Nota crédito / devolución a proveedor** (nota) | 22050501 (o 23359501) lo que dejas de deber; retenciones reversadas (proporcionales) | 14350501 Inventario o cuenta del gasto; 24080201 IVA |
+| **Pago a proveedor** (egreso `CE`) | 22050501 / 23359501 por cada factura pagada | Caja, banco o billetera (la elegida o la del medio en las reglas de recaudo; efectivo → 11050501) |
+| **Anulación** de compra o de pago | Reverso enlazado del comprobante | — |
+| **Constitución y reembolso de caja menor** (egreso `CE`) | 110510xx Caja menor | Banco o caja general (regla «Caja menor → De dónde sale», por defecto 11100501) |
+| **Legalización de caja menor** (nota) | Cuentas de los gastos (e IVA descontable) | 110510xx Caja menor |
+| **Arqueo de caja menor** (ajuste `AJ`) | Faltante 53159501 / Caja menor | Caja menor / Sobrante 42505001 |
+
+- IVA: descontable si el comercio es responsable de IVA (*Compras → Configuración*, por defecto sí); si
+  no, suma al costo de la mercancía o al gasto. El INC nunca es descontable.
+- Costo para el kardex: base neta de descuento + impuesto no descontable, dividido por unidades (costo
+  promedio ponderado del motor de stock). La devolución al proveedor sale del inventario al costo promedio
+  del kardex y el asiento acredita el valor de compra devuelto (puede quedar una diferencia pequeña si el
+  costo promedio cambió; se corrige con un conteo o ajuste).
+- Las entradas de inventario que crea una compra **no** se contabilizan aparte (`STOCK_ENTRY` → SKIPPED
+  «Entrada creada por una factura de compra»).
+- **Entradas de la fase 1** (contra la cuenta por pagar genérica): `POST /api/purchases/invoices/from-entry/:entryId`
+  crea la factura sin mover inventario, **reversa** el asiento de la entrada (`ENTRY_REVERSAL`) y
+  contabiliza la compra completa (IVA, retenciones, proveedor); nunca edita comprobantes. El inicio
+  contable muestra el pendiente «entradas de mercancía sin factura» con el botón para convertirlas
+  (`GET /api/purchases/unlinked-entries`).
+- Idempotente con `AccountingSourceLog`: `PURCHASE_INVOICE` (PURCHASE, RECEPTION, ENTRY_REVERSAL, VOID,
+  RECEPTION_VOID), `PURCHASE_CREDIT_NOTE` (CREDIT_NOTE), `SUPPLIER_PAYMENT` (PAYMENT, VOID) y `PETTY_CASH`
+  (OPEN, LEGALIZE, REPLENISH, COUNT). Entran al barrido de 10 minutos y a la retroactiva.
+
+## Retenciones que practicas (por validar)
+
+Se sugieren solas y se pueden cambiar en cada compra (o enviar `withholdings: []`). Configuración del
+comercio: agente de retención en la fuente (por defecto **no**), practica ReteIVA (por defecto no) y
+tarifa de ReteICA por mil (por defecto 0). Reglas: no se retiene a autorretenedores (O-15) ni al Régimen
+Simple (O-47 / `SIMPLE`); por concepto solo si la base del concepto alcanza la base mínima en UVT del año;
+ReteIVA (tarifa de `FiscalYearParams`, 15 %) solo a proveedores responsables de IVA y sobre el IVA de los
+conceptos que alcanzan la base; ReteICA sobre la base sin IVA. Enteros con redondeo al peso (mitad hacia
+arriba). Conceptos por año en `FiscalYearParams.withholdingConcepts` (vacío = semilla del código):
+
+| Concepto | Cuenta | 2025 base · tarifa | 2026 base · tarifa |
+|---|---|---|---|
+| Compras | 23654001 | 27 UVT · 2,5 % | 10 UVT · 2,5 % |
+| Servicios en general | 23652501 | 4 UVT · 4 % (natural 6 %) | 2 UVT · 4 % (natural 6 %) |
+| Honorarios | 23651501 | sin base · 11 % (natural 10 %) | igual |
+| Arrendamiento de inmuebles | 23653001 | 27 UVT · 3,5 % | 10 UVT · 3,5 % |
+| Transporte de carga | 23652502 | 4 UVT · 1 % | 2 UVT · 1 % |
+| Hoteles y restaurantes | 23652501 | 4 UVT · 3,5 % | 2 UVT · 3,5 % |
+
+Las bases 2026 siguen el Decreto 0572 de 2025 para compras y servicios; **confirmar** tarifas, bases y la
+tarifa de no declarantes con la norma vigente antes de producción. Pendiente de criterio del contador:
+ReteIVA entre grandes contribuyentes y otras responsabilidades especiales del proveedor.
+
+## Cuentas por pagar, alertas y resumen
+- Saldo por factura = lo que debes (total − retenciones) − pagos − notas crédito. «Por vencer» = próximos
+  7 días; «vencidas» = vencimiento pasado (por defecto vence 30 días después de la factura).
+- Antigüedad por días de vencida: por vencer, 0–30 (incluye lo que vence hoy), 31–60, 61–90, más de 90
+  (JSON y Excel con el sanitizador de fórmulas).
+- Alerta `purchases.payables_due` una vez al día por comercio en el barrido contable.
+- Inicio contable (`GET /api/accounting/summary`): `spent` y `spentBreakdown` — **lo que gastaste en el
+  mes**: gastos registrados + líneas de servicio/gasto de facturas de compra + gastos de caja menor, con
+  IVA, por fecha del documento (no incluye la mercancía para vender ni descuenta notas crédito);
+  `payablesDetail { total, dueThisWeek, overdue, link }`; pendientes «Tienes $X por pagar a proveedores que
+  vence esta semana», «vencido con proveedores» y «entradas sin factura». `payables` (saldo contable del
+  grupo 22) se mantiene.
+
+## Decisiones
+- Comprobantes: compras, notas crédito y legalización como nota (`NC`); gastos pagados, pagos y caja
+  menor como egreso (`CE`); arqueo como ajuste (`AJ`). No se agregó un tipo de comprobante nuevo.
+- Gastos a crédito en 2335 (costos y gastos por pagar); facturas de compra (mercancía o servicios) en 2205.
+- Una compra con pagos o notas crédito no se anula (se anulan antes los pagos o se usa nota crédito); una
+  compra convertida desde una entrada no se anula. Una nota crédito no puede superar el saldo por pagar.
+- Caja menor de fondo fijo: los gastos se contabilizan al reembolsar (legalización) y el reembolso repone
+  el fondo; el arqueo deja el saldo en lo contado.
+- La lectura de recibos con IA (`POST /api/purchases/expenses/ai-draft`) solo existe con la función `ai`
+  del plan, consume créditos y devuelve un borrador; nunca registra ni contabiliza.
+- Equivalencias proveedor → producto (`SupplierProductCode`) se guardan al registrar líneas de mercancía
+  con `supplierCode`/`barcode`; las lee la recepción de factura electrónica (`docs/facturacion.md`).
+- Al registrar una compra con `receivedDocumentId` se emite `einvoice.received.linked`;
+  `suggestSupportDocument` indica proveedor persona natural no responsable de IVA y sin CUFE.
+- Versión de reglas 3 (`ACCOUNTING_DEFAULTS_VERSION`): los comercios existentes reciben una sola vez las
+  cuentas y reglas nuevas y el nombre «Proveedores nacionales» (si no lo habían renombrado); también al
+  barrido, aunque no haya nada que contabilizar.
+
+## Pruebas
+`apps/api/test/phase19-purchases.e2e.ts` (compra con IVA y retenciones, kardex y costo promedio,
+mercancía por recibir y recepción del bodeguero, conversión de entradas, nota crédito, gastos pagados y
+a crédito, pagos parciales y de varias facturas, antigüedad, caja menor, anulación, documento soporte,
+multi-tenant, plan y roles, idempotencia, actualización v3) y `packages/shared/src/purchases.test.ts`.

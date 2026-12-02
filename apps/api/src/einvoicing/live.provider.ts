@@ -7,8 +7,11 @@ import {
   ProviderSendResult,
   ProviderStatusResult,
   ProviderUnavailableError,
+  RadianEventResult,
   TestSetResult,
 } from './einvoicing.port';
+import type { RadianEventDocument } from './radian';
+import { isSupportDocumentType } from '@vendeya/shared';
 import { verifyHmacWebhook } from './simulated.provider';
 import { buildUblXml, computeDocumentKey, qrString, type UblDocument } from './ubl';
 
@@ -57,6 +60,10 @@ export class LiveEInvoicingProvider implements EInvoicingProviderPort {
   }
 
   async send(doc: UblDocument, ctx: ProviderContext): Promise<ProviderSendResult> {
+    if (isSupportDocumentType(doc.type)) {
+      // TODO(proveedor): documento soporte (tipo 05) y nota de ajuste (95) con CUDS; ver docs/facturacion.md §10.
+      throw new ProviderConfigError('El documento soporte electrónico aún no está conectado con el proveedor tecnológico real. Usa el modo simulado o pide a soporte la activación.');
+    }
     // TODO(proveedor): adaptar el contrato real. Se envía el XML sin firmar y metadatos.
     const key = computeDocumentKey(doc, ctx.software);
     const qr = qrString(doc, key);
@@ -79,6 +86,18 @@ export class LiveEInvoicingProvider implements EInvoicingProviderPort {
     // TODO(proveedor): endpoint real del set de pruebas de habilitación.
     const r = await this.call('/test-set', ctx, { testSetId: ctx.credentials.testSetId, count: docs.length });
     return r as unknown as TestSetResult;
+  }
+
+  /**
+   * Eventos RADIAN (030/032/033/031) — PENDIENTE con el proveedor real. Lo que debe implementar:
+   *  - Endpoint del proveedor para eventos (ApplicationResponse) con el CUFE de la factura recibida.
+   *  - Firma XAdES del evento con el certificado del comercio (o el del proveedor, según contrato).
+   *  - Datos de la persona que recibe el bien (032) y concepto del reclamo (031).
+   *  - Respuesta síncrona de la DIAN (o por webhook) normalizada a RadianEventResult; CUDE igual al local.
+   */
+  async sendReceptionEvent(_ev: RadianEventDocument, ctx: ProviderContext): Promise<RadianEventResult> {
+    this.assertConfigured(ctx);
+    throw new ProviderConfigError('Los eventos RADIAN (acuse, recibo, aceptación y reclamo) aún no están conectados con el proveedor tecnológico real. Usa el modo simulado o pide a soporte la activación.');
   }
 
   verifyWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>, secret: string, now?: number) {

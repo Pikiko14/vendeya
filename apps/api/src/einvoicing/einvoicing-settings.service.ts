@@ -365,8 +365,29 @@ export class EInvoicingSettingsService {
     return this.resolutionView({ ...r, active: true });
   }
 
+  /**
+   * Requisitos para emitir documento soporte: datos fiscales del comercio (es el adquiriente que lo
+   * genera), resolución de numeración de documento soporte activa y vigente, y proveedor configurado.
+   */
+  supportReadinessIssues(profile: FiscalProfile | null, activeResolutions: NumberingResolution[]) {
+    const issues: string[] = [];
+    const party = this.sellerParty(profile);
+    if (!party) issues.push('Completa los datos fiscales del comercio (documento, razón social, régimen y correo de facturación).');
+    else if (!party.cityCode || !party.address) issues.push('Completa la dirección y el municipio (DANE) del comercio.');
+    const r = activeResolutions.find((x) => x.documentType === 'SUPPORT_DOCUMENT');
+    const today = bogotaToday();
+    if (!r) issues.push('Registra y activa la resolución de numeración del documento soporte (la autoriza la DIAN, como la de facturación; prefijo sugerido DS).');
+    else {
+      if (dateOnly(r.validTo) < today) issues.push('La resolución del documento soporte está vencida: registra una nueva.');
+      if (dateOnly(r.validFrom) > today) issues.push('La resolución del documento soporte aún no está vigente.');
+      if (r.nextNumber > r.rangeTo) issues.push('La resolución del documento soporte agotó su rango: registra una nueva.');
+    }
+    if (!this.providerConfigured(profile)) issues.push('Configura las credenciales del proveedor tecnológico.');
+    return issues;
+  }
+
   /** Consecutivo interno de notas (no requieren autorización de numeración de la DIAN). */
-  async ensureNoteNumbering(type: 'CREDIT_NOTE' | 'DEBIT_NOTE') {
+  async ensureNoteNumbering(type: 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'SUPPORT_ADJUSTMENT_NOTE') {
     const active = await this.prisma.db.numberingResolution.findFirst({ where: { documentType: type, active: true } });
     if (active) return;
     try {
@@ -374,7 +395,7 @@ export class EInvoicingSettingsService {
         data: {
           documentType: type,
           resolutionNumber: 'CONSECUTIVO-INTERNO',
-          prefix: type === 'CREDIT_NOTE' ? 'NC' : 'ND',
+          prefix: type === 'CREDIT_NOTE' ? 'NC' : type === 'DEBIT_NOTE' ? 'ND' : 'NAS',
           rangeFrom: 1,
           rangeTo: 99_999_999,
           nextNumber: 1,

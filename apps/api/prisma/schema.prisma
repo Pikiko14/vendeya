@@ -35,17 +35,17 @@ model Plan {
 }
 
 model Subscription {
-  id               String    @id @default(uuid()) @db.Uuid
-  merchantId       String    @unique @db.Uuid
-  planId           String    @db.Uuid
-  status           String    @default("ACTIVE") // ACTIVE | PAST_DUE | CANCELLED
-  billingCycle     String    @default("MONTHLY") // MONTHLY | YEARLY
+  id               String                @id @default(uuid()) @db.Uuid
+  merchantId       String                @unique @db.Uuid
+  planId           String                @db.Uuid
+  status           String                @default("ACTIVE") // ACTIVE | PAST_DUE | CANCELLED
+  billingCycle     String                @default("MONTHLY") // MONTHLY | YEARLY
   currentPeriodEnd DateTime
   gatewayRef       String?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
-  merchant         Merchant  @relation(fields: [merchantId], references: [id])
-  plan             Plan      @relation(fields: [planId], references: [id])
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  merchant         Merchant              @relation(fields: [merchantId], references: [id])
+  plan             Plan                  @relation(fields: [planId], references: [id])
   invoices         SubscriptionInvoice[]
 }
 
@@ -107,25 +107,25 @@ model MerchantCounter {
 }
 
 model Location {
-  id            String    @id @default(uuid()) @db.Uuid
-  merchantId    String    @db.Uuid
-  name          String
-  type          String    @default("STORE") // STORE | WAREHOUSE
-  sellsToPublic Boolean   @default(true)
-  address       String?
-  city          String?
-  neighborhood  String?
-  lat           Float?
-  lng           Float?
-  phone         String?
-  openOnHolidays Boolean  @default(false)
-  active        Boolean   @default(true)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  deletedAt     DateTime?
-  merchant      Merchant  @relation(fields: [merchantId], references: [id])
-  schedules     Schedule[]
-  closures      LocationClosure[]
+  id             String            @id @default(uuid()) @db.Uuid
+  merchantId     String            @db.Uuid
+  name           String
+  type           String            @default("STORE") // STORE | WAREHOUSE
+  sellsToPublic  Boolean           @default(true)
+  address        String?
+  city           String?
+  neighborhood   String?
+  lat            Float?
+  lng            Float?
+  phone          String?
+  openOnHolidays Boolean           @default(false)
+  active         Boolean           @default(true)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  deletedAt      DateTime?
+  merchant       Merchant          @relation(fields: [merchantId], references: [id])
+  schedules      Schedule[]
+  closures       LocationClosure[]
 
   @@index([merchantId, active])
 }
@@ -177,20 +177,20 @@ model DeliveryZone {
 // ───────────────────────────── Usuarios y auth ─────────────────────────────
 
 model User {
-  id              String       @id @default(uuid()) @db.Uuid
-  email           String       @unique
+  id              String        @id @default(uuid()) @db.Uuid
+  email           String        @unique
   passwordHash    String
   name            String
   phone           String?
   emailVerifiedAt DateTime?
   mfaSecretEnc    String?
-  mfaEnabled      Boolean      @default(false)
-  isPlatformAdmin Boolean      @default(false)
-  failedLogins    Int          @default(0)
+  mfaEnabled      Boolean       @default(false)
+  isPlatformAdmin Boolean       @default(false)
+  failedLogins    Int           @default(0)
   lockedUntil     DateTime?
   lastLoginAt     DateTime?
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
   deletedAt       DateTime?
   memberships     Membership[]
   sessions        AuthSession[]
@@ -229,17 +229,17 @@ model Invitation {
 }
 
 model AuthSession {
-  id         String         @id @default(uuid()) @db.Uuid
-  userId     String         @db.Uuid
-  merchantId String?        @db.Uuid
-  ip         String?
-  userAgent  String?
-  createdAt  DateTime       @default(now())
-  lastUsedAt DateTime       @default(now())
-  revokedAt  DateTime?
+  id           String         @id @default(uuid()) @db.Uuid
+  userId       String         @db.Uuid
+  merchantId   String?        @db.Uuid
+  ip           String?
+  userAgent    String?
+  createdAt    DateTime       @default(now())
+  lastUsedAt   DateTime       @default(now())
+  revokedAt    DateTime?
   revokeReason String?
-  user       User           @relation(fields: [userId], references: [id])
-  tokens     RefreshToken[]
+  user         User           @relation(fields: [userId], references: [id])
+  tokens       RefreshToken[]
 
   @@index([userId])
 }
@@ -295,21 +295,21 @@ model SecurityAlert {
 // ───────────────────────────── Productos ─────────────────────────────
 
 model Category {
-  id         String     @id @default(uuid()) @db.Uuid
-  merchantId String     @db.Uuid
-  parentId   String?    @db.Uuid
-  name       String
-  slug       String
-  sortOrder  Int        @default(0)
+  id            String     @id @default(uuid()) @db.Uuid
+  merchantId    String     @db.Uuid
+  parentId      String?    @db.Uuid
+  name          String
+  slug          String
+  sortOrder     Int        @default(0)
   /// Imagen opcional (WebP 800 px), miniatura cuadrada (480 px) y blur para carga progresiva.
   imageKey      String?
   imageThumbKey String?
   imageBlur     String?
-  createdAt  DateTime   @default(now())
-  deletedAt  DateTime?
-  parent     Category?  @relation("CategoryTree", fields: [parentId], references: [id])
-  children   Category[] @relation("CategoryTree")
-  products   Product[]
+  createdAt     DateTime   @default(now())
+  deletedAt     DateTime?
+  parent        Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children      Category[] @relation("CategoryTree")
+  products      Product[]
 
   @@unique([merchantId, slug])
   @@index([merchantId, parentId])
@@ -370,25 +370,25 @@ model ProductImage {
 }
 
 model Variant {
-  id             String       @id @default(uuid()) @db.Uuid
-  merchantId     String       @db.Uuid
-  productId      String       @db.Uuid
-  sku            String
-  barcode        String?
-  title          String       @default("Única")
-  attributes     Json         @default("{}")
-  price          Int
-  salePrice      Int?
-  saleStartsAt   DateTime?
-  saleEndsAt     DateTime?
-  cost           Decimal?     @db.Decimal(14, 2)
-  active         Boolean      @default(true)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  deletedAt      DateTime?
-  product        Product      @relation(fields: [productId], references: [id])
-  stockLevels    StockLevel[]
-  prices         Price[]
+  id           String       @id @default(uuid()) @db.Uuid
+  merchantId   String       @db.Uuid
+  productId    String       @db.Uuid
+  sku          String
+  barcode      String?
+  title        String       @default("Única")
+  attributes   Json         @default("{}")
+  price        Int
+  salePrice    Int?
+  saleStartsAt DateTime?
+  saleEndsAt   DateTime?
+  cost         Decimal?     @db.Decimal(14, 2)
+  active       Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  deletedAt    DateTime?
+  product      Product      @relation(fields: [productId], references: [id])
+  stockLevels  StockLevel[]
+  prices       Price[]
 
   @@unique([merchantId, sku])
   @@index([merchantId, barcode])
@@ -466,21 +466,21 @@ model StockLevel {
 }
 
 model InventoryMovement {
-  id            String   @id @default(uuid()) @db.Uuid
-  merchantId    String   @db.Uuid
-  variantId     String   @db.Uuid
-  locationId    String   @db.Uuid
+  id            String    @id @default(uuid()) @db.Uuid
+  merchantId    String    @db.Uuid
+  variantId     String    @db.Uuid
+  locationId    String    @db.Uuid
   type          String
   quantity      Int // con signo
-  unitCost      Decimal? @db.Decimal(14, 2)
+  unitCost      Decimal?  @db.Decimal(14, 2)
   balanceAfter  Int
   referenceType String?
   referenceId   String?
   lot           String?
   lotExpiresAt  DateTime?
-  userId        String?  @db.Uuid
+  userId        String?   @db.Uuid
   note          String?
-  createdAt     DateTime @default(now())
+  createdAt     DateTime  @default(now())
 
   @@index([merchantId, variantId, locationId, createdAt])
   @@index([merchantId, createdAt])
@@ -502,14 +502,14 @@ model Reservation {
 }
 
 model StockLot {
-  id         String   @id @default(uuid()) @db.Uuid
-  merchantId String   @db.Uuid
-  variantId  String   @db.Uuid
-  locationId String   @db.Uuid
+  id         String    @id @default(uuid()) @db.Uuid
+  merchantId String    @db.Uuid
+  variantId  String    @db.Uuid
+  locationId String    @db.Uuid
   lot        String
   expiresAt  DateTime?
   quantity   Int
-  createdAt  DateTime @default(now())
+  createdAt  DateTime  @default(now())
 
   @@unique([variantId, locationId, lot])
   @@index([merchantId, expiresAt])
@@ -734,22 +734,22 @@ model Order {
 }
 
 model OrderItem {
-  id           String   @id @default(uuid()) @db.Uuid
-  merchantId   String   @db.Uuid
-  orderId      String   @db.Uuid
-  variantId    String   @db.Uuid
+  id           String  @id @default(uuid()) @db.Uuid
+  merchantId   String  @db.Uuid
+  orderId      String  @db.Uuid
+  variantId    String  @db.Uuid
   productName  String
   variantTitle String
-  saleUnitId   String?  @db.Uuid
-  saleUnitName String   @default("Unidad")
-  factor       Int      @default(1)
+  saleUnitId   String? @db.Uuid
+  saleUnitName String  @default("Unidad")
+  factor       Int     @default(1)
   quantity     Int
   baseQuantity Int
   unitPrice    Int
-  taxRate      Int      @default(0)
+  taxRate      Int     @default(0)
   total        Int
-  costAtSale   Decimal  @default(0) @db.Decimal(14, 2)
-  order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  costAtSale   Decimal @default(0) @db.Decimal(14, 2)
+  order        Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([merchantId, orderId])
   @@index([merchantId, variantId])
@@ -1063,32 +1063,32 @@ model AiCache {
 }
 
 model WaUsageMonthly {
-  id                 String    @id @default(uuid()) @db.Uuid
-  merchantId         String    @db.Uuid
-  channelId          String    @db.Uuid
-  month              String // YYYY-MM
-  serviceMessages    Int       @default(0)
-  templatesUtility   Int       @default(0)
-  templatesMarketing Int       @default(0)
-  referralConversations Int    @default(0)
-  estimatedCostCOP   Int       @default(0)
-  alert80SentAt      DateTime?
+  id                    String    @id @default(uuid()) @db.Uuid
+  merchantId            String    @db.Uuid
+  channelId             String    @db.Uuid
+  month                 String // YYYY-MM
+  serviceMessages       Int       @default(0)
+  templatesUtility      Int       @default(0)
+  templatesMarketing    Int       @default(0)
+  referralConversations Int       @default(0)
+  estimatedCostCOP      Int       @default(0)
+  alert80SentAt         DateTime?
 
   @@unique([channelId, month])
   @@index([merchantId, month])
 }
 
 model DailyStats {
-  id         String @id @default(uuid()) @db.Uuid
-  merchantId String @db.Uuid
+  id         String  @id @default(uuid()) @db.Uuid
+  merchantId String  @db.Uuid
   date       String // YYYY-MM-DD
   dimension  String // TOTAL | LOCATION | CHANNEL | PRODUCT | SELLER
   key        String
   label      String?
-  orders     Int    @default(0)
-  revenue    Int    @default(0)
-  cost       Int    @default(0)
-  units      Int    @default(0)
+  orders     Int     @default(0)
+  revenue    Int     @default(0)
+  cost       Int     @default(0)
+  units      Int     @default(0)
 
   @@unique([merchantId, date, dimension, key])
 }
@@ -1158,16 +1158,18 @@ model NumberingResolution {
 
 /// Parámetros tributarios por año (global, editable en plataforma). verified=false si no se confirmó la fuente.
 model FiscalYearParams {
-  year              Int      @id
-  uvt               Int
-  retefuenteRateBp  Int
-  retefuenteBaseUvt Decimal  @db.Decimal(8, 2)
-  reteivaRateBp     Int
-  reteivaBaseUvt    Decimal  @db.Decimal(8, 2)
-  source            String
-  verified          Boolean  @default(false)
-  notes             String?
-  updatedAt         DateTime @updatedAt
+  year                Int      @id
+  uvt                 Int
+  retefuenteRateBp    Int
+  retefuenteBaseUvt   Decimal  @db.Decimal(8, 2)
+  reteivaRateBp       Int
+  reteivaBaseUvt      Decimal  @db.Decimal(8, 2)
+  source              String
+  verified            Boolean  @default(false)
+  notes               String?
+  /// Conceptos de retención en la fuente del año [{concept, baseUvt, rate, naturalRate?, verified}] (compras, fase 2). [] = semilla del código.
+  withholdingConcepts Json     @default("[]")
+  updatedAt           DateTime @updatedAt
 }
 
 /// Datos fiscales del cliente (adquiriente), cifrados porque incluyen el documento de identidad.
@@ -1185,61 +1187,61 @@ model CustomerFiscal {
 /// Inmutable una vez sale de DRAFT (trigger en BD): solo cambian estado, datos del proveedor y archivos.
 /// Montos en CENTAVOS (BigInt: una factura puede superar los 21 millones de pesos).
 model ElectronicDocument {
-  id                String    @id @default(uuid()) @db.Uuid
-  merchantId        String    @db.Uuid
-  type              String // INVOICE | CREDIT_NOTE | DEBIT_NOTE | POS
-  status            String    @default("DRAFT") // DRAFT | QUEUED | SENT | ACCEPTED | REJECTED | VOIDED
-  environment       String    @default("HABILITACION")
-  prefix            String?
-  number            Int?
-  fullNumber        String?
-  resolutionId      String?   @db.Uuid
+  id                 String                    @id @default(uuid()) @db.Uuid
+  merchantId         String                    @db.Uuid
+  type               String // INVOICE | CREDIT_NOTE | DEBIT_NOTE | POS
+  status             String                    @default("DRAFT") // DRAFT | QUEUED | SENT | ACCEPTED | REJECTED | VOIDED
+  environment        String                    @default("HABILITACION")
+  prefix             String?
+  number             Int?
+  fullNumber         String?
+  resolutionId       String?                   @db.Uuid
   /// Copia de la resolución usada (número, rango, vigencia) para la representación gráfica.
-  resolution        Json?
-  issueDate         DateTime?
-  dueDate           DateTime?
-  customerId        String?   @db.Uuid
-  customer          Json
-  seller            Json
-  lines             Json
-  taxSubtotals      Json
-  withholdings      Json      @default("[]")
-  lineExtension     BigInt
-  taxExclusive      BigInt
-  taxTotal          BigInt
-  ivaTotal          BigInt
-  incTotal          BigInt
-  payable           BigInt
-  withholdingTotal  BigInt    @default(0)
-  paymentMeans      String // CASH | TRANSFER | CARD | CREDIT
-  notes             String?
-  orderIds          String[]
-  relatedDocumentId String?   @db.Uuid
-  reasonCode        String?
-  reasonDescription String?
-  fullCredit        Boolean   @default(false)
-  cufe              String?
-  qrData            String?
-  providerName      String?
-  providerTrackingId String?  @unique
-  xmlKey            String?
-  pdfKey            String?
-  retainUntil       DateTime?
-  idempotencyKey    String
-  attempts          Int       @default(0)
-  lastErrorCode     String?
-  lastErrorMessage  String?
-  errors            Json?
-  createdById       String?   @db.Uuid
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
-  sentAt            DateTime?
-  acceptedAt        DateTime?
-  rejectedAt        DateTime?
-  voidedAt          DateTime?
+  resolution         Json?
+  issueDate          DateTime?
+  dueDate            DateTime?
+  customerId         String?                   @db.Uuid
+  customer           Json
+  seller             Json
+  lines              Json
+  taxSubtotals       Json
+  withholdings       Json                      @default("[]")
+  lineExtension      BigInt
+  taxExclusive       BigInt
+  taxTotal           BigInt
+  ivaTotal           BigInt
+  incTotal           BigInt
+  payable            BigInt
+  withholdingTotal   BigInt                    @default(0)
+  paymentMeans       String // CASH | TRANSFER | CARD | CREDIT
+  notes              String?
+  orderIds           String[]
+  relatedDocumentId  String?                   @db.Uuid
+  reasonCode         String?
+  reasonDescription  String?
+  fullCredit         Boolean                   @default(false)
+  cufe               String?
+  qrData             String?
+  providerName       String?
+  providerTrackingId String?                   @unique
+  xmlKey             String?
+  pdfKey             String?
+  retainUntil        DateTime?
+  idempotencyKey     String
+  attempts           Int                       @default(0)
+  lastErrorCode      String?
+  lastErrorMessage   String?
+  errors             Json?
+  createdById        String?                   @db.Uuid
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+  sentAt             DateTime?
+  acceptedAt         DateTime?
+  rejectedAt         DateTime?
+  voidedAt           DateTime?
   /// Emitido en contingencia (venta POS registrada sin conexión y transmitida después).
-  contingency       Boolean   @default(false)
-  events            ElectronicDocumentEvent[]
+  contingency        Boolean                   @default(false)
+  events             ElectronicDocumentEvent[]
 
   @@unique([merchantId, idempotencyKey])
   @@unique([merchantId, type, fullNumber])
@@ -1286,46 +1288,46 @@ model CashRegister {
 /// Turno de caja (apertura → cierre con arqueo). Una sesión ABIERTA por caja y por usuario+dispositivo
 /// (índices únicos parciales). Cerrada es inmutable (trigger).
 model CashSession {
-  id                 String    @id @default(uuid()) @db.Uuid
-  merchantId         String    @db.Uuid
-  clientId           String    @db.Uuid
-  registerId         String    @db.Uuid
-  locationId         String    @db.Uuid
-  userId             String    @db.Uuid
-  deviceId           String
-  openingFloat       Int
+  id                   String    @id @default(uuid()) @db.Uuid
+  merchantId           String    @db.Uuid
+  clientId             String    @db.Uuid
+  registerId           String    @db.Uuid
+  locationId           String    @db.Uuid
+  userId               String    @db.Uuid
+  deviceId             String
+  openingFloat         Int
   /// Hora de apertura en el dispositivo.
-  openedAt           DateTime
-  serverOpenedAt     DateTime  @default(now())
-  status             String    @default("OPEN") // OPEN | CLOSED
-  closedAt           DateTime?
-  serverClosedAt     DateTime?
-  closedById         String?   @db.Uuid
+  openedAt             DateTime
+  serverOpenedAt       DateTime  @default(now())
+  status               String    @default("OPEN") // OPEN | CLOSED
+  closedAt             DateTime?
+  serverClosedAt       DateTime?
+  closedById           String?   @db.Uuid
   /// Denominaciones contadas {bills:{"50000":3}, coins:{...}}.
   countedDenominations Json?
   /// Contado por otros medios {CARD: 120000, NEQUI: ...}.
-  countedOther       Json?
-  expectedByMethod   Json?
-  countedByMethod    Json?
-  differenceByMethod Json?
-  cashExpected       Int?
-  cashCounted        Int?
-  cashDifference     Int?
+  countedOther         Json?
+  expectedByMethod     Json?
+  countedByMethod      Json?
+  differenceByMethod   Json?
+  cashExpected         Int?
+  cashCounted          Int?
+  cashDifference       Int?
   /// Ventas/movimientos que fallaron en la sincronización y siguen pendientes (clientId).
-  syncPending        String[]  @default([])
-  closedWithPending  Boolean   @default(false)
-  zReportKey         String?
-  notes              String?
+  syncPending          String[]  @default([])
+  closedWithPending    Boolean   @default(false)
+  zReportKey           String?
+  notes                String?
   /// Motivo de la diferencia de efectivo informado al cerrar (obligatorio sobre el umbral del comercio).
-  closeReason        String?
+  closeReason          String?
   /// Supervisor (dueño/administrador) que aprobó con PIN cerrar con una diferencia sobre el umbral.
-  closeApprovedById  String?   @db.Uuid
+  closeApprovedById    String?   @db.Uuid
   /// Aprobación (PosApproval) consumida por el cierre.
-  closeApprovalId    String?   @db.Uuid
+  closeApprovalId      String?   @db.Uuid
   /// Cierre sin conexión que superó el umbral sin aprobación válida: aceptado, marcado y alertado.
-  closeUnapproved    Boolean   @default(false)
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  closeUnapproved      Boolean   @default(false)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
   @@unique([merchantId, clientId])
   @@index([merchantId, registerId, status])
@@ -1433,22 +1435,22 @@ model PosApproval {
 
 /// Configuración contable del comercio (asistente inicial, comisiones y preferencias por usuario).
 model AccountingSettings {
-  merchantId   String    @id @db.Uuid
-  configured   Boolean   @default(false)
-  framework    String    @default("MICRO") // NIIF_PYMES | MICRO
-  businessType String    @default("RETAIL")
+  merchantId            String    @id @db.Uuid
+  configured            Boolean   @default(false)
+  framework             String    @default("MICRO") // NIIF_PYMES | MICRO
+  businessType          String    @default("RETAIL")
   /// Fecha (inicio del día en Colombia) desde la que se contabiliza automáticamente.
-  startDate    DateTime?
+  startDate             DateTime?
   /// [{method, pct, fixed}] comisión por medio de pago.
-  fees         Json      @default("[]")
+  fees                  Json      @default("[]")
   /// {userId: boolean} preferencia "Modo contador".
-  userPrefs    Json      @default("{}")
+  userPrefs             Json      @default("{}")
   /// Faltantes de caja del POS: EXPENSE (gasto) | EMPLOYEE (cuenta por cobrar al cajero).
-  cashShortageTreatment String @default("EXPENSE")
+  cashShortageTreatment String    @default("EXPENSE")
   /// Versión de cuentas y reglas por defecto aplicada (ACCOUNTING_DEFAULTS_VERSION).
-  defaultsVersion Int @default(1)
-  configuredAt DateTime?
-  updatedAt    DateTime  @updatedAt
+  defaultsVersion       Int       @default(1)
+  configuredAt          DateTime?
+  updatedAt             DateTime  @updatedAt
 }
 
 /// Plan de cuentas (PUC) del comercio. Solo las auxiliares (postable) reciben movimientos.
@@ -1629,4 +1631,342 @@ model AccountingSourceLog {
 
   @@unique([merchantId, sourceType, sourceId, kind])
   @@index([merchantId, status, updatedAt])
+}
+
+// ── Compras (fase 2) ──
+// Compras a proveedores, gastos, cuentas por pagar, pagos y caja menor. Montos ENTEROS en pesos.
+// Ver docs/contabilidad.md (fase 2). Todas con RLS tenant_isolation (migración 20261212110000_purchases).
+
+/// Configuración de compras y retenciones que practica el comercio.
+model PurchaseSettings {
+  merchantId       String   @id @db.Uuid
+  /// Agente de retención en la fuente.
+  withholdingAgent Boolean  @default(false)
+  /// Practica ReteIVA (gran contribuyente o agente designado).
+  reteIvaAgent     Boolean  @default(false)
+  /// Tarifa de ReteICA por mil (0 = no practica).
+  reteIcaPerMil    Decimal  @default(0) @db.Decimal(7, 3)
+  /// El IVA de las compras es descontable (comercio responsable de IVA). Si no, suma al costo/gasto.
+  ivaDeductible    Boolean  @default(true)
+  updatedAt        DateTime @updatedAt
+}
+
+/// Factura de compra (INVOICE) o gasto (EXPENSE). Lo que se debe = payable − paidTotal − creditedTotal.
+model PurchaseInvoice {
+  id                    String                @id @default(uuid()) @db.Uuid
+  merchantId            String                @db.Uuid
+  type                  String                @default("INVOICE") // INVOICE | EXPENSE
+  /// REGISTERED | PENDING_RECEPTION | VOIDED
+  status                String                @default("REGISTERED")
+  thirdPartyId          String                @db.Uuid
+  locationId            String?               @db.Uuid
+  supplierInvoiceNumber String?
+  issueDate             DateTime
+  dueDate               DateTime
+  cufe                  String?
+  /// Factura electrónica recibida (módulo de recepción) de la que salió esta compra.
+  receivedDocumentId    String?               @db.Uuid
+  /// Entrada de inventario de la compra (o la entrada de la fase 1 que se convirtió).
+  stockEntryId          String?               @db.Uuid
+  convertedFromEntry    Boolean               @default(false)
+  expenseCategory       String?
+  notes                 String?
+  subtotal              Int                   @default(0)
+  discountTotal         Int                   @default(0)
+  taxTotal              Int                   @default(0)
+  deductibleIva         Int                   @default(0)
+  nonDeductibleTax      Int                   @default(0)
+  total                 Int                   @default(0)
+  /// [{kind, concept, label, base, rate, amount}] retenciones que el comercio practicó.
+  withholdings          Json                  @default("[]")
+  withholdingTotal      Int                   @default(0)
+  payable               Int                   @default(0)
+  paidTotal             Int                   @default(0)
+  creditedTotal         Int                   @default(0)
+  /// Gasto pagado al registrarlo (no queda por pagar): cuenta 11… o medio de pago de donde salió el dinero.
+  paidAtRegistration    Boolean               @default(false)
+  paidFromAccountId     String?               @db.Uuid
+  paidMethod            String?
+  /// La compra se contabilizó con la mercancía en tránsito (1465) y la recepción la pasa al inventario.
+  inTransitPosted       Boolean               @default(false)
+  receivedAt            DateTime?
+  receivedById          String?               @db.Uuid
+  voidedAt              DateTime?
+  voidReason            String?
+  /// [{key, name, contentType, uploadedAt}] factura PDF/XML y fotos de recibos.
+  attachments           Json                  @default("[]")
+  createdById           String?               @db.Uuid
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  lines                 PurchaseInvoiceLine[]
+
+  @@index([merchantId, thirdPartyId, status])
+  @@index([merchantId, dueDate])
+  @@index([merchantId, issueDate])
+  @@index([merchantId, stockEntryId])
+  @@index([merchantId, receivedDocumentId])
+}
+
+model PurchaseInvoiceLine {
+  id                 String          @id @default(uuid()) @db.Uuid
+  merchantId         String          @db.Uuid
+  invoiceId          String          @db.Uuid
+  lineNo             Int
+  variantId          String?         @db.Uuid
+  description        String
+  expenseCategory    String?
+  accountId          String?         @db.Uuid
+  quantity           Int
+  unitCost           Int
+  discount           Int             @default(0)
+  taxCode            String
+  base               Int
+  tax                Int
+  deductibleIva      Int             @default(0)
+  nonDeductibleTax   Int             @default(0)
+  total              Int
+  withholdingConcept String?
+  supplierCode       String?
+  barcode            String?
+  returnedQty        Int             @default(0)
+  creditedBase       Int             @default(0)
+  invoice            PurchaseInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, invoiceId])
+  @@index([merchantId, variantId])
+}
+
+/// Nota crédito o devolución del proveedor sobre una compra.
+model PurchaseCreditNote {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  merchantId         String                   @db.Uuid
+  invoiceId          String                   @db.Uuid
+  thirdPartyId       String                   @db.Uuid
+  supplierNoteNumber String
+  issueDate          DateTime
+  reason             String
+  cufe               String?
+  returnStock        Boolean                  @default(true)
+  subtotal           Int
+  taxTotal           Int
+  deductibleIva      Int                      @default(0)
+  total              Int
+  withholdings       Json                     @default("[]")
+  withholdingTotal   Int                      @default(0)
+  /// Lo que deja de deberse al proveedor (total − retenciones reversadas).
+  payableReduction   Int
+  createdById        String?                  @db.Uuid
+  createdAt          DateTime                 @default(now())
+  lines              PurchaseCreditNoteLine[]
+
+  @@index([merchantId, invoiceId])
+}
+
+model PurchaseCreditNoteLine {
+  id               String             @id @default(uuid()) @db.Uuid
+  merchantId       String             @db.Uuid
+  noteId           String             @db.Uuid
+  invoiceLineId    String             @db.Uuid
+  quantity         Int                @default(0)
+  base             Int
+  tax              Int
+  deductibleIva    Int                @default(0)
+  nonDeductibleTax Int                @default(0)
+  note             PurchaseCreditNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, noteId])
+}
+
+/// Pago a un proveedor (comprobante de egreso). Puede cubrir varias facturas.
+model SupplierPayment {
+  id            String                      @id @default(uuid()) @db.Uuid
+  merchantId    String                      @db.Uuid
+  thirdPartyId  String                      @db.Uuid
+  date          DateTime
+  amount        Int
+  method        String?
+  fromAccountId String?                     @db.Uuid
+  reference     String?
+  notes         String?
+  status        String                      @default("POSTED") // POSTED | VOIDED
+  voidedAt      DateTime?
+  voidReason    String?
+  createdById   String?                     @db.Uuid
+  createdAt     DateTime                    @default(now())
+  allocations   SupplierPaymentAllocation[]
+
+  @@index([merchantId, thirdPartyId, date])
+}
+
+model SupplierPaymentAllocation {
+  id         String          @id @default(uuid()) @db.Uuid
+  merchantId String          @db.Uuid
+  paymentId  String          @db.Uuid
+  invoiceId  String          @db.Uuid
+  amount     Int
+  payment    SupplierPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, paymentId])
+  @@index([merchantId, invoiceId])
+}
+
+/// Equivalencia: código o código de barras del proveedor → producto del catálogo (la recepción FE la lee).
+model SupplierProductCode {
+  id           String   @id @default(uuid()) @db.Uuid
+  merchantId   String   @db.Uuid
+  thirdPartyId String   @db.Uuid
+  /// Código del proveedor o código de barras (kind).
+  code         String
+  kind         String   @default("SUPPLIER_CODE") // SUPPLIER_CODE | BARCODE
+  variantId    String   @db.Uuid
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([merchantId, thirdPartyId, kind, code])
+  @@index([merchantId, variantId])
+}
+
+/// Caja menor por sede con responsable. `balance` = efectivo que debería haber en el fondo.
+model PettyCashFund {
+  id              String   @id @default(uuid()) @db.Uuid
+  merchantId      String   @db.Uuid
+  locationId      String   @db.Uuid
+  name            String
+  custodianUserId String   @db.Uuid
+  amount          Int
+  balance         Int
+  /// Auxiliar 110510xx del fondo (se asigna al crearlo o al primer asiento).
+  accountCode     String?
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([merchantId, locationId])
+}
+
+/// Movimiento de caja menor: OPENING (constitución), EXPENSE, REIMBURSEMENT (legalización + reembolso), COUNT (arqueo).
+model PettyCashMovement {
+  id              String   @id @default(uuid()) @db.Uuid
+  merchantId      String   @db.Uuid
+  fundId          String   @db.Uuid
+  type            String
+  date            DateTime
+  amount          Int
+  iva             Int      @default(0)
+  category        String?
+  description     String?
+  thirdPartyId    String?  @db.Uuid
+  /// Reembolso que legalizó este gasto.
+  reimbursementId String?  @db.Uuid
+  fromAccountId   String?  @db.Uuid
+  method          String?
+  counted         Int?
+  expected        Int?
+  attachments     Json     @default("[]")
+  userId          String?  @db.Uuid
+  createdAt       DateTime @default(now())
+
+  @@index([merchantId, fundId, type])
+  @@index([merchantId, reimbursementId])
+}
+
+// ── Recepción FE y documento soporte ──
+
+/// Factura electrónica recibida de un proveedor (XML UBL 2.1 o AttachedDocument de la DIAN). Única por comercio + CUFE.
+/// Montos en CENTAVOS (como ElectronicDocument). El archivo original queda en el almacenamiento privado.
+model ReceivedDocument {
+  id                String                  @id @default(uuid()) @db.Uuid
+  merchantId        String                  @db.Uuid
+  cufe              String
+  invoiceTypeCode   String?
+  /// Ambiente del documento (ProfileExecutionID): 1 producción, 2 pruebas.
+  environment       String?
+  prefix            String?
+  number            String
+  issueDate         DateTime                @db.Date
+  issueTime         String?
+  dueDate           DateTime?               @db.Date
+  currency          String                  @default("COP")
+  supplierDocType   String
+  supplierDocNumber String
+  supplierDv        Int?
+  supplierName      String
+  /// Datos del proveedor tal como vienen en el XML (régimen, responsabilidades, correo, dirección).
+  supplier          Json
+  receiver          Json
+  lines             Json
+  taxSubtotals      Json                    @default("[]")
+  withholdings      Json                    @default("[]")
+  lineExtension     BigInt
+  taxExclusive      BigInt                  @default(0)
+  ivaTotal          BigInt                  @default(0)
+  incTotal          BigInt                  @default(0)
+  taxTotal          BigInt                  @default(0)
+  allowanceTotal    BigInt                  @default(0)
+  chargeTotal       BigInt                  @default(0)
+  payable           BigInt
+  withholdingTotal  BigInt                  @default(0)
+  /// INVOICE_XML | ATTACHED_DOCUMENT | ZIP
+  sourceFormat      String
+  fileKey           String
+  fileName          String
+  fileSize          Int
+  fileSha256        String
+  /// RECEIVED | ACKNOWLEDGED | GOODS_RECEIVED | ACCEPTED | CLAIMED
+  status            String                  @default("RECEIVED")
+  thirdPartyId      String?                 @db.Uuid
+  /// Compra (de Compras) que registró esta factura: lo guarda el evento einvoice.received.linked.
+  purchaseInvoiceId String?                 @db.Uuid
+  linkedAt          DateTime?
+  goodsReceivedAt   DateTime?
+  uploadedById      String?                 @db.Uuid
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  events            ReceivedDocumentEvent[]
+
+  @@unique([merchantId, cufe])
+  @@index([merchantId, status, issueDate])
+  @@index([merchantId, supplierDocNumber])
+  @@index([merchantId, purchaseInvoiceId])
+}
+
+/// Evento RADIAN que el comercio envió sobre una factura recibida (030, 032, 033, 031). Solo inserción.
+model ReceivedDocumentEvent {
+  id                 String           @id @default(uuid()) @db.Uuid
+  merchantId         String           @db.Uuid
+  receivedDocumentId String           @db.Uuid
+  code               String
+  reasonCode         String?
+  note               String?
+  number             Int
+  fullNumber         String
+  cude               String
+  /// ACCEPTED (la DIAN registró el evento). Los rechazos no se guardan aquí (quedan en la auditoría).
+  status             String
+  environment        String
+  providerName       String?
+  providerTrackingId String?
+  dianResponse       Json?
+  xmlKey             String?
+  userId             String?          @db.Uuid
+  issuedAt           DateTime
+  createdAt          DateTime         @default(now())
+  document           ReceivedDocument @relation(fields: [receivedDocumentId], references: [id])
+
+  @@unique([merchantId, receivedDocumentId, code])
+  @@unique([merchantId, fullNumber])
+  @@index([merchantId, receivedDocumentId, createdAt])
+}
+
+/// Datos de compras del documento soporte / nota de ajuste (el documento vive en ElectronicDocument).
+model SupportDocumentLink {
+  id                String   @id @default(uuid()) @db.Uuid
+  merchantId        String   @db.Uuid
+  documentId        String   @unique @db.Uuid
+  thirdPartyId      String?  @db.Uuid
+  purchaseInvoiceId String?  @db.Uuid
+  createdAt         DateTime @default(now())
+
+  @@index([merchantId, purchaseInvoiceId])
+  @@index([merchantId, thirdPartyId])
 }

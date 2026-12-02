@@ -14,6 +14,10 @@ export type DomainEvents = {
   'einvoice.status': { merchantId: string; documentId: string; status: string };
   /** Documento de origen que puede requerir contabilización automática (POS, inventario, pagos). */
   'accounting.source': { merchantId: string; sourceType: string; sourceId: string };
+  /** Compras registró una compra a partir de una factura electrónica recibida (lo emite Compras; lo escucha Facturación). */
+  'einvoice.received.linked': { merchantId: string; receivedDocumentId: string; purchaseInvoiceId: string };
+  /** Se emitió un documento soporte para una compra (lo emite Facturación; Compras puede mostrarlo). */
+  'einvoice.support_document.issued': { merchantId: string; supportDocumentId: string; purchaseInvoiceId: string };
 };
 
 const CHANNEL = 'vy:events';

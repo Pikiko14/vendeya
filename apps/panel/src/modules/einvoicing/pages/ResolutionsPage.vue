@@ -31,6 +31,14 @@ const groups = computed(() =>
     .map((t) => ({ type: t, items: store.resolutions.filter((r) => r.documentType === t).sort((a, b) => Number(b.active) - Number(a.active)) }))
     .filter((g) => g.items.length),
 );
+/** Ayuda por tipo: el documento soporte no pide clave técnica y sus notas de ajuste usan numeración interna. */
+const typeHint = computed(() =>
+  form.documentType === 'SUPPORT_DOCUMENT'
+    ? 'Para compras a quien no factura. Prefijo sugerido: DS. No pide clave técnica.'
+    : form.documentType === 'SUPPORT_ADJUSTMENT_NOTE'
+      ? 'Las notas de ajuste al documento soporte usan numeración interna automática (NAS): normalmente no necesitas registrarla.'
+      : undefined,
+);
 const usedWarn = (r: Resolution) => r.usedPct >= NUMBERING_ALERT_USED_PCT;
 const expiryWarn = (r: Resolution) => r.daysToExpire <= RESOLUTION_ALERT_DAYS;
 const remaining = (r: Resolution) => Math.max(0, r.rangeTo - r.nextNumber + 1);
@@ -135,7 +143,7 @@ async function create() {
 
     <Dialog v-model:open="open" title="Registrar resolución de numeración" description="Copia los datos del formulario 1876 de la DIAN." size="lg">
       <form id="res-form" novalidate class="grid gap-4 sm:grid-cols-2" @submit.prevent="create">
-        <FormField label="Tipo de documento" for="r-type"><Select id="r-type" v-model="form.documentType" :options="typeOptions" /></FormField>
+        <FormField label="Tipo de documento" for="r-type" :hint="typeHint"><Select id="r-type" v-model="form.documentType" :options="typeOptions" /></FormField>
         <FormField label="Número de resolución" for="r-num" :error="errors.resolutionNumber" required>
           <Input id="r-num" v-model="form.resolutionNumber" inputmode="numeric" maxlength="20" :invalid="!!errors.resolutionNumber" data-autofocus />
         </FormField>

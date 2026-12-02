@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { DOCUMENT_TYPES, EDOC_STATUS_LABELS, type EDocStatus, type EDocumentType, type TaxSubtotal } from '@vendeya/shared';
+import { DOCUMENT_TYPES, EDOC_STATUS_LABELS, SUPPORT_DOCUMENT_TYPES, type EDocStatus, type EDocumentType, type TaxSubtotal } from '@vendeya/shared';
 import ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
 import { bogotaToday } from './einvoicing-settings.service';
@@ -32,7 +32,8 @@ export class EInvoicingReportsService {
 
   private async docs(f: string, t: string) {
     return this.prisma.db.electronicDocument.findMany({
-      where: { issueDate: { gte: new Date(`${f}T00:00:00-05:00`), lte: new Date(`${t}T23:59:59.999-05:00`) }, status: { not: 'DRAFT' } },
+      // El documento soporte es una COMPRA: no suma en los reportes de facturación (ventas).
+      where: { issueDate: { gte: new Date(`${f}T00:00:00-05:00`), lte: new Date(`${t}T23:59:59.999-05:00`) }, status: { not: 'DRAFT' }, type: { notIn: [...SUPPORT_DOCUMENT_TYPES] } },
       orderBy: { issueDate: 'asc' },
       take: 50_000,
     });

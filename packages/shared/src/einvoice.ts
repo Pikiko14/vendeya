@@ -260,8 +260,16 @@ export const DOCUMENT_TYPES = {
   CREDIT_NOTE: { code: '91', label: 'Nota crédito' },
   DEBIT_NOTE: { code: '92', label: 'Nota débito' },
   POS: { code: '20', label: 'Documento equivalente POS electrónico' },
+  /** Documento soporte en adquisiciones a no obligados a facturar (Resolución DIAN 000167 de 2021). */
+  SUPPORT_DOCUMENT: { code: '05', label: 'Documento soporte' },
+  /** Nota de ajuste al documento soporte. */
+  SUPPORT_ADJUSTMENT_NOTE: { code: '95', label: 'Nota de ajuste al documento soporte' },
 } as const;
 export type EDocumentType = keyof typeof DOCUMENT_TYPES;
+/** Tipos del documento soporte (compras a no obligados): no son ventas ni cuentan en los reportes de facturación. */
+export const SUPPORT_DOCUMENT_TYPES = ['SUPPORT_DOCUMENT', 'SUPPORT_ADJUSTMENT_NOTE'] as const;
+export type SupportDocumentType = (typeof SUPPORT_DOCUMENT_TYPES)[number];
+export const isSupportDocumentType = (t: string): t is SupportDocumentType => (SUPPORT_DOCUMENT_TYPES as readonly string[]).includes(t);
 
 export const EDOC_STATUSES = ['DRAFT', 'QUEUED', 'SENT', 'ACCEPTED', 'REJECTED', 'VOIDED'] as const;
 export type EDocStatus = (typeof EDOC_STATUSES)[number];
@@ -328,7 +336,7 @@ export type FiscalParty = z.infer<typeof fiscalPartySchema>;
 
 export const numberingResolutionSchema = z
   .object({
-    documentType: z.enum(['INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE', 'POS']),
+    documentType: z.enum(['INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE', 'POS', 'SUPPORT_DOCUMENT', 'SUPPORT_ADJUSTMENT_NOTE']),
     resolutionNumber: z.string().trim().regex(/^\d{6,20}$/, 'Número de resolución inválido'),
     prefix: z.string().trim().regex(/^[A-Z0-9]{0,4}$/, 'Prefijo: hasta 4 letras o números en mayúscula'),
     rangeFrom: z.number().int().min(1),

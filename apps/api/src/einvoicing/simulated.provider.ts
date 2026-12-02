@@ -1,4 +1,4 @@
-import { daneCodeSchema } from '@vendeya/shared';
+import { daneCodeSchema, isSupportDocumentType } from '@vendeya/shared';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   DianError,
@@ -8,12 +8,14 @@ import {
   ProviderStatusResult,
   ProviderUnavailableError,
   ProviderWebhookEvent,
+  RadianEventResult,
   SIGNATURE_HEADER,
   TestSetResult,
   TIMESTAMP_HEADER,
   WEBHOOK_WINDOW_MS,
   WebhookVerification,
 } from './einvoicing.port';
+import { buildApplicationResponseXml, computeRadianCude, type RadianEventDocument } from './radian';
 import { buildUblXml, computeDocumentKey, qrString, type UblDocument } from './ubl';
 
 /** Códigos DANE de departamento válidos (2 primeros dígitos del municipio). */
@@ -63,6 +65,9 @@ export function simulatedValidation(doc: UblDocument): DianError[] {
   const errors: DianError[] = [];
   const c = doc.customer;
   if (c.idType === 'NIT' && !c.email) errors.push({ code: 'FAK24', message: 'El adquiriente identificado con NIT no tiene correo electrónico para recibir la factura. Registra el correo de facturación del cliente y reintenta.' });
+  if (isSupportDocumentType(doc.type) && (doc.seller.idNumber === SIM_REJECT_ID || /RECHAZAR/i.test(doc.seller.name))) {
+    errors.push({ code: 'DSAJ43b', message: 'El nombre del vendedor no obligado a facturar no coincide con el documento de identificación registrado.' });
+  }
   if (c.idNumber === SIM_REJECT_ID || /RECHAZAR/i.test(c.name)) errors.push({ code: 'FAJ43b', message: 'El nombre o razón social del adquiriente no coincide con el registrado en el RUT para ese documento.' });
   if (!validDane(c.cityCode)) errors.push({ code: 'FAK46', message: `El código de municipio (DANE) del adquiriente "${c.cityCode}" no es válido.` });
   if (!validDane(doc.seller.cityCode)) errors.push({ code: 'FAJ73', message: `El código de municipio (DANE) del emisor "${doc.seller.cityCode}" no es válido.` });
@@ -78,6 +83,7 @@ export function simulatedValidation(doc: UblDocument): DianError[] {
     if (day < r.validFrom || day > r.validTo) errors.push({ code: 'FAD09e', message: 'La fecha de emisión está fuera de la vigencia de la resolución de numeración.' });
   }
   if ((doc.type === 'CREDIT_NOTE' || doc.type === 'DEBIT_NOTE') && !doc.related) errors.push({ code: 'CBG03', message: 'La nota no referencia una factura electrónica válida.' });
+  if (doc.type === 'SUPPORT_ADJUSTMENT_NOTE' && !doc.related) errors.push({ code: 'NSBG03', message: 'La nota de ajuste no referencia un documento soporte válido.' });
   return errors;
 }
 
@@ -137,6 +143,31 @@ export class SimulatedEInvoicingProvider implements EInvoicingProviderPort {
       accepted: results.filter((r) => r.status === 'ACCEPTED').length,
       rejected: results.filter((r) => r.status === 'REJECTED').length,
       results,
+    };
+  }
+
+  /**
+   * Evento RADIAN simulado: CUDE y XML reales (algoritmo del anexo), aceptación determinística y
+   * respuesta de la DIAN con el formato normalizado. Rechaza solo si el CUFE no tiene forma de SHA-384.
+   */
+  async sendReceptionEvent(ev: RadianEventDocument, ctx: ProviderContext): Promise<RadianEventResult> {
+    if (ev.note?.includes(SIM_OUTAGE)) throw new ProviderUnavailableError('El proveedor tecnológico no responde (simulación de contingencia).');
+    const cude = computeRadianCude(ev, ctx.software);
+    const xml = buildApplicationResponseXml(ev, ctx.software, cude);
+    const errors: DianError[] = /^[a-f0-9]{96}$/i.test(ev.invoice.cufe) ? [] : [{ code: 'AAH07', message: 'El CUFE de la factura referenciada no existe en la DIAN.' }];
+    const ok = errors.length === 0;
+    return {
+      trackingId: `SIM-RAD-${createHmac('sha256', 'radian').update(cude).digest('hex').slice(0, 24)}`,
+      cude,
+      xml,
+      status: ok ? 'ACCEPTED' : 'REJECTED',
+      errors,
+      dianResponse: {
+        statusCode: ok ? '00' : '99',
+        statusDescription: ok ? `Procesado correctamente: evento ${ev.code} registrado en RADIAN (simulado)` : 'Validación contiene errores en campos mandatorios',
+        isValid: ok,
+        respondedAt: new Date().toISOString(),
+      },
     };
   }
 

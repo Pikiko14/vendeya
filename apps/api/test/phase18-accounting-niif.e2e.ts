@@ -1,5 +1,6 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
+import { ACCOUNTING_DEFAULTS_VERSION } from '@vendeya/shared';
 import request from 'supertest';
 import { AccountingPostingService, type SourceRef } from '../src/accounting/accounting-posting.service';
 import { runAsMerchant } from '../src/common/context';
@@ -89,14 +90,14 @@ describe('Fase 18 — Contabilidad NIIF para Pymes', () => {
   it('comercio existente: actualiza una sola vez las reglas por defecto, respetando las que cambió el contador', async () => {
     const rule = (role: string) => prisma.system.accountingRule.findFirstOrThrow({ where: { merchantId: m.merchantId, event: 'INVENTORY_ADJUSTMENT', role, scope: '*|*' } });
     // Recién configurado: ya trae los valores nuevos.
-    expect((await prisma.system.accountingSettings.findUniqueOrThrow({ where: { merchantId: m.merchantId } })).defaultsVersion).toBe(2);
+    expect((await prisma.system.accountingSettings.findUniqueOrThrow({ where: { merchantId: m.merchantId } })).defaultsVersion).toBe(ACCOUNTING_DEFAULTS_VERSION);
     expect((await rule('gain')).accountId).toBe(await accountId('61359501'));
     // Simula un comercio de la versión anterior: sobrante en 42505002 (por defecto viejo) y faltante cambiado por el contador.
     await prisma.system.accountingRule.updateMany({ where: { merchantId: m.merchantId, event: 'INVENTORY_ADJUSTMENT', role: 'gain', scope: '*|*' }, data: { accountId: await accountId('42505002') } });
     await prisma.system.accountingRule.updateMany({ where: { merchantId: m.merchantId, event: 'INVENTORY_ADJUSTMENT', role: 'loss', scope: '*|*' }, data: { accountId: await accountId('51959502') } });
     await prisma.system.accountingSettings.update({ where: { merchantId: m.merchantId }, data: { defaultsVersion: 1 } });
     await runAsMerchant(m.merchantId, () => posting.sweep());
-    expect((await prisma.system.accountingSettings.findUniqueOrThrow({ where: { merchantId: m.merchantId } })).defaultsVersion).toBe(2);
+    expect((await prisma.system.accountingSettings.findUniqueOrThrow({ where: { merchantId: m.merchantId } })).defaultsVersion).toBe(ACCOUNTING_DEFAULTS_VERSION);
     expect((await rule('gain')).accountId).toBe(await accountId('61359501'));
     expect((await rule('loss')).accountId).toBe(await accountId('51959502')); // decisión del contador: se respeta
     expect(await prisma.system.auditLog.count({ where: { merchantId: m.merchantId, action: 'accounting.defaults_upgrade' } })).toBe(1);
