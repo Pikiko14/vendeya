@@ -90,11 +90,12 @@ async function create() {
       </EmptyState>
     </Card>
 
-    <div v-for="g in groups" :key="g.type" class="mb-6">
-      <h2 class="mb-2 text-sm font-semibold text-fg">{{ DOCUMENT_TYPES[g.type].label }}</h2>
-      <ul class="grid gap-3 md:grid-cols-2">
-        <li v-for="r in g.items" :key="r.id">
-          <Card :class="cn(r.active && 'ring-1 ring-primary/40')">
+    <!-- Dos por fila en escritorio: cada tarjeta lleva el tipo de documento arriba. -->
+    <ul v-if="groups.length" class="mb-6 grid gap-4 md:grid-cols-2">
+      <template v-for="g in groups" :key="g.type">
+        <li v-for="r in g.items" :key="r.id" class="flex flex-col">
+          <h2 class="mb-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">{{ DOCUMENT_TYPES[g.type].label }}</h2>
+          <Card :class="cn('flex-1', r.active && 'ring-1 ring-primary/40')">
             <div class="flex flex-wrap items-start gap-2">
               <div class="min-w-0 flex-1">
                 <p class="font-semibold">{{ r.prefix || 'Sin prefijo' }} · {{ r.rangeFrom.toLocaleString('es-CO') }}–{{ r.rangeTo.toLocaleString('es-CO') }}</p>
@@ -129,8 +130,8 @@ async function create() {
             </template>
           </Card>
         </li>
-      </ul>
-    </div>
+      </template>
+    </ul>
 
     <Dialog v-model:open="open" title="Registrar resolución de numeración" description="Copia los datos del formulario 1876 de la DIAN." size="lg">
       <form id="res-form" novalidate class="grid gap-4 sm:grid-cols-2" @submit.prevent="create">
