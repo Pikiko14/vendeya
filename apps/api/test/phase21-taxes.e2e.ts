@@ -131,8 +131,8 @@ describe('Fase 21 — Impuestos', () => {
     await http.post('/api/inventory/entries').set(auth(a.token)).send({ locationId: loc, items: [{ variantId: pIva, quantity: 10, unitCost: 6_000 }] }).expect(201);
     await http.post('/api/accounting/setup').set(auth(a.token)).send({ businessType: 'RETAIL', framework: 'MICRO', startDate: PP.from, banks: [{ name: 'Bancolombia', kind: 'BANK' }] }).expect(200);
     await http.post('/api/accounting/setup').set(auth(b.token)).send({ businessType: 'RETAIL', framework: 'MICRO', startDate: PP.from, banks: [] }).expect(200);
-    // Datos de facturación electrónica (Impuestos los reutiliza: NIT, razón social, dirección).
-    await prisma.system.fiscalProfile.create({ data: { merchantId: a.merchantId, party: { personType: 'JURIDICA', idType: 'NIT', idNumber: NIT, name: 'Comercial Impuestos A SAS', address: 'Calle 10 # 20-30', email: 'conta@impuestos-a.co' }, regime: 'RESPONSABLE_IVA', responsibilities: ['O-23'] } });
+    // Datos de facturación electrónica (formulario anterior → datos fiscales unificados; Impuestos los reutiliza).
+    await http.put('/api/einvoicing/settings').set(auth(a.token)).send({ party: { personType: 'JURIDICA', idType: 'NIT', idNumber: NIT, name: 'Comercial Impuestos A SAS', address: 'Calle 10 # 20-30', email: 'conta@impuestos-a.co', regime: 'RESPONSABLE_IVA', responsibilities: ['O-23'] } }).expect(200);
     await http.put('/api/purchases/settings').set(auth(a.token)).send({ withholdingAgent: true, reteIvaAgent: true }).expect(200);
     s1 = await supplier(a, '900111222', 'Distribuidora Sol SAS', 'facturas@sol.co');
     s2 = await supplier(a, '900333444', 'Mantenimientos Andinos SAS');

@@ -28,7 +28,6 @@ import SimplePage from './pages/SimplePage.vue';
 import TaxesHomePage from './pages/TaxesHomePage.vue';
 import TaxesLayout from './TaxesLayout.vue';
 import { taxesModule } from './routes';
-import { useTaxesStore } from './store';
 
 const PRO: PlanFeature[] = ['eInvoicing', 'pos', 'accounting'];
 
@@ -60,6 +59,9 @@ async function makeRouter(path = '/impuestos') {
       { path: '/compras/notas-credito/:id', name: 'purchase-credit-note', component: stub },
       { path: '/compras/caja-menor', name: 'purchases-petty-cash', component: stub },
       { path: '/compras/configuracion', name: 'purchases-settings', component: stub },
+      { path: '/configuracion/fiscal', name: 'settings-fiscal', component: stub },
+      { path: '/configuracion/sedes', name: 'settings-locations', component: stub },
+      { path: '/configuracion/sedes/:id', name: 'settings-location', component: stub },
       ...taxesModule.routes,
     ],
   });
@@ -81,11 +83,6 @@ function getRoutes(map: Record<string, unknown>) {
 
 const $ = (sel: string) => document.body.querySelector<HTMLElement>(sel);
 /** Elige la opción de un <Select> (por su texto). */
-function pick(sel: string, text: string) {
-  const el = $(sel) as HTMLSelectElement;
-  el.selectedIndex = [...el.options].findIndex((o) => o.textContent?.includes(text));
-  el.dispatchEvent(new Event('change'));
-}
 function typeIn(sel: string, value: string) {
   const el = $(sel) as HTMLInputElement;
   el.value = value;
@@ -418,31 +415,27 @@ describe('parte B: rutas y enlaces del API', () => {
 // ───────────────────────── Perfil parte B y establecimientos ─────────────────────────
 
 describe('perfil parte B: régimen, impuesto al consumo, bolsas', () => {
-  it('SIMPLE exige el grupo, explica lo que no se presenta y envía el cuerpo del API', async () => {
+  it('régimen, consumo y bolsas en solo lectura con enlace a Datos fiscales; aquí solo se guardan los ingresos del año anterior', async () => {
     login('ACCOUNTANT');
-    getRoutes({ '/taxes/profile/b': PB });
-    vi.mocked(http.put).mockResolvedValue({ ...PB_SIMPLE, simpleGroup: '1' } as never);
+    getRoutes({ '/taxes/profile/b': PB_SIMPLE });
+    vi.mocked(http.put).mockResolvedValue({ ...PB_SIMPLE, prevYearIncome: { year: 2025, amount: 150_000_000, complete: true, source: 'ACCOUNTANT' } } as never);
     const router = await makeRouter('/impuestos/configuracion');
     const w = mount(TaxProfileBCard, { attachTo: document.body, global: { plugins: [router] } });
     await flushPromises();
     expect(w.get('[data-testid="inc-suggestion"]').text()).toContain('3.500 UVT');
     expect(w.get('[data-testid="bag-rate"]').text()).toContain('$73');
-    expect(w.find('[data-testid="unverified"]').exists()).toBe(false);
-
-    await w.get('[data-testid="regime-SIMPLE"]').setValue(true);
+    expect(w.get('[data-testid="profile-b-summary"]').text()).toContain('Régimen SIMPLE · grupo 3');
     expect(w.get('[data-testid="simple-hidden"]').text()).toContain('formulario 350');
-    await w.get('#tax-profile-b-form').trigger('submit');
-    await flushPromises();
-    expect(w.text()).toContain('Elige la actividad del SIMPLE');
-    expect(http.put).not.toHaveBeenCalled();
+    // Régimen, grupo, INC y bolsas ya no se editan aquí.
+    expect(w.find('[data-testid="regime-SIMPLE"]').exists()).toBe(false);
+    expect(w.find('[data-testid="simple-group"]').exists()).toBe(false);
+    expect(w.find('[data-testid="inc-responsible"]').exists()).toBe(false);
+    expect(w.get('[data-testid="profile-b-edit"]').attributes('href')).toBe('/configuracion/fiscal?campo=taxRegime');
 
-    pick('[data-testid="simple-group"]', 'Grupo 1');
-    pick('[data-testid="inc-responsible"]', 'No soy responsable');
-    await flushPromises();
+    await w.get('[data-testid="prev-income"]').setValue('150000000');
     await w.get('#tax-profile-b-form').trigger('submit');
     await flushPromises();
-    expect(http.put).toHaveBeenCalledWith('/taxes/profile/b', { taxRegime: 'SIMPLE', simpleGroup: '1', incResponsible: false, incFranchise: false, plasticBagsEnabled: true });
-    expect(useTaxesStore().isSimple).toBe(true);
+    expect(http.put).toHaveBeenCalledWith('/taxes/profile/b', { prevYearIncome: { year: 2025, amount: 150_000_000 } });
     w.unmount();
   });
 
@@ -454,7 +447,8 @@ describe('perfil parte B: régimen, impuesto al consumo, bolsas', () => {
     await flushPromises();
     expect(w.get('[data-testid="bag-rate"]').text()).toContain('Por validar con tu contador');
     expect(w.find('[data-testid="profile-b-save"]').exists()).toBe(false);
-    expect(w.get('[data-testid="regime-SIMPLE"]').attributes('disabled')).toBeDefined();
+    expect(w.get('[data-testid="prev-income"]').attributes('disabled')).toBeDefined();
+    expect(w.get('[data-testid="profile-b-edit"]').text()).toContain('Ver en Datos fiscales');
   });
 
   it('arma el cuerpo con los ingresos del año anterior que escribe el contador', () => {
@@ -476,7 +470,7 @@ describe('establecimientos (sede → ciudad, actividad, régimen de ICA)', () =>
     const router = await makeRouter('/impuestos/configuracion');
     const w = mount(EstablishmentsCard, { attachTo: document.body, global: { plugins: [router] } });
     await flushPromises();
-    expect(w.get('[data-testid="est-attribution"]').text()).toContain('va al establecimiento principal');
+    expect(w.get('[data-testid="est-attribution"]').text()).toContain('va a la sede principal');
     const bog = w.get('[data-testid="est-e1"]').text();
     expect(bog).toContain('Principal');
     expect(bog).toContain('11,04 por mil');
@@ -485,54 +479,28 @@ describe('establecimientos (sede → ciudad, actividad, régimen de ICA)', () =>
     expect(w.get('[data-testid="est-e2"]').text()).toContain('Ciudad por validar con tu contador');
     expect(w.get('[data-testid="est-e2"]').text()).toContain('Confirmado por tu contador');
     expect(w.get('[data-testid="est-e3"]').text()).toContain('Sin investigar: datos por cargar');
-    expect(w.get('[data-testid="est-unassigned"]').text()).toContain('Sede Norte');
+    const unassigned = w.get('[data-testid="est-unassigned"]');
+    expect(unassigned.text()).toContain('Sede Norte');
+    expect(unassigned.get('a').attributes('href')).toBe('/configuracion/sedes/99999999-9999-4999-8999-999999999999?tab=fiscal&campo=cityCode');
     w.unmount();
   });
 
-  it('crea un establecimiento con la actividad de la lista de la ciudad y el régimen confirmado', async () => {
+  it('cada sede se edita en Configuración › Sedes (sin crear ni editar establecimientos aquí)', async () => {
     login('ADMIN');
-    getRoutes({
-      '/taxes/establishments': EST,
-      '/taxes/cities/05001': { cityCode: '05001', name: 'Medellín', researched: true, verified: true, ica: { activities: [{ code: '4711', label: 'Comercio al por menor en supermercados', perMil: 8, verified: true }] } },
-    });
-    vi.mocked(http.post).mockResolvedValue({ ...EST.establishments[0], id: 'e9' } as never);
+    const withUrl = { ...EST, establishments: EST.establishments.map((e, i) => (i === 1 ? { ...e, editUrl: `/configuracion/sedes/${e.locationId ?? e.id}?campo=ciiu`, rateOverride: 9.5 } : e)) };
+    getRoutes({ '/taxes/establishments': withUrl });
     const router = await makeRouter('/impuestos/configuracion');
     const w = mount(EstablishmentsCard, { attachTo: document.body, global: { plugins: [router] } });
     await flushPromises();
-    await w.get('[data-testid="est-new"]').trigger('click');
-    await flushPromises();
-    typeIn('[data-testid="est-name"]', 'Tienda Laureles');
-    const city = $('[data-testid="est-city"]') as HTMLSelectElement;
-    city.selectedIndex = [...city.options].findIndex((o) => o.textContent?.includes('Medellín'));
-    city.dispatchEvent(new Event('change'));
-    await flushPromises();
-    typeIn('[data-testid="est-ciiu"]', '4711 — Comercio al por menor en supermercados');
-    await flushPromises();
-    expect($('[data-testid="est-rate"]')?.textContent).toContain('8 por mil');
-    ($('[data-testid="est-confirm"] input') as HTMLInputElement).click();
-    await flushPromises();
-    const regime = $('[data-testid="est-regime"]') as HTMLSelectElement;
-    regime.selectedIndex = [...regime.options].findIndex((o) => o.textContent?.includes('Régimen simplificado'));
-    regime.dispatchEvent(new Event('change'));
-    const per = $('[data-testid="est-periodicity"]') as HTMLSelectElement;
-    per.selectedIndex = [...per.options].findIndex((o) => o.textContent?.includes('Una vez al año'));
-    per.dispatchEvent(new Event('change'));
-    await flushPromises();
-    ($('[data-testid="establishment-form"]') as HTMLFormElement).dispatchEvent(new Event('submit'));
-    await flushPromises();
-    expect(http.post).toHaveBeenCalledWith('/taxes/establishments', {
-      locationId: null,
-      name: 'Tienda Laureles',
-      cityCode: '05001',
-      ciiu: '4711',
-      activityLabel: 'Comercio al por menor en supermercados',
-      icaGroup: null,
-      isMain: false,
-      hasAvisos: false,
-      bomberil: null,
-      icaRegime: 'SIMPLIFICADO',
-      icaPeriodicity: 'ANUAL',
-    });
+    expect(w.find('[data-testid="est-new"]').exists()).toBe(false);
+    expect(w.find('[data-testid="est-sync"]').exists()).toBe(false);
+    expect(w.get('[data-testid="est-e1"] [data-testid="est-edit"]').attributes('href')).toBe('/configuracion/sedes/l1?tab=fiscal&campo=ciiu');
+    const e2 = w.get('[data-testid="est-e2"]');
+    expect(e2.get('[data-testid="est-edit"]').attributes('href')).toContain('campo=ciiu');
+    expect(e2.text()).toContain('9,5 por mil');
+    expect(e2.text()).toContain('Tarifa propia');
+    expect(w.get('[data-testid="est-edit-locations"]').attributes('href')).toBe('/configuracion/sedes');
+    expect(http.post).not.toHaveBeenCalled();
     w.unmount();
   });
 
@@ -777,5 +745,14 @@ describe('inicio y calendario con las obligaciones de la parte B', () => {
     expect(w.get('[data-testid="cal-ICA-11001-2026-B6"]').text()).toContain('Por validar');
     expect(w.get('[data-testid="cal-ICA-76001-2026"]').text()).toContain('carga las fechas');
     expect(w.get('[data-testid="cal-INC-2026-B6"]').text()).toContain('Impuesto al consumo');
+  });
+});
+
+describe('ICA anual: año por defecto respeta la fecha de inicio en VendeYa', () => {
+  it('abre el año anterior, salvo que sea anterior a la fecha de inicio', async () => {
+    const { defaultIcaPeriod } = await import('./api-b');
+    expect(defaultIcaPeriod('ANUAL', '2026-12-02')).toBe('2025');
+    expect(defaultIcaPeriod('ANUAL', '2026-12-02', '2025-03-01')).toBe('2025');
+    expect(defaultIcaPeriod('ANUAL', '2026-12-02', '2026-11-01')).toBe('2026');
   });
 });

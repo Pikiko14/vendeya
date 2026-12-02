@@ -9,6 +9,7 @@ import {
   RADIAN_EVENT_CODES,
   RADIAN_EVENTS,
   thirdPartyDocFromIdType,
+  type FiscalMissingItem,
   type ExpenseCategory,
   type PaymentMethodOut,
   type PaymentStatus,
@@ -93,6 +94,8 @@ export interface PurchaseSettings {
   reteIcaMinServicesUvt?: number;
   ivaDeductible: boolean;
   accountingConfigured: boolean;
+  /** Datos fiscales que faltan (se completan en Configuración › Datos fiscales). */
+  fiscalMissing?: FiscalMissingItem[];
   expenseCategories: {
     category: ExpenseCategory;
     label: string;

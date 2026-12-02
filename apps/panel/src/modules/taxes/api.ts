@@ -8,6 +8,7 @@ import {
   taxPeriodFor,
   taxPeriodsOfYear,
   type DeclarationStatus,
+  type FiscalMissingItem,
   type PeriodFrequency,
   type IvaPeriodicity,
   type PaymentMethodOut,
@@ -19,6 +20,7 @@ import type { RouteLocationRaw } from 'vue-router';
 import { http } from '@/lib/api';
 import { downloadFile, openFile, uploadFile } from '@/lib/download';
 import { toApiError } from '@/lib/errors';
+import { fiscalRoute } from '@/modules/fiscal/api';
 
 /**
  * Impuestos (contabilidad fase 3, parte A — planes Pro y Distribuidor). Contrato: `/api/taxes` (pesos enteros,
@@ -157,6 +159,8 @@ export interface TaxHome {
   upcoming: Obligation[];
   declarations: DeclarationSummary[];
   alerts: TaxAlert[];
+  /** Datos fiscales que faltan para calcular (se completan en Configuración › Datos fiscales o en cada sede). */
+  fiscalMissing?: FiscalMissingItem[];
 }
 
 export interface PeriodicitySuggestion {
@@ -896,6 +900,8 @@ export function taxLink(link: string | null | undefined): RouteLocationRaw | nul
   if ((id = m(/^\/compras\/notas-credito\/([\w-]+)$/))) return { name: 'purchase-credit-note', params: { id } };
   if (path === '/compras/caja-menor') return { name: 'purchases-petty-cash' };
   if (path === '/compras/configuracion') return { name: 'purchases-settings' };
+  // Datos fiscales unificados (negocio y cada sede).
+  if (path.startsWith('/configuracion/')) return fiscalRoute(link);
   if (path === '/contabilidad/pendientes') return { name: 'accounting-pending' };
   if (path === '/impuestos' || path === '/impuestos/') return { name: 'taxes' };
   if (path === '/impuestos/configuracion') return { name: 'taxes-profile' };

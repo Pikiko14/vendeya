@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   computeInvoice,
+  FISCAL_PANEL_ROUTES,
   fillForm,
   formatCOP,
   incResponsibility,
@@ -22,6 +23,7 @@ import {
 import { bogotaDay, distribute } from '../accounting/accounting.util';
 import { AuditService } from '../audit/audit.service';
 import { requireMerchantId } from '../common/context';
+import { FiscalProfileService } from '../fiscal/fiscal-profile.service';
 import { PdfService } from '../orders/pdf.service';
 import { PrismaService, type Tx } from '../prisma/prisma.service';
 import { formHtml, formLines, renderPdf } from './taxes-docs';
@@ -67,6 +69,7 @@ export class TaxIncService {
     private readonly ledger: TaxLedgerService,
     private readonly audit: AuditService,
     private readonly pdf: PdfService,
+    private readonly fiscal: FiscalProfileService,
   ) {}
 
   private read<T>(fn: (tx: Tx) => Promise<T>) {
@@ -82,62 +85,79 @@ export class TaxIncService {
     return { amount: g.amount, complete: g.complete, source: 'ACCOUNTING' as const };
   }
 
-  /** Perfil de la parte B con las sugerencias (INC y exoneración de anticipos del SIMPLE). */
+  /**
+   * Perfil de la parte B con las sugerencias (INC y exoneración de anticipos del SIMPLE). Régimen, grupo SIMPLE,
+   * impuesto al consumo y bolsas salen de los datos fiscales unificados; los ingresos escritos por el contador siguen
+   * en TaxProfile.
+   */
   async profileB(yearParam?: number) {
     const year = yearParam ?? Number(bogotaDay(new Date()).slice(0, 4));
-    const [tp, p, nat, natPrev, uvtPrev, prev, ests, incProducts] = await Promise.all([
-      this.prisma.db.taxProfile.findFirst(),
+    const [b, p, nat, natPrev, uvtPrev, prev, ests, incProducts] = await Promise.all([
+      this.fiscal.business(),
       this.profile.resolved(),
       this.params.national(year),
       this.params.national(year - 1),
       this.params.uvt(year - 1),
       this.yearIncome(year - 1),
-      this.prisma.db.taxEstablishment.count({ where: { active: true } }),
+      this.fiscal.establishmentRows(),
       this.prisma.db.product.count({ where: { taxCode: 'INC_8', deletedAt: null } as never }),
     ]);
     const thresholdUvt = nat?.inc.nonResponsibleUvt ?? natPrev?.inc.nonResponsibleUvt ?? 3500;
-    const inc = incResponsibility({ personType: p.personType, prevYearIncome: prev.complete ? prev.amount : null, uvtPrevYear: uvtPrev, thresholdUvt, establishments: Math.max(1, ests), franchise: tp?.incFranchise ?? false });
-    const sellsInc = incProducts > 0;
-    const incResponsible = tp?.incResponsible ?? (sellsInc && inc.responsible);
-    const taxRegime = (tp?.taxRegime as 'ORDINARIO' | 'SIMPLE' | null) ?? 'ORDINARIO';
+    // Establecimientos para el INC: las sedes que venden comidas y bebidas (o todas las que declaran ICA).
+    const incLocations = ests.filter((e) => e.sellsWithInc).length;
+    const inc = incResponsibility({ personType: p.personType, prevYearIncome: prev.complete ? prev.amount : null, uvtPrevYear: uvtPrev, thresholdUvt, establishments: Math.max(1, incLocations || ests.length), franchise: b.incFranchise });
+    const sellsInc = incProducts > 0 || incLocations > 0;
+    const incResponsible = b.incResponsible ?? (sellsInc && inc.responsible);
+    const taxRegime = b.effectiveTaxRegime;
     const exemptUvt = nat?.simple.exemptAnticipoUvt ?? 3500;
     const exempt = simpleAnticipoExempt({ personType: p.personType, prevYearIncome: prev.complete ? prev.amount : null, uvtPrevYear: uvtPrev, exemptUpToUvt: exemptUvt });
     const notices: string[] = [];
     if (taxRegime === 'SIMPLE') {
       notices.push(TAX_B_MESSAGES.SIMPLE_NO_ICA, TAX_B_MESSAGES.SIMPLE_NO_RETENTION);
       if (p.responsableIva) notices.push(TAX_B_MESSAGES.SIMPLE_IVA_ANNUAL);
-      if (!tp?.simpleGroup) notices.push(TAX_B_MESSAGES.SIMPLE_GROUP_REQUIRED);
+      if (!b.simpleGroup) notices.push(TAX_B_MESSAGES.SIMPLE_GROUP_REQUIRED);
       if (exempt) notices.push(TAX_B_MESSAGES.SIMPLE_EXEMPT);
       if (incResponsible) notices.push('En el SIMPLE el impuesto al consumo se paga con el anticipo bimestral (se suma el 8 %) y la declaración anual del SIMPLE, no en el formulario 310.');
     }
-    if (tp?.incFranchise) notices.push(TAX_B_MESSAGES.INC_FRANCHISE);
+    if (b.incFranchise) notices.push(TAX_B_MESSAGES.INC_FRANCHISE);
     return {
       year,
       taxRegime,
-      simpleGroup: (tp?.simpleGroup as SimpleGroup | null) ?? null,
-      simpleGroupLabel: tp?.simpleGroup ? SIMPLE_GROUPS[tp.simpleGroup as SimpleGroup]?.label ?? null : null,
+      simpleGroup: (b.simpleGroup as SimpleGroup | null) ?? null,
+      simpleGroupLabel: b.simpleGroup ? SIMPLE_GROUPS[b.simpleGroup as SimpleGroup]?.label ?? null : null,
       incResponsible,
-      incResponsibleConfirmed: tp?.incResponsible !== null && tp?.incResponsible !== undefined,
-      incFranchise: tp?.incFranchise ?? false,
-      plasticBagsEnabled: tp?.plasticBagsEnabled ?? false,
+      incResponsibleConfirmed: b.incResponsible !== null,
+      incFranchise: b.incFranchise,
+      plasticBagsEnabled: b.plasticBagsEnabled,
       sellsIncProducts: sellsInc,
+      incLocations,
       prevYearIncome: { year: year - 1, ...prev },
       incSuggestion: { ...inc, thresholdUvt },
       simple: { exemptFromAnticipos: exempt, exemptUpToUvt: exemptUvt, thresholdPesos: uvtPrev ? Math.round(exemptUvt * uvtPrev) : null, groups: SIMPLE_GROUPS },
       bagRate: nat ? { year, rate: nat.plasticBag.rate, verified: nat.plasticBag.verified, source: nat.plasticBag.source } : { year, rate: null, verified: false, source: TAX_B_MESSAGES.BAG_RATE_MISSING },
       notices,
+      /** Régimen, SIMPLE, impuesto al consumo y bolsas se editan en Configuración → Datos fiscales. */
+      fiscalEditUrl: FISCAL_PANEL_ROUTES.business,
     };
   }
 
+  /**
+   * Formulario anterior de la parte B (compatibilidad por una versión): régimen, grupo SIMPLE, INC y bolsas van a
+   * los datos fiscales unificados; los ingresos del año anterior escritos por el contador quedan en Impuestos.
+   */
   async updateProfileB(body: unknown) {
     const dto = taxProfileBSchema.parse(body);
-    const before = await this.prisma.db.taxProfile.findFirst();
     const { prevYearIncome, ...rest } = dto;
-    const data: Record<string, unknown> = { ...rest };
-    if (prevYearIncome) data.prevYearIncome = { ...((before?.prevYearIncome ?? {}) as Record<string, number>), [String(prevYearIncome.year)]: prevYearIncome.amount };
-    if (dto.taxRegime === 'ORDINARIO' && dto.simpleGroup === undefined) data.simpleGroup = null;
-    await this.prisma.db.taxProfile.upsert({ where: { merchantId: requireMerchantId() }, create: data as never, update: data as never });
-    await this.audit.log('taxes.profile_b', 'TaxProfile', requireMerchantId(), before ? { taxRegime: before.taxRegime, simpleGroup: before.simpleGroup, incResponsible: before.incResponsible, incFranchise: before.incFranchise, plasticBagsEnabled: before.plasticBagsEnabled } : null, dto);
+    const fiscal: Record<string, unknown> = { ...rest };
+    if (dto.taxRegime === 'ORDINARIO' && dto.simpleGroup === undefined) fiscal.simpleGroup = null;
+    const before = await this.prisma.db.taxProfile.findFirst({ select: { prevYearIncome: true } });
+    if (Object.keys(fiscal).length) await this.fiscal.patchBusiness(fiscal, 'TAXES');
+    if (prevYearIncome) {
+      const data = { prevYearIncome: { ...((before?.prevYearIncome ?? {}) as Record<string, number>), [String(prevYearIncome.year)]: prevYearIncome.amount } };
+      await this.prisma.db.taxProfile.upsert({ where: { merchantId: requireMerchantId() }, create: data as never, update: data as never });
+    }
+    // Rastro del formulario de Impuestos (el cambio de cada dato fiscal queda además en fiscal.business_update).
+    await this.audit.log('taxes.profile_b', 'TaxProfile', requireMerchantId(), before ? { prevYearIncome: before.prevYearIncome } : null, dto);
     return this.profileB();
   }
 

@@ -14,6 +14,7 @@ import { PosModule } from './pos/pos.module';
 import { AccountingModule } from './accounting/accounting.module';
 import { PurchasesModule } from './purchases/purchases.module';
 import { TaxesModule } from './taxes/taxes.module';
+import { FiscalModule } from './fiscal/fiscal.module';
 
 /** Módulos de negocio que se agregan por fases. */
-export const FEATURE_MODULES: any[] = [EventsModule, QueuesModule, StorageModule, ProductsModule, InventoryModule, StoreModule, OrdersModule, AiModule, AssistantModule, ChatModule, Phase8Module, EInvoicingModule, PosModule, AccountingModule, PurchasesModule, TaxesModule];
+export const FEATURE_MODULES: any[] = [EventsModule, QueuesModule, StorageModule, ProductsModule, InventoryModule, StoreModule, OrdersModule, AiModule, AssistantModule, ChatModule, Phase8Module, FiscalModule, EInvoicingModule, PosModule, AccountingModule, PurchasesModule, TaxesModule];

@@ -97,7 +97,7 @@ async function download() {
         El impuesto al consumo de comidas y bebidas se suma a tu anticipo del SIMPLE (formulario 2593), no va en este formulario. Las bolsas plásticas sí se declaran aquí.
       </Alert>
       <Alert v-if="!data.responsible && !data.plasticBagsEnabled" variant="info" title="No tienes impuesto al consumo" data-testid="inc-not-responsible">
-        {{ TAX_B_MESSAGES.NOT_INC_RESPONSIBLE }} Si esto cambió, actualízalo en <RouterLink :to="{ name: 'taxes-profile' }" class="font-medium text-primary hover:underline">tus datos tributarios</RouterLink>.
+        {{ TAX_B_MESSAGES.NOT_INC_RESPONSIBLE }} Si esto cambió, actualízalo en <RouterLink :to="{ name: 'settings-fiscal', query: { campo: 'incResponsible' } }" class="font-medium text-primary hover:underline">tus datos fiscales</RouterLink>.
       </Alert>
 
       <Card data-testid="inc-thresholds">

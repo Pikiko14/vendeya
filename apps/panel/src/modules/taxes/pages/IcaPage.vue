@@ -22,6 +22,7 @@ import PeriodPicker from '../components/PeriodPicker.vue';
 import StatusBadge from '../components/StatusBadge.vue';
 import TaxDisclaimer from '../components/TaxDisclaimer.vue';
 import UnverifiedBadge from '../components/UnverifiedBadge.vue';
+import { useAccountingStore } from '@/modules/accounting/store';
 import { useTaxesStore } from '../store';
 
 /**
@@ -49,7 +50,7 @@ const cityModel = computed({
   get: () => cityCode.value,
   set: (c: string) => {
     const per = cities.value.find((x) => x.code === c)?.periodicity;
-    void router.push({ name: 'taxes-ica', params: { cityCode: c, period: defaultIcaPeriod(per) } });
+    void router.push({ name: 'taxes-ica', params: { cityCode: c, period: defaultIcaPeriod(per, undefined, accounting.settings?.startDate) } });
   },
 });
 const period = computed({
@@ -68,8 +69,11 @@ async function loadEstablishments() {
   }
 }
 
+const accounting = useAccountingStore();
+
 async function load() {
   loading.value = true;
+  await accounting.ensure().catch(() => undefined);
   error.value = null;
   void store.ensureProfileB();
   await loadEstablishments();
@@ -79,7 +83,7 @@ async function load() {
   }
   if (!cityCode.value || !periodParam.value) {
     const c = city.value ?? cities.value[0]!;
-    return void router.replace({ name: 'taxes-ica', params: { cityCode: c.code, period: periodParam.value || defaultIcaPeriod(c.periodicity) } });
+    return void router.replace({ name: 'taxes-ica', params: { cityCode: c.code, period: periodParam.value || defaultIcaPeriod(c.periodicity, undefined, accounting.settings?.startDate) } });
   }
   try {
     data.value = await taxesBApi.ica(cityCode.value, periodParam.value);
@@ -148,7 +152,7 @@ async function download() {
       :description="estError ?? 'Para calcular el ICA necesitamos saber en qué ciudad está cada sede y cuál es su actividad (CIIU).'"
       data-testid="ica-no-establishments"
     >
-      <Button :to="{ name: 'taxes-profile' }">Ir a la configuración</Button>
+      <Button :to="{ name: 'settings-locations' }">Completar mis sedes</Button>
     </EmptyState>
     <EmptyState v-else-if="error" :icon="AlertTriangle" title="No pudimos mostrar el ICA" :description="error"><Button @click="load">Reintentar</Button></EmptyState>
     <div v-else-if="data" class="space-y-5">
@@ -165,7 +169,7 @@ async function download() {
       <Alert v-if="data.attribution.unassignedIncome || data.attribution.notAttributed" variant="warning" title="Ingresos sin sede" data-testid="ica-unassigned">
         <template v-if="data.attribution.unassignedIncome">{{ formatCOP(data.attribution.unassignedIncome) }} de ingresos sin sede (o de sedes sin establecimiento) se sumaron al establecimiento principal. </template>
         <template v-if="data.attribution.notAttributed">{{ formatCOP(data.attribution.notAttributed) }} no se pudieron asignar a ninguna ciudad. </template>
-        <RouterLink :to="{ name: 'taxes-profile' }" class="font-medium text-primary hover:underline">Revisa tus establecimientos</RouterLink>
+        <RouterLink :to="{ name: 'settings-locations' }" class="font-medium text-primary hover:underline">Revisa los datos fiscales de tus sedes</RouterLink>
       </Alert>
 
       <div class="grid gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">

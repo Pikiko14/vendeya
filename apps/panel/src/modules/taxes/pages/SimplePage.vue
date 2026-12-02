@@ -101,8 +101,8 @@ async function download() {
     </PageHeader>
 
     <div v-if="loading && !profileReady" class="space-y-3"><Skeleton class="h-14" /><Skeleton class="h-48" /></div>
-    <EmptyState v-else-if="!store.isSimple" :icon="Wallet" title="Tu negocio no está en el Régimen SIMPLE" description="Si te inscribiste en el SIMPLE, cámbialo en tus datos tributarios para ver tus anticipos y tu declaración anual." data-testid="simple-not-simple">
-      <Button :to="{ name: 'taxes-profile' }">Ir a la configuración</Button>
+    <EmptyState v-else-if="!store.isSimple" :icon="Wallet" title="Tu negocio no está en el Régimen SIMPLE" description="Si te inscribiste en el SIMPLE, cámbialo en tus datos fiscales para ver tus anticipos y tu declaración anual." data-testid="simple-not-simple">
+      <Button :to="{ name: 'settings-fiscal', query: { campo: 'taxRegime' } }">Ir a Datos fiscales</Button>
     </EmptyState>
     <template v-else>
       <Tabs v-model="kind" :tabs="[{ value: 'anticipo', label: store.term('Anticipo bimestral', 'Anticipo · 2593') }, { value: 'annual', label: store.term('Declaración del año', 'Declaración anual · 260') }]" label="Tipo de declaración" class="mb-4" />
@@ -111,7 +111,7 @@ async function download() {
       <div v-else-if="data" class="space-y-5">
         <TaxDisclaimer :text="data.disclaimer" />
         <Alert v-if="!data.group" variant="warning" title="Falta tu grupo del SIMPLE">
-          Indica tu actividad en <RouterLink :to="{ name: 'taxes-profile' }" class="font-medium text-primary hover:underline">tus datos tributarios</RouterLink> para calcular la tarifa.
+          Indica tu actividad en <RouterLink :to="{ name: 'settings-fiscal', query: { campo: 'simpleGroup' } }" class="font-medium text-primary hover:underline">tus datos fiscales</RouterLink> para calcular la tarifa.
         </Alert>
         <Alert v-if="anticipo?.exempt" variant="success" title="No pagas anticipos" data-testid="simple-exempt">Como persona natural con ingresos del año anterior de hasta 3.500 UVT solo presentas la declaración anual.</Alert>
         <Alert v-if="data.estimated" variant="info" title="Valor estimado">{{ data.estimatedNote || 'El periodo aún no termina: el valor puede cambiar.' }}</Alert>

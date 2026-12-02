@@ -16,6 +16,7 @@ import { notifyError } from '@/lib/notify';
 import { toast } from '@/stores/toast';
 import { posApi, type PosSettings } from '../api';
 import SupervisorPinForm from '../components/SupervisorPinForm.vue';
+import FiscalMissingNotices from '@/modules/fiscal/components/FiscalMissingNotices.vue';
 
 const state = ref<'loading' | 'ready' | 'unavailable'>('loading');
 const form = reactive({ discountSupervisorPct: POS_DISCOUNT_SUPERVISOR_PCT as number | null, defaultDocument: 'POS' as PosSettings['defaultDocument'], receiptFooter: '', allowOversell: false, cashDiffSupervisorThreshold: POS_CASH_DIFF_SUPERVISOR_THRESHOLD as number | null });
@@ -76,6 +77,8 @@ async function save() {
 <template>
   <div class="space-y-6">
     <PageHeader title="Configuración del POS" description="Tu PIN de supervisor y las reglas de la caja." />
+    <!-- Datos del emisor que salen en el recibo (razón social, NIT, dirección, régimen) y bolsas: Datos fiscales. -->
+    <FiscalMissingNotices module="pos" />
 
     <Card title="Mi PIN de supervisor" description="Lo pide la caja para autorizar descuentos por encima del límite, anular ventas y cerrar caja con una diferencia grande. Es personal: cada propietario o administrador define el suyo.">
       <div class="mt-4"><SupervisorPinForm /></div>

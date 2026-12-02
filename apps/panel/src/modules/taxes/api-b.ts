@@ -103,6 +103,10 @@ export interface Establishment {
   confirmedAt: string | null;
   suggestion: RegimeSuggestion;
   effective: { regime: IcaRegimeKey; periodicity: IcaPeriodicity; files: boolean };
+  /** Datos fiscales unificados: tarifa propia de la sede (por mil), si vende con impuesto al consumo y dónde se edita. */
+  rateOverride?: { perMil: number; source: string | null } | number | null;
+  sellsWithInc?: boolean;
+  editUrl?: string | null;
 }
 
 export interface Municipality {
@@ -377,8 +381,11 @@ export function bagsText(count: number, rate: number | null | undefined): string
 export const currentBimester = (today = todayISO()) => taxPeriodFor('INC', today);
 
 /** Periodo de ICA por defecto: bimestre actual o, si la ciudad es anual, el año anterior (el que toca declarar). */
-export function defaultIcaPeriod(periodicity: IcaPeriodicity | null | undefined, today = todayISO()): string {
-  return periodicity === 'ANUAL' ? String(Number(today.slice(0, 4)) - 1) : taxPeriodFor('ICA', today, 'BIMESTRAL');
+export function defaultIcaPeriod(periodicity: IcaPeriodicity | null | undefined, today = todayISO(), startDate?: string | null): string {
+  if (periodicity !== 'ANUAL') return taxPeriodFor('ICA', today, 'BIMESTRAL');
+  // Anual: el año anterior (el que se declara este año), salvo que sea anterior a cuando empezó en VendeYa.
+  const prev = Number(today.slice(0, 4)) - 1;
+  return startDate && startDate > `${prev}-12-31` ? String(prev + 1) : String(prev);
 }
 
 /** Periodo de ReteICA por defecto (bimestral o mensual según la ciudad). */
@@ -434,6 +441,14 @@ export function profileBPayload(f: ProfileBForm, incomeYear: number | null): Tax
     plasticBagsEnabled: f.plasticBagsEnabled,
     ...(f.prevYearIncome !== null && incomeYear ? { prevYearIncome: { year: incomeYear, amount: f.prevYearIncome } } : {}),
   };
+}
+
+/**
+ * Lo único que se edita en Impuestos de la parte B: los ingresos del año anterior escritos por el contador. Régimen,
+ * grupo SIMPLE, impuesto al consumo, franquicia y bolsas son datos fiscales (Configuración › Datos fiscales).
+ */
+export function prevYearIncomePayload(amount: number | null, incomeYear: number | null): TaxProfileBInput | null {
+  return amount !== null && incomeYear ? { prevYearIncome: { year: incomeYear, amount } } : null;
 }
 
 // ───────────────────────── Formulario de establecimiento ─────────────────────────

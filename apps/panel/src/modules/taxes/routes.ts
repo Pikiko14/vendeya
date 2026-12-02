@@ -20,7 +20,7 @@ export const taxesModule: PanelModule = {
       meta: { roles: TAX_VIEWERS },
       children: [
         { path: '', name: 'taxes', component: () => import('./pages/TaxesHomePage.vue'), meta: meta('Impuestos') },
-        { path: 'configuracion', name: 'taxes-profile', component: () => import('./pages/TaxProfilePage.vue'), meta: meta('Perfil tributario') },
+        { path: 'configuracion', name: 'taxes-profile', component: () => import('./pages/TaxProfilePage.vue'), meta: meta('Configuración de impuestos') },
         { path: 'iva/:period?', name: 'taxes-iva', component: () => import('./pages/IvaPage.vue'), meta: meta('IVA del periodo') },
         { path: 'retenciones/:period?', name: 'taxes-withholding', component: () => import('./pages/WithholdingPage.vue'), meta: meta('Retención en la fuente') },
         { path: 'certificados', name: 'taxes-certificates', component: () => import('./pages/CertificatesPage.vue'), meta: meta('Certificados de retención') },

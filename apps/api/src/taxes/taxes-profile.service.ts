@@ -1,9 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
-import { IVA_PERIODICITIES, nitCheckDigit, periodicityConfirmSchema, suggestIvaPeriodicity, taxProfileSchema, type IvaPeriodicity, type PeriodicitySuggestion } from '@vendeya/shared';
-import { dayStart } from '../accounting/accounting.util';
+import { FISCAL_PANEL_ROUTES, IVA_PERIODICITIES, nitCheckDigit, taxProfileSchema, type IvaPeriodicity } from '@vendeya/shared';
 import { AuditService } from '../audit/audit.service';
-import { ctx, requireMerchantId } from '../common/context';
+import { requireMerchantId } from '../common/context';
+import { FiscalProfileService, matchCityCode } from '../fiscal/fiscal-profile.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { TaxParamsService } from './taxes-params.service';
 
@@ -27,66 +26,72 @@ export type ResolvedTaxProfile = {
   notifyEmails: string[];
   complete: boolean;
   missing: string[];
-  /** De dónde salió cada dato: TAX_PROFILE (Impuestos), EINVOICING (Facturación), PURCHASES (Compras), MERCHANT. */
+  /** De dónde salió cada dato en los datos fiscales unificados (EINVOICING, TAXES, PURCHASES, USER…) o MERCHANT (registro del comercio). */
   sources: Record<string, string>;
 };
 
-type Party = { personType?: string; idType?: string; idNumber?: string; dv?: number; name?: string; address?: string; cityCode?: string; email?: string; regime?: string; responsibilities?: string[] };
-
-/** Perfil tributario: datos propios de Impuestos con respaldo en Facturación electrónica y Compras. */
+/**
+ * Perfil tributario: vista de Impuestos sobre los datos fiscales unificados (FiscalProfileService). Aquí solo quedan
+ * los ajustes operativos de Impuestos (correos de aviso y certificados automáticos en TaxProfile). Los cambios de
+ * NIT, tipo de persona, gran contribuyente, responsable de IVA y ciudad van a los datos unificados.
+ */
 @Injectable()
 export class TaxProfileService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly params: TaxParamsService,
     private readonly audit: AuditService,
+    private readonly fiscal: FiscalProfileService,
   ) {}
 
   async resolved(): Promise<ResolvedTaxProfile> {
-    const [tp, fiscal, purchase, merchant] = await Promise.all([
-      this.prisma.db.taxProfile.findFirst(),
-      this.prisma.db.fiscalProfile.findFirst(),
-      this.prisma.db.purchaseSettings.findFirst(),
+    const [b, tp, merchant] = await Promise.all([
+      this.fiscal.business(),
+      this.prisma.db.taxProfile.findFirst({ select: { notifyEmails: true, autoCertificates: true } }),
       this.prisma.db.merchant.findFirst({ select: { name: true, legalId: true, legalIdType: true, city: true, email: true } }),
     ]);
-    const party = (fiscal?.party ?? {}) as Party;
     const sources: Record<string, string> = {};
-    const pick = <T>(field: string, ...opts: Array<[T | null | undefined, string]>): T | null => {
-      for (const [v, src] of opts) if (v !== null && v !== undefined && v !== '') {
-        sources[field] = src;
-        return v;
-      }
-      return null;
+    const from = (field: string, v: unknown) => {
+      if (v !== null && v !== undefined && v !== '') sources[field] = b.sources[field] ?? 'FISCAL';
     };
-    const partyNit = party.idType === 'NIT' ? party.idNumber : undefined;
-    const nit = pick<string>('nit', [tp?.nit, 'TAX_PROFILE'], [partyNit, 'EINVOICING'], [merchant?.legalIdType === 'NIT' ? merchant?.legalId?.replace(/\D/g, '') : undefined, 'MERCHANT']);
-    const personType = pick<'NATURAL' | 'JURIDICA'>('personType', [tp?.personType as 'NATURAL' | 'JURIDICA' | null, 'TAX_PROFILE'], [party.personType as 'NATURAL' | 'JURIDICA' | undefined, 'EINVOICING']);
-    const responsibilities = fiscal?.responsibilities?.length ? fiscal.responsibilities : (party.responsibilities ?? []);
-    const gran = pick<boolean>('granContribuyente', [tp?.granContribuyente, 'TAX_PROFILE'], [fiscal ? responsibilities.includes('O-13') : null, 'EINVOICING']) ?? false;
-    const regime = fiscal?.regime ?? party.regime;
-    const resp = pick<boolean>('responsableIva', [tp?.responsableIva, 'TAX_PROFILE'], [fiscal ? regime === 'RESPONSABLE_IVA' : null, 'EINVOICING'], [purchase?.ivaDeductible, 'PURCHASES']) ?? true;
-    const city = pick<string>('city', [tp?.withholdingCity, 'TAX_PROFILE'], [merchant?.city, 'MERCHANT']);
+    const merchantNit = merchant?.legalIdType === 'NIT' ? merchant?.legalId?.split('-')[0]?.replace(/\D/g, '') || null : null;
+    let nit = b.idType && b.idType !== 'NIT' ? null : b.nit;
+    from('nit', nit);
+    if (!nit && merchantNit) {
+      nit = merchantNit;
+      sources.nit = 'MERCHANT';
+    }
+    from('personType', b.personType);
+    from('granContribuyente', b.granContribuyente || null);
+    from('responsableIva', b.responsableIva);
+    let city = b.cityName;
+    from('city', city);
+    if (!city && merchant?.city) {
+      city = merchant.city;
+      sources.city = 'MERCHANT';
+    }
     const missing: string[] = [];
     if (!nit) missing.push('nit');
-    if (!personType) missing.push('personType');
-    let periodicity = (tp?.ivaPeriodicity as IvaPeriodicity | null) ?? null;
+    if (!b.personType) missing.push('personType');
+    const resp = b.effectiveResponsableIva;
+    let periodicity = b.ivaPeriodicity;
     const confirmed = !!periodicity;
     if (!periodicity && resp) periodicity = (await this.suggestion()).periodicity;
     return {
-      personType,
+      personType: b.personType,
       nit,
       dv: nit ? nitCheckDigit(nit) : null,
-      name: party.name ?? merchant?.name ?? 'Comercio',
-      address: party.address ?? null,
+      name: b.legalName ?? merchant?.name ?? 'Comercio',
+      address: b.address,
       city,
-      email: party.email ?? merchant?.email ?? null,
-      granContribuyente: gran,
+      email: b.billingEmail ?? merchant?.email ?? null,
+      granContribuyente: b.granContribuyente,
       responsableIva: resp,
-      withholdingAgent: purchase?.withholdingAgent ?? false,
-      reteIvaAgent: purchase?.reteIvaAgent ?? false,
+      withholdingAgent: b.withholdingAgent,
+      reteIvaAgent: b.reteIvaAgent,
       periodicity: resp ? periodicity : null,
       periodicityConfirmed: confirmed,
-      periodicityYear: tp?.periodicityYear ?? null,
+      periodicityYear: b.periodicityYear,
       autoCertificates: tp?.autoCertificates ?? true,
       notifyEmails: tp?.notifyEmails ?? [],
       complete: missing.length === 0,
@@ -96,73 +101,73 @@ export class TaxProfileService {
   }
 
   /** Ingresos brutos de un año según la contabilidad (cuentas 41 sin 4175 devoluciones). */
-  async grossIncome(year: number) {
-    const m = requireMerchantId();
-    const gte = dayStart(`${year}-01-01`);
-    const lt = dayStart(`${year + 1}-01-01`);
-    const [[row], settings] = await Promise.all([
-      this.prisma.tx((tx) =>
-        tx.$queryRaw<Array<{ t: bigint | null }>>`
-          SELECT coalesce(sum(e.credit - e.debit), 0)::bigint AS t
-          FROM "AccountingEntry" e JOIN "AccountingVoucher" v ON v.id = e."voucherId" JOIN "AccountingAccount" a ON a.id = e."accountId"
-          WHERE e."merchantId" = ${m}::uuid AND v.status = 'POSTED' AND e.date >= ${gte} AND e.date < ${lt}
-            AND a.code LIKE '41%' AND a.code NOT LIKE '4175%'`,
-      ),
-      this.prisma.db.accountingSettings.findFirst({ select: { startDate: true } }),
-    ]);
-    const complete = !!settings?.startDate && settings.startDate <= gte;
-    return { year, amount: Number(row?.t ?? 0), complete };
+  grossIncome(year: number) {
+    return this.fiscal.grossIncome(year);
   }
 
-  /** Periodicidad sugerida para un año: ingresos del año anterior vs. umbral (UVT del año anterior). */
-  async suggestion(yearParam?: number, override?: number): Promise<PeriodicitySuggestion & { year: number; uvt: number | null; thresholdUvt: number | null; incomeComplete: boolean; incomeSource: 'ACCOUNTING' | 'ACCOUNTANT'; verified: boolean }> {
-    const year = yearParam ?? Number(new Date(Date.now() - 5 * 3600_000).toISOString().slice(0, 4));
-    const [cfg, uvt, income, tp, fiscal] = await Promise.all([
-      this.params.yearConfig(year),
-      this.params.uvt(year - 1),
-      this.grossIncome(year - 1),
-      this.prisma.db.taxProfile.findFirst(),
-      this.prisma.db.fiscalProfile.findFirst({ select: { responsibilities: true } }),
-    ]);
-    const gran = tp?.granContribuyente ?? fiscal?.responsibilities?.includes('O-13') ?? false;
-    const thresholdUvt = cfg?.ivaBimonthlyThresholdUvt ?? null;
-    const grossIncomePrevYear = override ?? income.amount;
-    const s = thresholdUvt && uvt ? suggestIvaPeriodicity({ grossIncomePrevYear, uvtPrevYear: uvt, thresholdUvt, granContribuyente: gran }) : { periodicity: gran ? 'BIMESTRAL' : 'CUATRIMESTRAL', reason: 'Faltan la UVT o el umbral del año: se sugiere según si eres gran contribuyente. Confírmalo con tu contador.', thresholdPesos: 0, grossIncome: grossIncomePrevYear } as PeriodicitySuggestion;
-    return { ...s, year, uvt, thresholdUvt, incomeComplete: override !== undefined || income.complete, incomeSource: override !== undefined ? 'ACCOUNTANT' : 'ACCOUNTING', verified: !!cfg?.verified };
+  /** Periodicidad sugerida para un año (la lógica vive en los datos fiscales unificados). */
+  suggestion(yearParam?: number, override?: number) {
+    return this.fiscal.suggestion(yearParam, override);
   }
 
   async view() {
-    const [p, suggestion] = await Promise.all([this.resolved(), this.suggestion()]);
+    const [p, suggestion, b] = await Promise.all([this.resolved(), this.suggestion(), this.fiscal.business()]);
     const row = await this.prisma.db.taxProfile.findFirst();
     return {
       ...p,
       periodicityLabel: p.periodicity ? IVA_PERIODICITIES[p.periodicity].friendly : null,
-      periodicityConfirmedAt: row?.periodicityConfirmedAt ?? null,
-      periodicityBasis: row?.periodicityBasis ?? null,
+      periodicityConfirmedAt: b.periodicityConfirmedAt,
+      periodicityBasis: b.periodicityBasis,
       suggestion,
-      stored: row
-        ? { personType: row.personType, nit: row.nit, granContribuyente: row.granContribuyente, responsableIva: row.responsableIva, withholdingCity: row.withholdingCity, notifyEmails: row.notifyEmails, autoCertificates: row.autoCertificates }
-        : null,
+      /** Los datos fiscales se editan en Configuración → Datos fiscales (`PUT /fiscal/business`). */
+      fiscalEditUrl: FISCAL_PANEL_ROUTES.business,
+      stored: {
+        personType: b.personType,
+        nit: b.idType && b.idType !== 'NIT' ? null : b.nit,
+        granContribuyente: b.granContribuyente,
+        responsableIva: b.responsableIva,
+        withholdingCity: b.cityName,
+        notifyEmails: row?.notifyEmails ?? [],
+        autoCertificates: row?.autoCertificates ?? true,
+      },
     };
   }
 
+  /**
+   * Formulario anterior del perfil (compatibilidad por una versión): los datos fiscales pasan a los datos unificados;
+   * los correos de aviso y los certificados automáticos se quedan en Impuestos.
+   */
   async update(body: unknown) {
     const dto = taxProfileSchema.parse(body);
-    const before = await this.prisma.db.taxProfile.findFirst();
-    await this.prisma.db.taxProfile.upsert({ where: { merchantId: requireMerchantId() }, create: { ...dto } as never, update: { ...dto } });
-    await this.audit.log('taxes.profile', 'TaxProfile', requireMerchantId(), before, dto);
+    const { notifyEmails, autoCertificates, personType, nit, granContribuyente, responsableIva, withholdingCity } = dto;
+    const fiscal: Record<string, unknown> = {};
+    if (personType !== undefined) fiscal.personType = personType;
+    if (nit !== undefined) Object.assign(fiscal, { nit, idType: 'NIT' });
+    if (responsableIva !== undefined) fiscal.responsableIva = responsableIva;
+    if (granContribuyente !== undefined) {
+      const b = await this.fiscal.business();
+      const resp = b.responsibilities.filter((r) => r !== 'O-13');
+      fiscal.responsibilities = granContribuyente ? [...resp, 'O-13'] : resp;
+    }
+    if (withholdingCity !== undefined) {
+      fiscal.cityName = withholdingCity;
+      const code = matchCityCode(withholdingCity);
+      if (code) fiscal.cityCode = code;
+    }
+    const before = await this.prisma.db.taxProfile.findFirst({ select: { notifyEmails: true, autoCertificates: true } });
+    if (Object.keys(fiscal).length) await this.fiscal.patchBusiness(fiscal, 'TAXES');
+    const ops: Record<string, unknown> = {};
+    if (notifyEmails !== undefined) ops.notifyEmails = notifyEmails;
+    if (autoCertificates !== undefined) ops.autoCertificates = autoCertificates;
+    if (Object.keys(ops).length) await this.prisma.db.taxProfile.upsert({ where: { merchantId: requireMerchantId() }, create: ops as never, update: ops });
+    // Rastro del formulario de Impuestos (el cambio de cada dato fiscal queda además en fiscal.business_update).
+    await this.audit.log('taxes.profile', 'TaxProfile', requireMerchantId(), before, { ...dto, fiscalFields: Object.keys(fiscal) });
     return this.view();
   }
 
-  /** El contador confirma (o cambia) la periodicidad del IVA. Auditado con la base del cálculo. */
+  /** El contador confirma (o cambia) la periodicidad del IVA: se guarda en los datos fiscales unificados. Auditado. */
   async confirmPeriodicity(body: unknown) {
-    const dto = periodicityConfirmSchema.parse(body);
-    const s = await this.suggestion(dto.year, dto.previousYearGrossIncome);
-    const before = await this.prisma.db.taxProfile.findFirst();
-    const basis = { suggested: s.periodicity, grossIncome: s.grossIncome, uvt: s.uvt, thresholdUvt: s.thresholdUvt, thresholdPesos: s.thresholdPesos, incomeSource: s.incomeSource, reason: dto.reason ?? null, suggestionReason: s.reason } as Prisma.InputJsonValue;
-    const data = { ivaPeriodicity: dto.periodicity, periodicityYear: s.year, periodicityConfirmedAt: new Date(), periodicityConfirmedById: ctx().userId ?? null, periodicityBasis: basis };
-    await this.prisma.db.taxProfile.upsert({ where: { merchantId: requireMerchantId() }, create: data as never, update: data });
-    await this.audit.log('taxes.periodicity', 'TaxProfile', requireMerchantId(), before ? { ivaPeriodicity: before.ivaPeriodicity, periodicityYear: before.periodicityYear } : null, { ...data, differsFromSuggestion: dto.periodicity !== s.periodicity });
+    await this.fiscal.confirmPeriodicity(body, 'taxes.periodicity');
     return this.view();
   }
 }

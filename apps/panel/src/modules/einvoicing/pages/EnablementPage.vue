@@ -30,10 +30,10 @@ const INFO: Record<EnablementStep, StepInfo> = {
   RUT: {
     title: 'RUT actualizado con la responsabilidad de facturador',
     what: 'Tu RUT debe tener la responsabilidad 52 «Facturador electrónico» y tus datos (dirección, actividad, correo) al día.',
-    how: ['Entra a «Servicios en línea» de la DIAN con tu usuario.', 'Actualiza el RUT y agrega la responsabilidad 52.', 'Descarga el RUT actualizado y copia esos datos en Configuración fiscal.'],
+    how: ['Entra a «Servicios en línea» de la DIAN con tu usuario.', 'Actualiza el RUT y agrega la responsabilidad 52.', 'Descarga el RUT actualizado y copia esos datos en Configuración › Datos fiscales.'],
     links: [
       { label: 'Portal DIAN', href: 'https://www.dian.gov.co' },
-      { label: 'Configuración fiscal', to: { name: 'einvoicing-settings' } },
+      { label: 'Datos fiscales', to: { name: 'settings-fiscal', query: { campo: 'nit' } } },
     ],
   },
   DIAN_ENABLEMENT: {
@@ -48,7 +48,7 @@ const INFO: Record<EnablementStep, StepInfo> = {
   PROVIDER: {
     title: 'Elegir y configurar el proveedor tecnológico',
     what: 'El proveedor firma digitalmente tus facturas y las transmite a la DIAN. Necesitas sus credenciales y el identificador y PIN del software.',
-    how: ['Contrata o activa el proveedor tecnológico.', 'Asocia el software del proveedor en el portal de la DIAN y anota el TestSetId.', 'El propietario guarda las credenciales en Configuración fiscal → Proveedor tecnológico.'],
+    how: ['Contrata o activa el proveedor tecnológico.', 'Asocia el software del proveedor en el portal de la DIAN y anota el TestSetId.', 'El propietario guarda las credenciales en Facturación › Configuración → Proveedor tecnológico.'],
     links: [{ label: 'Proveedor tecnológico', to: { name: 'einvoicing-settings' } }],
   },
   TEST_SET: {

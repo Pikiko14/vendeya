@@ -5,10 +5,12 @@ import { randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
 import { ctx, requireMerchantId } from '../common/context';
 import { CryptoService } from '../common/crypto.service';
+import { FiscalProfileService } from '../fiscal/fiscal-profile.service';
 import { QUEUES, QueueService } from '../common/queues';
 import { env } from '../config/env';
 import { PlansService } from '../plans/plans.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { markEnablementStep } from './einvoicing-enablement.util';
 import { EInvoicingProviderPort, ProviderContext, ProviderCredentials, ProviderWebhookEvent } from './einvoicing.port';
 import { enablementSchema, enablementStepSchema, providerSchema, settingsSchema } from './einvoicing.schemas';
 import { LiveEInvoicingProvider } from './live.provider';
@@ -52,6 +54,7 @@ export class EInvoicingSettingsService {
     private readonly audit: AuditService,
     private readonly plans: PlansService,
     readonly providers: EInvoicingProviders,
+    private readonly fiscal: FiscalProfileService,
   ) {}
 
   /** Verificación de plan en el servicio (además del guard del controlador). */
@@ -63,8 +66,34 @@ export class EInvoicingSettingsService {
     return this.plans.hasFeature('eInvoicing');
   }
 
-  async profile() {
-    return this.prisma.db.fiscalProfile.findFirst();
+  /**
+   * Perfil de facturación: la configuración del proveedor (FiscalProfile) con los datos del emisor tomados de los
+   * datos fiscales unificados (party, régimen, responsabilidades, municipio y correo). Las columnas fiscales
+   * anteriores de FiscalProfile ya no se leen.
+   */
+  async profile(): Promise<FiscalProfile | null> {
+    const [row, b] = await Promise.all([this.prisma.db.fiscalProfile.findFirst(), this.fiscal.business()]);
+    const party = this.fiscal.einvoicingParty(b);
+    if (!row && !party) return null;
+    const base = row ?? (await this.ensureRow());
+    return {
+      ...base,
+      party: (party ?? null) as never,
+      regime: b.einvoicingRegime,
+      responsibilities: b.responsibilities,
+      cityCode: b.cityCode,
+      billingEmail: b.billingEmail,
+    };
+  }
+
+  private async ensureRow() {
+    const p = await this.prisma.db.fiscalProfile.findFirst();
+    if (p) return p;
+    try {
+      return await this.prisma.db.fiscalProfile.create({ data: { responsibilities: [] } as never });
+    } catch {
+      return (await this.prisma.db.fiscalProfile.findFirst())!;
+    }
   }
 
   /** Requisitos para emitir desde el POS: perfil fiscal, resolución activa vigente del tipo y proveedor. */
@@ -88,13 +117,8 @@ export class EInvoicingSettingsService {
   }
 
   async ensureProfile() {
-    const p = await this.profile();
-    if (p) return p;
-    try {
-      return await this.prisma.db.fiscalProfile.create({ data: { responsibilities: [] } as never });
-    } catch {
-      return (await this.profile())!;
-    }
+    await this.ensureRow();
+    return (await this.profile())!;
   }
 
   credentials(profile: FiscalProfile | null): ProviderCredentials {
@@ -160,6 +184,8 @@ export class EInvoicingSettingsService {
       }),
       ready: issues.length === 0,
       readinessIssues: issues,
+      /** Datos fiscales del negocio que faltan para facturar (se completan en Configuración → Datos fiscales). */
+      fiscalMissing: await this.fiscal.missing('einvoicing'),
     };
   }
 
@@ -184,24 +210,52 @@ export class EInvoicingSettingsService {
     return issues;
   }
 
+  /**
+   * Formulario anterior «Configuración fiscal» (compatibilidad por una versión): los datos del emisor se guardan en
+   * los datos fiscales unificados (`PUT /fiscal/business`); aquí solo quedan la conservación y las retenciones sugeridas.
+   */
   async updateSettings(body: unknown) {
     const dto = settingsSchema.parse(body);
     const before = await this.ensureProfile();
-    const party = { ...dto.party, ...(dto.party.idType === 'NIT' && dto.party.dv === undefined ? { dv: nitCheckDigit(dto.party.idNumber) } : {}) };
-    await this.prisma.db.fiscalProfile.update({
-      where: { id: before.id },
-      data: {
-        party: party as never,
-        regime: party.regime ?? 'RESPONSABLE_IVA',
-        responsibilities: party.responsibilities,
-        cityCode: party.cityCode ?? null,
-        billingEmail: party.email,
-        ...(dto.retentionYears !== undefined ? { retentionYears: dto.retentionYears } : {}),
-        ...(dto.retentionDefaults ? { retentionDefaults: dto.retentionDefaults } : {}),
-      },
-    });
-    await this.audit.log('einvoicing.settings', 'FiscalProfile', before.id, { party: before.party, retentionYears: before.retentionYears }, { party, retentionYears: dto.retentionYears, retentionDefaults: dto.retentionDefaults });
-    await this.markStep('RUT', 'DONE');
+    const p = dto.party;
+    if (p) {
+      const fiscal: Record<string, unknown> = {
+        personType: p.personType,
+        idType: p.idType,
+        nit: p.idNumber,
+        ...(p.dv !== undefined ? { dv: p.dv } : {}),
+        legalName: p.name,
+        tradeName: p.tradeName ?? null,
+        responsibilities: p.responsibilities,
+        billingEmail: p.email,
+        address: p.address ?? null,
+        cityCode: p.cityCode ?? null,
+        phone: p.phone ?? null,
+      };
+      if (p.regime === 'RESPONSABLE_IVA') fiscal.responsableIva = true;
+      if (p.regime === 'NO_RESPONSABLE_IVA') fiscal.responsableIva = false;
+      if (p.regime === 'SIMPLE') fiscal.taxRegime = 'SIMPLE';
+      else if (p.regime && !p.responsibilities.includes('O-47')) fiscal.taxRegime = 'ORDINARIO';
+      await this.fiscal.patchBusiness(fiscal, 'EINVOICING');
+    }
+    if (dto.retentionYears !== undefined || dto.retentionDefaults) {
+      await this.prisma.db.fiscalProfile.update({
+        where: { id: before.id },
+        data: {
+          ...(dto.retentionYears !== undefined ? { retentionYears: dto.retentionYears } : {}),
+          ...(dto.retentionDefaults ? { retentionDefaults: dto.retentionDefaults } : {}),
+        },
+      });
+    }
+    // Rastro del formulario de Facturación (cada dato fiscal queda además en fiscal.business_update).
+    await this.audit.log(
+      'einvoicing.settings',
+      'FiscalProfile',
+      before.id,
+      { party: before.party, retentionYears: before.retentionYears },
+      { party: dto.party, retentionYears: dto.retentionYears, retentionDefaults: dto.retentionDefaults },
+    );
+    if (p) await this.markStep('RUT', 'DONE');
     return this.settings();
   }
 
@@ -232,12 +286,8 @@ export class EInvoicingSettingsService {
     return this.settings();
   }
 
-  private async markStep(step: EnablementStep, status: 'PENDING' | 'IN_PROGRESS' | 'DONE', notes?: string) {
-    await this.prisma.db.eInvoiceEnablementStep.upsert({
-      where: { merchantId_step: { merchantId: requireMerchantId(), step } },
-      create: { step, status, notes, completedAt: status === 'DONE' ? new Date() : null } as never,
-      update: { status, ...(notes !== undefined ? { notes } : {}), completedAt: status === 'DONE' ? new Date() : null },
-    });
+  private markStep(step: EnablementStep, status: 'PENDING' | 'IN_PROGRESS' | 'DONE', notes?: string) {
+    return markEnablementStep(this.prisma, step, status, notes);
   }
 
   async updateEnablement(stepRaw: string, body: unknown) {

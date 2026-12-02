@@ -128,7 +128,7 @@ async function download() {
 
     <div v-if="loading" class="space-y-3"><Skeleton class="h-14" /><Skeleton class="h-48" /></div>
     <EmptyState v-else-if="!cityOptions.length" :icon="Building2" title="Registra tus establecimientos" description="La ReteICA se declara en la ciudad de cada sede. Registra tus establecimientos para verla.">
-      <Button :to="{ name: 'taxes-profile' }">Ir a la configuración</Button>
+      <Button :to="{ name: 'settings-locations' }">Completar mis sedes</Button>
     </EmptyState>
     <EmptyState v-else-if="error" :icon="AlertTriangle" title="No pudimos mostrar la ReteICA" :description="error"><Button @click="load">Reintentar</Button></EmptyState>
     <div v-else-if="data" class="space-y-5">

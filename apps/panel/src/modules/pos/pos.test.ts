@@ -11,6 +11,8 @@ const setPin = vi.fn();
 const createRegister = vi.fn();
 vi.mock('@/lib/api', () => ({
   api: { get: vi.fn() },
+  CSRF_HEADER: {},
+  configureApi: vi.fn(),
   http: {
     get: vi.fn(),
     post: (url: string, body: { pin?: string; name?: string; locationId?: string }) => (url.endsWith('/supervisor/pin') ? setPin(body.pin) : createRegister(body)),

@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Worker } from 'bullmq';
 import {
+  fiscalDeepLink,
   alertThresholdFor,
   daysBetween,
   dueInText,
@@ -23,6 +24,7 @@ import { QUEUES, QueueService, type redisConnection } from '../common/queues';
 import { env } from '../config/env';
 import { MailService } from '../mail/mail.service';
 import { PlansService } from '../plans/plans.service';
+import { FiscalProfileService } from '../fiscal/fiscal-profile.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { WorkerExtension } from '../worker/worker-extensions';
 import { TaxIvaService } from './taxes-iva.service';
@@ -51,6 +53,8 @@ export type Obligation = {
   ended: boolean;
   /** false = el periodo terminó sin operaciones: no hay que presentarla (DUR 1.6.1.13.2.30/33). */
   required: boolean;
+  /** El periodo terminó antes de la fecha de inicio de la contabilidad en VendeYa (no se lleva aquí ni se avisa). */
+  beforeStart?: boolean;
   status: 'PENDING' | 'FILED' | 'PAID';
   amountDue: number | null;
   declarationId: string | null;
@@ -76,6 +80,7 @@ export class TaxCalendarService implements OnModuleInit {
     private readonly plans: PlansService,
     private readonly hooks: AccountingSummaryHooks,
     private readonly b: TaxObligationsBService,
+    private readonly fiscal: FiscalProfileService,
   ) {}
 
   onModuleInit() {
@@ -103,12 +108,12 @@ export class TaxCalendarService implements OnModuleInit {
     const profile = profileIn ?? (await this.profile.resolved());
     const keys: Array<{ obligation: TaxObligation; period: string }> = [];
     // Régimen SIMPLE: IVA una vez al año (art. 915 E.T.) y sin retención en la fuente (art. 911 E.T.).
-    const isSimple = (await this.prisma.db.taxProfile.findFirst({ select: { taxRegime: true } }))?.taxRegime === 'SIMPLE';
+    const isSimple = (await this.fiscal.business()).taxRegime === 'SIMPLE';
     if (profile.responsableIva && isSimple) keys.push({ obligation: 'IVA', period: String(year) });
     else if (profile.responsableIva && profile.periodicity) for (const k of taxPeriodsOfYear('IVA', year, profile.periodicity)) keys.push({ obligation: 'IVA', period: k });
     if ((profile.withholdingAgent || profile.reteIvaAgent) && !isSimple) for (const k of taxPeriodsOfYear('RETENCION', year)) keys.push({ obligation: 'RETENCION', period: k });
     const partB = await this.b.list(year, profile, today);
-    if (!keys.length) return partB.sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'));
+    if (!keys.length) return this.markBeforeStart(partB).then((x) => x.sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999')));
     const [decls, activity] = await Promise.all([this.prisma.db.taxDeclaration.findMany({ where: { obligation: { in: ['IVA', 'RETENCION'] }, OR: [{ period: { startsWith: `${year}-` } }, { period: String(year) }] } }), this.activity(`${year}-01-01`, `${year + 1}-01-01`)]);
     const out: Obligation[] = [];
     for (const k of keys) {
@@ -136,7 +141,23 @@ export class TaxCalendarService implements OnModuleInit {
         link: obligationLink(k.obligation, k.period),
       });
     }
-    return [...out, ...partB].sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'));
+    return (await this.markBeforeStart([...out, ...partB])).sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'));
+  }
+
+  /**
+   * Periodos que terminaron antes de que el comercio empezara a llevar la contabilidad en VendeYa (fecha de inicio) y
+   * sin declaración registrada: no se tratan como pendientes ni vencidos (no generan avisos); se informan como
+   * «anteriores a VendeYa». Sin fecha de inicio no se marca nada.
+   */
+  private async markBeforeStart(list: Obligation[]): Promise<Obligation[]> {
+    const s = await this.prisma.db.accountingSettings.findFirst({ select: { startDate: true } });
+    if (!s?.startDate) return list;
+    const start = bogotaDay(s.startDate);
+    return list.map((o) => {
+      const p = parseTaxPeriod(o.period);
+      if (!p || o.declarationId || p.toExclusive > start) return o;
+      return { ...o, required: false, beforeStart: true, dueText: 'Anterior a cuando empezaste con VendeYa' };
+    });
   }
 
   async calendar(yearParam?: string) {
@@ -184,9 +205,9 @@ export class TaxCalendarService implements OnModuleInit {
     const today = bogotaDay(new Date());
     const cards: Array<Record<string, unknown>> = [];
     const setup: Array<{ kind: string; message: string; action: { label: string; to: string } }> = [];
-    if (!profile.complete) setup.push({ kind: 'PROFILE', message: TAX_MESSAGES.PROFILE_REQUIRED, action: { label: 'Completar datos', to: '/impuestos/configuracion' } });
-    const isSimple = (await this.prisma.db.taxProfile.findFirst({ select: { taxRegime: true } }))?.taxRegime === 'SIMPLE';
-    if (profile.responsableIva && !profile.periodicityConfirmed && !isSimple) setup.push({ kind: 'PERIODICITY', message: TAX_MESSAGES.PERIODICITY_REQUIRED, action: { label: 'Confirmar periodicidad', to: '/impuestos/configuracion' } });
+    if (!profile.complete) setup.push({ kind: 'PROFILE', message: TAX_MESSAGES.PROFILE_REQUIRED, action: { label: 'Completar datos', to: fiscalDeepLink(profile.missing[0] ?? 'nit') } });
+    const isSimple = (await this.fiscal.business()).taxRegime === 'SIMPLE';
+    if (profile.responsableIva && !profile.periodicityConfirmed && !isSimple) setup.push({ kind: 'PERIODICITY', message: TAX_MESSAGES.PERIODICITY_REQUIRED, action: { label: 'Confirmar periodicidad', to: fiscalDeepLink('ivaPeriodicity') } });
     // Pasos de la parte B (establecimientos, ciudad sin cargar, actividad, grupo SIMPLE) en una lista aparte.
     const setupB = await this.b.setup();
     const upcoming = profile.nit ? await this.upcoming(60, profile, today) : [];
@@ -256,6 +277,8 @@ export class TaxCalendarService implements OnModuleInit {
       profile: { nit: profile.nit, dv: profile.dv, name: profile.name, personType: profile.personType, responsableIva: profile.responsableIva, withholdingAgent: profile.withholdingAgent, reteIvaAgent: profile.reteIvaAgent, granContribuyente: profile.granContribuyente, periodicity: profile.periodicity, periodicityConfirmed: profile.periodicityConfirmed, complete: profile.complete },
       setup,
       setupB,
+      /** Datos fiscales que faltan para Impuestos (negocio y sedes), con el enlace para completarlos. */
+      fiscalMissing: await this.fiscal.missing('taxes'),
       cards,
       upcoming: upcoming.filter((o) => o.status !== 'PAID').slice(0, 8),
       declarations: declarations.map((d) => ({ id: d.id, obligation: d.obligation, period: d.period, periodLabel: parseTaxPeriod(d.period)?.label ?? d.period, jurisdiction: d.jurisdiction || null, status: d.status, amountDue: d.amountDue, saldoAFavor: d.saldoAFavor, formNumber: d.formNumber, filedAt: dbDay(d.filedAt), paidAt: dbDay(d.paidAt), link: obligationLink(d.obligation as TaxObligation, d.period, d.jurisdiction) })),

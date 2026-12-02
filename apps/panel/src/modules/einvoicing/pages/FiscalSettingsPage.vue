@@ -11,20 +11,23 @@ import Input from '@/components/ui/Input.vue';
 import Select from '@/components/ui/Select.vue';
 import Skeleton from '@/components/ui/Skeleton.vue';
 import { notifyError } from '@/lib/notify';
+import FiscalSummaryCard from '@/modules/fiscal/components/FiscalSummaryCard.vue';
 import { useAuthStore } from '@/stores/auth';
 import { toast } from '@/stores/toast';
 import { einvoicingApi, type ProviderEnvironment, type ProviderInput, type ProviderMode } from '../api';
-import FiscalPartyForm from '../components/FiscalPartyForm.vue';
-import { draftFromParty, validateDraft, type FiscalDraft } from '../fiscal';
 import { useEInvoicingStore } from '../store';
 
+/**
+ * Configuración de Facturación electrónica. Los datos del emisor (NIT, razón social, régimen, responsabilidades, correo,
+ * dirección y municipio) se editan solo en Configuración › Datos fiscales: aquí se ven en resumen. Quedan aquí el
+ * proveedor tecnológico, la conservación de documentos y las retenciones sugeridas.
+ */
 const auth = useAuthStore();
 const store = useEInvoicingStore();
 void store.ensure();
 const isOwner = computed(() => auth.hasRole('OWNER'));
 const canEdit = computed(() => store.canEmit);
 
-const draft = ref<FiscalDraft>(draftFromParty(null));
 const errors = ref<Record<string, string>>({});
 const ret = reactive({ retefuente: 2.5 as number | null, reteiva: 15 as number | null, reteica: null as number | null, years: 5 as number | null });
 const saving = ref(false);
@@ -43,7 +46,6 @@ watch(
   () => store.settings,
   (s) => {
     if (!s) return;
-    draft.value = draftFromParty(s.party, { personType: 'JURIDICA', idType: 'NIT', regime: s.regime ?? '', responsibilities: s.responsibilities?.length ? [...s.responsibilities] : ['R-99-PN'] });
     ret.retefuente = s.retentionDefaults.retefuenteBp / 100;
     ret.reteiva = s.retentionDefaults.reteivaBp / 100;
     ret.reteica = s.retentionDefaults.reteicaPerMilThousandths / 1000 || null;
@@ -54,22 +56,17 @@ watch(
   { immediate: true },
 );
 
+
 async function save() {
-  const r = validateDraft(draft.value, { requireAddress: true });
   const years = Number(ret.years);
   if (!Number.isInteger(years) || years < 5 || years > 20) {
-    errors.value = r.ok ? { years: 'Entre 5 y 20 años (la ley exige mínimo 5).' } : { ...r.errors, years: 'Entre 5 y 20 años (la ley exige mínimo 5).' };
-    return toast.error('Revisa los datos fiscales');
-  }
-  if (!r.ok) {
-    errors.value = r.errors;
-    return toast.error('Revisa los datos fiscales');
+    errors.value = { years: 'Entre 5 y 20 años (la ley exige mínimo 5).' };
+    return toast.error('Revisa la conservación de documentos');
   }
   errors.value = {};
   saving.value = true;
   try {
     const s = await einvoicingApi.saveSettings({
-      party: r.data,
       retentionYears: years,
       retentionDefaults: {
         retefuenteBp: Math.round(Number(ret.retefuente ?? 0) * 100),
@@ -79,9 +76,9 @@ async function save() {
     });
     if (s && typeof s === 'object' && 'provider' in s) store.setSettings(s);
     else await store.loadSettings();
-    toast.success('Datos fiscales guardados');
+    toast.success('Retenciones y conservación guardadas');
   } catch (e) {
-    notifyError(e, 'No se pudieron guardar los datos fiscales');
+    notifyError(e, 'No se pudo guardar la configuración');
   } finally {
     saving.value = false;
   }
@@ -127,26 +124,33 @@ async function saveProvider() {
 
 <template>
   <div>
-    <PageHeader title="Configuración fiscal" description="Tus datos como facturador electrónico, tal como aparecen en el RUT. Se imprimen en cada factura." />
+    <PageHeader title="Configuración de facturación" description="Tu proveedor tecnológico, las retenciones sugeridas y cuánto tiempo conservas tus documentos. Tus datos fiscales están en Configuración › Datos fiscales." />
     <Alert v-if="store.settingsError && !store.settings" variant="danger" title="No pudimos cargar la configuración">
       <Button variant="link" size="sm" @click="store.ensure(true)">Reintentar</Button>
     </Alert>
     <Card v-else-if="!store.settings"><Skeleton :lines="8" /></Card>
     <div v-else class="space-y-6">
+      <FiscalSummaryCard
+        module="einvoicing"
+        title="Datos del emisor"
+        description="Así sales en cada factura. Se editan una sola vez en Configuración › Datos fiscales y los usan todos los módulos."
+        :rows="['document', 'legalName', 'tradeName', 'personType', 'regime', 'responsableIva', 'billingEmail', 'address', 'phone', 'city', 'responsibilities']"
+        :missing="store.settings.fiscalMissing"
+        edit-field="nit"
+      />
+
       <form novalidate @submit.prevent="save">
-        <Card title="Datos del emisor" description="Copia los datos exactamente como figuran en tu RUT; la DIAN rechaza diferencias.">
-          <FiscalPartyForm v-model="draft" :errors="errors" mode="merchant" :disabled="!canEdit" />
-          <fieldset :disabled="!canEdit" class="mt-6 border-t border-border pt-5">
-            <legend class="mb-3 text-sm font-semibold text-fg">Retenciones sugeridas y conservación</legend>
+        <Card title="Retenciones sugeridas y conservación" description="Se proponen al facturar a empresas que te retienen. Son informativas: no cambian el total de la factura.">
+          <fieldset :disabled="!canEdit">
+            <legend class="sr-only">Retenciones sugeridas y conservación</legend>
             <div class="grid gap-4 sm:grid-cols-4">
               <FormField label="Retención en la fuente" for="d-rf"><Input id="d-rf" v-model="ret.retefuente" type="number" min="0" max="100" step="0.01" suffix="%" /></FormField>
               <FormField label="ReteIVA" for="d-ri" hint="Sobre el IVA"><Input id="d-ri" v-model="ret.reteiva" type="number" min="0" max="100" step="0.01" suffix="%" /></FormField>
               <FormField label="ReteICA" for="d-rc" hint="Por mil"><Input id="d-rc" v-model="ret.reteica" type="number" min="0" max="100" step="0.01" suffix="‰" /></FormField>
               <FormField label="Conservar documentos" for="d-years" :error="errors.years" hint="Mínimo legal: 5 años"><Input id="d-years" v-model="ret.years" type="number" min="5" max="20" suffix="años" /></FormField>
             </div>
-            <p class="mt-2 text-xs text-fg-muted">Se proponen al facturar a empresas que te retienen. Son informativas: no cambian el total de la factura.</p>
           </fieldset>
-          <template v-if="canEdit" #footer><Button type="submit" :loading="saving">Guardar datos fiscales</Button></template>
+          <template v-if="canEdit" #footer><Button type="submit" :loading="saving" data-testid="einv-save-retentions">Guardar</Button></template>
         </Card>
       </form>
 

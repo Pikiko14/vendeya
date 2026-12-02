@@ -84,8 +84,8 @@ async function download(format: 'pdf' | 'xlsx') {
       <TaxDisclaimer :text="data.disclaimer" />
       <Alert v-if="data.estimated" variant="info" title="Valor estimado">{{ data.estimatedNote || 'El mes aún no termina: el valor puede cambiar.' }}</Alert>
       <Alert v-if="data.profile && !data.profile.withholdingAgent && !data.profile.reteIvaAgent" variant="info" title="No eres agente de retención">
-        Según tu configuración de Compras no practicas retenciones. Si esto cambió, actualízalo en
-        <RouterLink :to="{ name: 'purchases-settings' }" class="font-medium text-primary hover:underline">Compras → Configuración</RouterLink>.
+        Según tus datos fiscales no practicas retenciones. Si esto cambió, actualízalo en
+        <RouterLink :to="{ name: 'settings-fiscal', query: { campo: 'withholdingAgent' } }" class="font-medium text-primary hover:underline">Configuración › Datos fiscales</RouterLink>.
       </Alert>
 
       <div class="grid gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">

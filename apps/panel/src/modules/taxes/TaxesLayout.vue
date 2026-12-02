@@ -42,7 +42,7 @@ const sections = computed<Section[]>(() => {
     { name: 'taxes-certificates', label: 'Certificados', icon: FileCheck2 },
     { name: 'taxes-suffered', label: store.term('Te retuvieron', 'Retenciones sufridas'), icon: Undo2 },
     { name: 'taxes-calendar', label: 'Calendario', icon: CalendarDays },
-    { name: 'taxes-profile', label: store.term('Tus datos tributarios', 'Perfil tributario'), icon: Settings2 },
+    { name: 'taxes-profile', label: store.term('Avisos y datos fiscales', 'Configuración de impuestos'), icon: Settings2 },
   );
   return out;
 });

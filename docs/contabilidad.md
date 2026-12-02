@@ -512,3 +512,15 @@ Saldos iniciales** (patrimonio), y muestra un resumen en lenguaje sencillo antes
 inicial se registra aparte, desde Inventario › Ajustes › «Inventario inicial». En el formulario avanzado,
 con tipo «Saldos iniciales», un aviso propone mover al lado correcto un valor escrito en el lado contrario
 a la naturaleza de la cuenta (p. ej. crédito en un banco).
+
+## Datos fiscales unificados
+
+El **marco contable** (`NIIF_PYMES`/`MICRO`) y el **tipo de negocio** ya no se guardan en `AccountingSettings`: son datos
+fiscales del negocio (`BusinessFiscalProfile`, `apps/api/src/fiscal/fiscal-profile.service.ts`) que se llenan una sola vez
+y reutilizan todos los módulos. El asistente (`POST /accounting/setup`) y `PATCH /accounting/settings` los siguen aceptando
+(proxy por una versión); `GET /accounting/settings` los lee de los datos unificados y trae `fiscalMissing`.
+En Compras, agente de retención, agente de ReteIVA (y su motivo) y «IVA descontable» (= responsable de IVA) también son
+datos fiscales del negocio: `PUT /purchases/settings` los reenvía; la tarifa/bases de ReteICA y las cuentas de gastos se
+quedan en Compras. Los asientos de compras leen «responsable de IVA» de los datos unificados.
+La primera lectura de cada comercio unifica lo que había en cada módulo (gana el valor más reciente; cada diferencia queda
+en la auditoría `fiscal.merge_conflict` y en `GET /api/fiscal/conflicts` para que el contador la revise).

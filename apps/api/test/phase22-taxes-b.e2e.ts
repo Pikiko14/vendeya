@@ -83,7 +83,7 @@ describe('Fase 22 — Impuestos parte B', () => {
   };
   const setup = async (m: TestMerchant, nit: string, personType: 'NATURAL' | 'JURIDICA', regime = 'RESPONSABLE_IVA') => {
     await http.post('/api/accounting/setup').set(auth(m.token)).send({ businessType: 'RETAIL', framework: 'MICRO', startDate: `${year - 1}-01-01`, banks: [{ name: 'Bancolombia', kind: 'BANK' }] }).expect(200);
-    await prisma.system.fiscalProfile.create({ data: { merchantId: m.merchantId, party: { personType, idType: 'NIT', idNumber: nit, name: `Comercio ${nit}`, address: 'Calle 1 # 2-3', email: `conta-${nit}@test.co` }, regime, responsibilities: [] } });
+    await http.put('/api/fiscal/business').set(auth(m.token)).send({ personType, idType: 'NIT', nit, legalName: `Comercio ${nit}`, address: 'Calle 1 # 2-3', billingEmail: `conta-${nit}@test.co`, responsableIva: regime === 'RESPONSABLE_IVA' }).expect(200);
     return (await http.get('/api/locations').set(auth(m.token)).expect(200)).body[0].id as string;
   };
   const edoc = (m: TestMerchant, o: { subtotals?: Array<{ rate: number; base: number; tax: number }>; excluded?: number; withholdings?: Array<{ scheme: string; amount: number }> }) => {
@@ -455,7 +455,7 @@ describe('Fase 22 — Impuestos parte B', () => {
   });
 
   it('multi-tenant: otro comercio no ve establecimientos, declaraciones municipales ni movimientos', async () => {
-    const estA = await prisma.system.taxEstablishment.findFirstOrThrow({ where: { merchantId: a.merchantId } });
+    const estA = { id: (await prisma.system.locationFiscalProfile.findFirstOrThrow({ where: { merchantId: a.merchantId } })).locationId };
     const est = (await http.get('/api/taxes/establishments').set(auth(b.token)).expect(200)).body.establishments;
     expect(est.map((x: { id: string }) => x.id)).not.toContain(estA.id);
     await http.put(`/api/taxes/establishments/${estA.id}`).set(auth(b.token)).send({ hasAvisos: false }).expect(404);
@@ -463,7 +463,7 @@ describe('Fase 22 — Impuestos parte B', () => {
     expect((await http.get(`/api/taxes/declarations/ICA/${cur}?jurisdiction=11001`).set(auth(b.token)).expect(200)).body).toMatchObject({ id: null, status: 'PENDING' });
     const rows = await prisma.base.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.merchant_id', ${b.merchantId}, true)`;
-      return tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "TaxEstablishment" WHERE id = ${estA.id}::uuid`;
+      return tx.$queryRaw<Array<{ id: string }>>`SELECT "locationId" AS id FROM "LocationFiscalProfile" WHERE "locationId" = ${estA.id}::uuid`;
     });
     expect(rows).toEqual([]);
   });

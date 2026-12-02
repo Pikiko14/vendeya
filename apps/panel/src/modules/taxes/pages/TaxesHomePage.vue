@@ -10,6 +10,7 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import Skeleton from '@/components/ui/Skeleton.vue';
 import { accountingDay } from '@/modules/accounting/api';
 import HelpTip from '@/modules/accounting/components/HelpTip.vue';
+import FiscalMissingNotices from '@/modules/fiscal/components/FiscalMissingNotices.vue';
 import { dueText, dueTone, friendlyError, obligationRoute, obligationShort, taxesApi, taxLink, todayISO, type HomeCard, type TaxHome } from '../api';
 import FileDeclarationDialog from '../components/FileDeclarationDialog.vue';
 import PayDeclarationDialog from '../components/PayDeclarationDialog.vue';
@@ -93,7 +94,12 @@ const payOpen = computed({ get: () => !!payCard.value, set: (v) => !v && (payCar
 const upcoming = computed(() => home.value?.upcoming ?? []);
 const declarations = computed(() => home.value?.declarations ?? []);
 const alerts = computed(() => home.value?.alerts ?? []);
-const setupSteps = computed(() => [...(home.value?.setup ?? []), ...(home.value?.setupB ?? [])]);
+/** Si el API ya trae los datos fiscales que faltan, esos pasos se muestran una sola vez (con su enlace al campo exacto). */
+const fiscalMissing = computed(() => home.value?.fiscalMissing);
+const setupSteps = computed(() => {
+  const all = [...(home.value?.setup ?? []), ...(home.value?.setupB ?? [])];
+  return fiscalMissing.value?.length ? all.filter((s) => !s.action?.to?.startsWith('/configuracion/')) : all;
+});
 </script>
 
 <template>
@@ -111,6 +117,7 @@ const setupSteps = computed(() => [...(home.value?.setup ?? []), ...(home.value?
         <RouterLink :to="{ name: 'taxes-simple' }" class="font-medium text-primary hover:underline">Ver el SIMPLE</RouterLink>
       </p>
 
+      <FiscalMissingNotices v-if="fiscalMissing?.length" :items="fiscalMissing" />
       <section v-if="setupSteps.length" aria-label="Antes de empezar" class="space-y-2" data-testid="home-setup">
         <div v-for="(s, i) in setupSteps" :key="`${s.kind}-${i}`" class="flex flex-col gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm sm:flex-row sm:items-center">
           <AlertTriangle class="hidden h-4 w-4 shrink-0 text-warning sm:block" aria-hidden="true" />

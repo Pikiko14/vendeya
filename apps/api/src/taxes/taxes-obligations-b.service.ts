@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { daysBetween, dueInText, municipalDueDate, parseTaxPeriod, TAX_B_MESSAGES, TAX_OBLIGATIONS, taxPeriodEnded, taxPeriodsOfYear, type TaxObligation } from '@vendeya/shared';
+import { daysBetween, dueInText, fiscalDeepLink, municipalDueDate, parseTaxPeriod, TAX_B_MESSAGES, TAX_OBLIGATIONS, taxPeriodEnded, taxPeriodsOfYear, type TaxObligation } from '@vendeya/shared';
+import { FiscalProfileService } from '../fiscal/fiscal-profile.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { Obligation } from './taxes-calendar.service';
 import { TaxIncService } from './taxes-inc.service';
@@ -64,6 +65,7 @@ export class TaxObligationsBService {
     private readonly local: TaxLocalService,
     private readonly inc: TaxIncService,
     private readonly simple: TaxSimpleService,
+    private readonly fiscal: FiscalProfileService,
   ) {}
 
   /** Meses con movimientos de ingresos, ReteICA practicada e impuesto al consumo. */
@@ -83,8 +85,8 @@ export class TaxObligationsBService {
   }
 
   async list(year: number, profile: ResolvedTaxProfile, today: string): Promise<Obligation[]> {
-    const [tp, purchase, ests, pb] = await Promise.all([this.prisma.db.taxProfile.findFirst(), this.prisma.db.purchaseSettings.findFirst(), this.local.establishmentRows(), this.inc.profileB(year)]);
-    const isSimple = tp?.taxRegime === 'SIMPLE';
+    const [b, purchase, ests, pb] = await Promise.all([this.fiscal.business(), this.prisma.db.purchaseSettings.findFirst(), this.local.establishmentRows(), this.inc.profileB(year)]);
+    const isSimple = b.taxRegime === 'SIMPLE';
     const decls = await this.prisma.db.taxDeclaration.findMany({ where: { obligation: { in: B_OBLIGATIONS }, OR: [{ period: { startsWith: `${year}-` } }, { period: String(year) }] } });
     const activity = await this.activity(year);
     const out: Obligation[] = [];
@@ -178,8 +180,7 @@ export class TaxObligationsBService {
   async cards(profile: ResolvedTaxProfile, today: string, upcoming: Obligation[]) {
     const cards: Array<Record<string, unknown>> = [];
     const year = Number(today.slice(0, 4));
-    const tp = await this.prisma.db.taxProfile.findFirst();
-    const isSimple = tp?.taxRegime === 'SIMPLE';
+    const isSimple = (await this.fiscal.business()).taxRegime === 'SIMPLE';
     const pb = await this.inc.profileB(year);
     const current = (list: Obligation[], obligation: TaxObligation, jurisdiction?: string | null) => list.find((o) => o.obligation === obligation && (o.jurisdiction ?? null) === (jurisdiction ?? null) && !o.ended) ?? list.find((o) => o.obligation === obligation && (o.jurisdiction ?? null) === (jurisdiction ?? null) && o.status !== 'PAID');
     const all = await this.list(year, profile, today);
@@ -206,18 +207,19 @@ export class TaxObligationsBService {
     return cards;
   }
 
-  /** Pasos de configuración pendientes de la parte B. */
+  /** Pasos de configuración pendientes de la parte B (los datos fiscales se completan en Configuración). */
   async setup(): Promise<Array<{ kind: string; message: string; action: { label: string; to: string } }>> {
-    const [ests, tp, accounting] = await Promise.all([this.local.establishmentRows(), this.prisma.db.taxProfile.findFirst(), this.prisma.db.accountingSettings.findFirst({ select: { configured: true } })]);
+    const [ests, b, accounting, locations] = await Promise.all([this.local.establishmentRows(), this.fiscal.business(), this.prisma.db.accountingSettings.findFirst({ select: { configured: true } }), this.prisma.db.location.findMany({ where: { deletedAt: null, active: true }, orderBy: { createdAt: 'asc' }, select: { id: true } })]);
     const out: Array<{ kind: string; message: string; action: { label: string; to: string } }> = [];
-    if (accounting?.configured && !ests.length) out.push({ kind: 'ESTABLISHMENTS', message: TAX_B_MESSAGES.NO_ESTABLISHMENTS, action: { label: 'Registrar establecimientos', to: '/impuestos/configuracion' } });
+    if (accounting?.configured && !ests.length) out.push({ kind: 'ESTABLISHMENTS', message: TAX_B_MESSAGES.NO_ESTABLISHMENTS, action: { label: 'Completar sedes', to: fiscalDeepLink('cityCode', locations[0]?.id ?? null) } });
     const year = Number(new Date(Date.now() - 5 * 3600_000).toISOString().slice(0, 4));
     for (const city of [...new Set(ests.map((e) => e.cityCode))]) {
       const cfg = await this.params.municipal(city, year);
       if (!cfg || !cfg.researched) out.push({ kind: 'CITY_NOT_LOADED', message: `${cfg?.name ?? (await this.params.cityName(city))}: ${TAX_B_MESSAGES.CITY_NOT_LOADED}`, action: { label: 'Ver establecimientos', to: '/impuestos/configuracion' } });
     }
-    if (ests.some((e) => !e.ciiu)) out.push({ kind: 'ACTIVITY', message: TAX_B_MESSAGES.ACTIVITY_REQUIRED, action: { label: 'Completar actividad', to: '/impuestos/configuracion' } });
-    if (tp?.taxRegime === 'SIMPLE' && !tp.simpleGroup) out.push({ kind: 'SIMPLE_GROUP', message: TAX_B_MESSAGES.SIMPLE_GROUP_REQUIRED, action: { label: 'Elegir actividad', to: '/impuestos/configuracion' } });
+    const noActivity = ests.find((e) => !e.ciiu && e.icaRateOverridePerMil === null);
+    if (noActivity) out.push({ kind: 'ACTIVITY', message: TAX_B_MESSAGES.ACTIVITY_REQUIRED, action: { label: 'Completar actividad', to: fiscalDeepLink('ciiu', noActivity.locationId) } });
+    if (b.taxRegime === 'SIMPLE' && !b.simpleGroup) out.push({ kind: 'SIMPLE_GROUP', message: TAX_B_MESSAGES.SIMPLE_GROUP_REQUIRED, action: { label: 'Elegir actividad', to: fiscalDeepLink('simpleGroup') } });
     return out;
   }
 }

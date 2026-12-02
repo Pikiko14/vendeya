@@ -29,6 +29,7 @@ import {
 } from '@vendeya/shared';
 import { AuditService } from '../audit/audit.service';
 import { ctx, requireMerchantId } from '../common/context';
+import { FiscalProfileService } from '../fiscal/fiscal-profile.service';
 import { PrismaService, type Tx } from '../prisma/prisma.service';
 import { AccountingCoreService } from './accounting-core.service';
 import { accountingConflict, bogotaDay, dayStart } from './accounting.util';
@@ -44,6 +45,7 @@ export class AccountingSetupService {
     private readonly prisma: PrismaService,
     private readonly core: AccountingCoreService,
     private readonly audit: AuditService,
+    private readonly fiscal: FiscalProfileService,
   ) {}
 
   // ───────────── Configuración ─────────────
@@ -69,14 +71,21 @@ export class AccountingSetupService {
     });
   }
 
+  /** Marco contable y tipo de negocio salen de los datos fiscales unificados (ya no de AccountingSettings). */
   async settingsView() {
-    const s = await this.settingsRow();
+    const [s, b] = await Promise.all([this.settingsRow(), this.fiscal.business()]);
     const me = ctx().userId ?? '';
     const prefs = (s?.userPrefs ?? {}) as Record<string, boolean>;
     return {
       configured: !!s?.configured,
-      framework: s?.framework ?? 'MICRO',
-      businessType: s?.businessType ?? 'RETAIL',
+      // Compatibilidad: se mantienen los valores por defecto; `configuredFramework`/`configuredBusinessType` dicen si de
+      // verdad están guardados en los datos fiscales (null si no).
+      framework: b.accountingFramework ?? 'MICRO',
+      businessType: b.businessType ?? 'RETAIL',
+      configuredFramework: b.accountingFramework ?? null,
+      configuredBusinessType: b.businessType ?? null,
+      /** Datos fiscales del negocio que faltan (se editan en Configuración → Datos fiscales). */
+      fiscalMissing: await this.fiscal.missing('accounting'),
       startDate: s?.startDate ? bogotaDay(s.startDate) : null,
       accountantMode: typeof prefs[me] === 'boolean' ? prefs[me] : ctx().role === 'ACCOUNTANT',
       paymentAccounts: s?.configured ? await this.paymentAccounts() : [],
@@ -249,7 +258,7 @@ export class AccountingSetupService {
           await this.setMethodRule(tx, m.method, b.account.id);
         }
         await this.core.genericThirdParty(tx);
-        const data = { configured: true, framework: dto.framework, businessType: dto.businessType, startDate: dayStart(dto.startDate), defaultsVersion: ACCOUNTING_DEFAULTS_VERSION };
+        const data = { configured: true, startDate: dayStart(dto.startDate), defaultsVersion: ACCOUNTING_DEFAULTS_VERSION };
         await tx.accountingSettings.upsert({
           where: { merchantId },
           create: { ...data, configuredAt: new Date() } as never,
@@ -258,6 +267,8 @@ export class AccountingSetupService {
       },
       { timeout: 60_000, maxWait: 20_000 },
     );
+    // Marco contable y tipo de negocio: datos fiscales unificados (el asistente los reutiliza si ya están).
+    await this.fiscal.patchBusiness({ accountingFramework: dto.framework, businessType: dto.businessType }, 'ACCOUNTING');
     const imported = await this.importThirdParties();
     await this.audit.log('accounting.setup', 'AccountingSettings', merchantId, before, { ...dto, importedThirdParties: imported });
     return { ...(await this.settingsView()), importedThirdParties: imported };
@@ -273,8 +284,6 @@ export class AccountingSetupService {
     await this.prisma.tx(async (tx) => {
       const row = await tx.accountingSettings.findFirst();
       const data: Record<string, unknown> = {};
-      if (dto.framework) data.framework = dto.framework;
-      if (dto.businessType) data.businessType = dto.businessType;
       if (dto.startDate) data.startDate = dayStart(dto.startDate);
       if (dto.cashShortageTreatment) data.cashShortageTreatment = dto.cashShortageTreatment;
       if (dto.fees) {
@@ -294,6 +303,7 @@ export class AccountingSetupService {
       }
       await tx.accountingSettings.upsert({ where: { merchantId }, create: data as never, update: data });
     });
+    if (dto.framework || dto.businessType) await this.fiscal.patchBusiness({ accountingFramework: dto.framework, businessType: dto.businessType }, 'ACCOUNTING');
     const after = await this.settingsView();
     // La preferencia de vista no es un cambio contable: no se audita sola.
     if (Object.keys(dto).some((k) => k !== 'accountantMode')) await this.audit.log('accounting.settings', 'AccountingSettings', merchantId, before, after);

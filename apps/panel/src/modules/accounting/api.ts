@@ -1,4 +1,4 @@
-import { formatCOP, formatDate, paymentFee, SOURCE_TYPES, thirdPartyDv, voucherDisplayNumber, type PlanFeature, type Role } from '@vendeya/shared';
+import { formatCOP, formatDate, paymentFee, SOURCE_TYPES, thirdPartyDv, voucherDisplayNumber, type FiscalMissingItem, type PlanFeature, type Role } from '@vendeya/shared';
 import type { RouteLocationRaw } from 'vue-router';
 import { http } from '@/lib/api';
 import { downloadFile, uploadFile } from '@/lib/download';
@@ -53,12 +53,17 @@ export interface AccountingSettings {
   backfillQueued?: number;
   framework: Framework | null;
   businessType: BusinessType | string | null;
+  /** Marco y tipo de negocio guardados de verdad en los datos fiscales (null si no; `framework`/`businessType` traen el valor por defecto). */
+  configuredFramework?: Framework | null;
+  configuredBusinessType?: BusinessType | null;
   startDate: string | null;
   accountantMode?: boolean;
   paymentAccounts: PaymentAccount[];
   fees: MethodFee[];
   /** Faltantes de caja del POS: gasto del negocio o cuenta por cobrar al cajero. */
   cashShortageTreatment?: 'EXPENSE' | 'EMPLOYEE';
+  /** Datos fiscales del negocio que faltan (se editan en Configuración › Datos fiscales). */
+  fiscalMissing?: FiscalMissingItem[];
 }
 
 export interface SetupBank {

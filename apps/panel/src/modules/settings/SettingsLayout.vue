@@ -1,9 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import { cn } from '@/lib/utils';
-import { SETTINGS_SECTIONS } from './sections';
+import { useAuthStore } from '@/stores/auth';
+import { SETTINGS_SECTIONS, sectionRoles } from './sections';
 
 const route = useRoute();
+const auth = useAuthStore();
+/** El contador y solo lectura solo ven Datos fiscales y Sedes. */
+const sections = computed(() => SETTINGS_SECTIONS.filter((s) => auth.hasRole(...sectionRoles(s))));
 const isActive = (path: string) => route.path === `/configuracion/${path}` || route.path.startsWith(`/configuracion/${path}/`);
 </script>
 
@@ -14,7 +19,7 @@ const isActive = (path: string) => route.path === `/configuracion/${path}` || ro
       <nav aria-label="Secciones de configuración" class="-mx-4 mb-6 border-b border-border px-4 lg:mx-0 lg:mb-0 lg:border-0 lg:px-0">
         <p class="mb-2 hidden px-3 text-xs font-medium uppercase tracking-wide text-fg-muted lg:block">Configuración</p>
         <ul class="scrollbar-none flex gap-1 overflow-x-auto lg:sticky lg:top-20 lg:flex-col">
-          <li v-for="s in SETTINGS_SECTIONS" :key="s.name" class="shrink-0">
+          <li v-for="s in sections" :key="s.name" class="shrink-0">
             <RouterLink
               :to="{ name: s.name }"
               :aria-current="isActive(s.path) ? 'page' : undefined"

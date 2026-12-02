@@ -377,3 +377,18 @@ tomar la compra como costo o gasto (y el IVA descontable si aplica). El vendedor
 
 **Simulado**: transmisión y validación (rechazo con documento `999999999` o nombre con «RECHAZAR»,
 código `DSAJ43b`). En modo **real** el adaptador responde «no configurado» hasta implementarlo (ver §5).
+
+## 10. Datos fiscales unificados (emisor)
+
+Desde la migración `20261220110000_fiscal_unified` los datos del emisor (tipo de persona, documento y DV, razón social,
+nombre comercial, régimen, responsabilidades del RUT, correo de facturación, dirección, municipio y teléfono) ya no se
+guardan en `FiscalProfile.party`: se leen de los **datos fiscales unificados** (`BusinessFiscalProfile`, servicio
+`apps/api/src/fiscal/fiscal-profile.service.ts`), que también usan Contabilidad, Impuestos, Compras y el POS.
+`EInvoicingSettingsService.profile()` arma el emisor desde ahí; `FiscalProfile` conserva solo lo del proveedor
+(modo, ambiente, credenciales cifradas), la conservación y las retenciones sugeridas.
+
+- Se editan en `PUT /api/fiscal/business` (Configuración → Datos fiscales). `PUT /einvoicing/settings` sigue aceptando
+  `party` por una versión (proxy: escribe en los datos unificados) y conserva `retentionYears`/`retentionDefaults`.
+- Régimen en la factura: `RESPONSABLE_IVA` si es responsable de IVA; si no, `SIMPLE` o `NO_RESPONSABLE_IVA`.
+- `GET /einvoicing/settings` trae `fiscalMissing` (datos que faltan, con el enlace para completarlos).
+- Contrato completo: `fiscal-unificado-api.md`.

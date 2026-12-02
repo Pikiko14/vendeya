@@ -242,7 +242,11 @@ export function readinessSteps(issues: string[]): ReadinessStep[] {
   return issues.map((text) => {
     const t = text.toLowerCase();
     if (/resoluci|clave técnica|numeraci/.test(t)) return { text, label: 'Ir a Resoluciones', to: { name: 'einvoicing-resolutions' } };
-    if (/datos fiscales|municipio|dirección|direccion|proveedor|credenciales/.test(t)) return { text, label: 'Ir a Configuración fiscal', to: { name: 'einvoicing-settings' } };
+    if (/proveedor|credenciales/.test(t)) return { text, label: 'Ir a Configuración', to: { name: 'einvoicing-settings' } };
+    // Los datos del emisor viven en Configuración › Datos fiscales (una sola fuente).
+    if (/municipio|dane/.test(t)) return { text, label: 'Completar en Datos fiscales', to: { name: 'settings-fiscal', query: { campo: 'cityCode' } } };
+    if (/dirección|direccion/.test(t)) return { text, label: 'Completar en Datos fiscales', to: { name: 'settings-fiscal', query: { campo: 'address' } } };
+    if (/datos fiscales/.test(t)) return { text, label: 'Completar en Datos fiscales', to: { name: 'settings-fiscal', query: { campo: 'nit' } } };
     return { text, label: 'Ir a Habilitación', to: { name: 'einvoicing-enablement' } };
   });
 }

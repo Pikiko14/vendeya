@@ -7,6 +7,7 @@ import type { RetentionPaymentData } from '../accounting/accounting-taxes.plans'
 import { voucherDisplayNumber, type VoucherType } from '@vendeya/shared';
 import { AuditService } from '../audit/audit.service';
 import { ctx, requireMerchantId } from '../common/context';
+import { FiscalProfileService } from '../fiscal/fiscal-profile.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { detectType, processImage } from '../storage/images';
 import { StorageService } from '../storage/storage.service';
@@ -46,6 +47,7 @@ export class TaxDeclarationsService {
     private readonly posting: AccountingPostingService,
     private readonly storage: StorageService,
     private readonly audit: AuditService,
+    private readonly fiscal: FiscalProfileService,
   ) {}
 
   private obligationOf(o: string): TaxObligation {
@@ -163,7 +165,7 @@ export class TaxDeclarationsService {
     if (existing && existing.status !== 'PENDING') taxConflict(TAX_MESSAGES.ALREADY_FILED, 'ALREADY_FILED');
     if (dto.filedAt < p.toExclusive) taxBad('La fecha de presentación debe ser posterior al fin del periodo', 'FILED_BEFORE_PERIOD_END');
     if (obligation === 'IVA') {
-      const isSimple = (await this.prisma.db.taxProfile.findFirst({ select: { taxRegime: true } }))?.taxRegime === 'SIMPLE';
+      const isSimple = (await this.fiscal.business()).taxRegime === 'SIMPLE';
       if (p.kind === 'YEAR' ? !isSimple : profile.periodicityConfirmed && profile.periodicity && IVA_PERIODICITIES[profile.periodicity].prefix !== p.code[0]) taxBad(TAX_MESSAGES.PERIOD_MISMATCH, 'PERIOD_MISMATCH');
     }
     const overrides = Object.fromEntries(Object.entries(dto.casillas ?? {}).map(([k, v]) => [Number(k), v]));

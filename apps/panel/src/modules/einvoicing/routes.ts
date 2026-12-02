@@ -21,7 +21,7 @@ export const einvoicingModule: PanelModule = {
         { path: 'reportes', name: 'einvoicing-reports', component: () => import('./pages/EInvoicingReportsPage.vue'), meta: meta('Reportes de facturación') },
         { path: 'resoluciones', name: 'einvoicing-resolutions', component: () => import('./pages/ResolutionsPage.vue'), meta: meta('Resoluciones de numeración') },
         { path: 'habilitacion', name: 'einvoicing-enablement', component: () => import('./pages/EnablementPage.vue'), meta: meta('Habilitación DIAN') },
-        { path: 'configuracion', name: 'einvoicing-settings', component: () => import('./pages/FiscalSettingsPage.vue'), meta: meta('Configuración fiscal') },
+        { path: 'configuracion', name: 'einvoicing-settings', component: () => import('./pages/FiscalSettingsPage.vue'), meta: meta('Configuración de facturación') },
       ],
     },
   ],

@@ -2217,3 +2217,86 @@ model TaxCertificateLog {
   @@unique([merchantId, dedupeKey])
   @@index([merchantId, thirdPartyId, kind])
 }
+
+/// Datos fiscales unificados del negocio (una fila por comercio): única fuente que leen Facturación electrónica,
+/// Contabilidad, Impuestos, Compras y el POS. Reemplaza los datos repetidos de FiscalProfile.party, TaxProfile,
+/// AccountingSettings (marco y tipo de negocio) y PurchaseSettings (agentes de retención), que quedan sin uso.
+model BusinessFiscalProfile {
+  merchantId               String    @id @db.Uuid
+  /// NATURAL | JURIDICA
+  personType               String?
+  /// NIT | CC | CE … (ID_TYPES)
+  idType                   String?
+  /// Número de documento sin DV.
+  nit                      String?
+  dv                       Int?
+  legalName                String?
+  tradeName                String?
+  /// ORDINARIO | SIMPLE
+  taxRegime                String?
+  simpleGroup              String?
+  /// Responsabilidades del RUT (O-13, O-15, O-23, O-47, R-99-PN).
+  responsibilities         String[]  @default([])
+  responsableIva           Boolean?
+  /// BIMESTRAL | CUATRIMESTRAL confirmada por el contador (null = se usa la sugerida).
+  ivaPeriodicity           String?
+  periodicityYear          Int?
+  periodicityConfirmedAt   DateTime?
+  periodicityConfirmedById String?   @db.Uuid
+  periodicityBasis         Json?
+  billingEmail             String?
+  address                  String?
+  /// Municipio principal (código DANE).
+  cityCode                 String?
+  cityName                 String?
+  phone                    String?
+  /// NIIF_PYMES | MICRO
+  accountingFramework      String?
+  /// RETAIL | WHOLESALE | RESTAURANT | SERVICES | OTHER
+  businessType             String?
+  withholdingAgent         Boolean   @default(false)
+  reteIvaAgent             Boolean   @default(false)
+  reteIvaAgentType         String?
+  incResponsible           Boolean?
+  incFranchise             Boolean   @default(false)
+  plasticBagsEnabled       Boolean   @default(false)
+  wizardCompletedAt        DateTime?
+  wizardCompletedById      String?   @db.Uuid
+  /// De dónde salió cada dato en la unificación: {campo: fuente}.
+  sources                  Json      @default("{}")
+  /// Diferencias encontradas al unificar: [{id, field, chosen, values:[{source, value, updatedAt}], reviewedAt}]
+  mergeConflicts           Json      @default("[]")
+  /// Fecha de la unificación desde los módulos (null = pendiente).
+  mergedAt                 DateTime?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+}
+
+/// Datos fiscales de una sede (municipio, actividad CIIU, ICA, avisos, impuesto al consumo). Reemplaza a
+/// TaxEstablishment para los cálculos (la tabla anterior queda sin uso).
+model LocationFiscalProfile {
+  locationId            String    @id @db.Uuid
+  merchantId            String    @db.Uuid
+  cityCode              String?
+  ciiu                  String?
+  activityLabel         String?
+  secondaryCiius        String[]  @default([])
+  icaGroup              String?
+  declaresIca           Boolean   @default(true)
+  icaRateOverridePerMil Decimal?  @db.Decimal(7, 3)
+  icaRateSource         String?
+  hasAvisos             Boolean   @default(false)
+  sellsWithInc          Boolean   @default(false)
+  isMain                Boolean   @default(false)
+  icaRegime             String?
+  icaPeriodicity        String?
+  bomberil              Boolean?
+  confirmedAt           DateTime?
+  confirmedById         String?   @db.Uuid
+  /// Establecimiento de Impuestos del que se unificó (si aplica).
+  legacyEstablishmentId String?   @db.Uuid
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([merchantId, cityCode])
+}

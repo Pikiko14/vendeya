@@ -6,6 +6,7 @@ import {
   type EDocStatus,
   type EDocumentType,
   type EnablementStep,
+  type FiscalMissingItem,
   type FiscalParty,
   type FiscalResponsibility,
   type InvoiceLineInput,
@@ -56,6 +57,8 @@ export interface EInvoicingSettings {
   enablement: EnablementItem[];
   ready: boolean;
   readinessIssues: string[];
+  /** Datos fiscales que faltan (se completan en Configuración › Datos fiscales). */
+  fiscalMissing?: FiscalMissingItem[];
 }
 
 export interface ProviderInput {
@@ -233,7 +236,8 @@ const P = '/einvoicing';
 
 export const einvoicingApi = {
   settings: (silent = false) => http.get<EInvoicingSettings>(`${P}/settings`, { silent }),
-  saveSettings: (body: { party: FiscalParty; retentionYears?: number; retentionDefaults?: RetentionDefaults }) => http.put<EInvoicingSettings>(`${P}/settings`, body),
+  /** Sin `party`: solo conservación y retenciones (los datos del emisor se editan en Configuración › Datos fiscales). */
+  saveSettings: (body: { party?: FiscalParty; retentionYears?: number; retentionDefaults?: RetentionDefaults }) => http.put<EInvoicingSettings>(`${P}/settings`, body),
   saveProvider: (body: ProviderInput) => http.put<EInvoicingSettings>(`${P}/settings/provider`, body),
   setEnablement: (step: EnablementStep, body: { status: EnablementStatus; notes?: string }) => http.patch<EnablementItem>(`${P}/enablement/${step}`, body),
   runTestSet: () => http.post<TestSetResult>(`${P}/enablement/test-set`),

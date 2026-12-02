@@ -28,7 +28,7 @@ const sections = computed<Section[]>(() => [
   { name: 'einvoicing-reports', label: 'Reportes', icon: BarChart3 },
   { name: 'einvoicing-resolutions', label: 'Resoluciones', icon: Hash, badge: store.alerts.length || undefined },
   { name: 'einvoicing-enablement', label: 'Habilitación DIAN', icon: ListChecks },
-  { name: 'einvoicing-settings', label: 'Configuración fiscal', icon: FileCog },
+  { name: 'einvoicing-settings', label: 'Configuración', icon: FileCog },
 ]);
 const notReady = computed(() => store.settings && !store.settings.ready && !emitting.value);
 </script>

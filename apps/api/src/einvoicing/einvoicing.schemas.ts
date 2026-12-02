@@ -16,7 +16,8 @@ export const retentionDefaultsSchema = z
 
 export const settingsSchema = z
   .object({
-    party: fiscalPartySchema,
+    /** Opcional: sin `party` solo se guardan la conservación y las retenciones (los datos fiscales no se tocan). */
+    party: fiscalPartySchema.optional(),
     retentionYears: z.number().int().min(5).max(20).optional(),
     retentionDefaults: retentionDefaultsSchema.optional(),
   })

@@ -52,6 +52,7 @@ import { bogotaDay, dayStart } from '../accounting/accounting.util';
 import { AiGatewayService } from '../ai/ai-gateway.service';
 import { AiService } from '../ai/ai.service';
 import { AuditService } from '../audit/audit.service';
+import { FiscalProfileService } from '../fiscal/fiscal-profile.service';
 import { ctx, requireMerchantId } from '../common/context';
 import { EventBus } from '../common/events';
 import { assertLocationAccess, locationFilter } from '../common/location-scope';
@@ -171,26 +172,29 @@ export class PurchasesService {
     private readonly plans: PlansService,
     private readonly gateway: AiGatewayService,
     private readonly ai: AiService,
+    private readonly fiscal: FiscalProfileService,
   ) {}
 
   // ───────────── Configuración y parámetros ─────────────
 
+  /**
+   * Agentes de retención y responsable de IVA salen de los datos fiscales unificados; las tarifas y bases de
+   * ReteICA y las cuentas de gastos siguen en PurchaseSettings (configuración operativa de Compras).
+   */
   async settings(): Promise<MerchantSettings> {
-    const [s, fp] = await Promise.all([this.prisma.db.purchaseSettings.findFirst(), this.prisma.db.fiscalProfile.findFirst({ select: { responsibilities: true, party: true } })]);
-    const partyResp = (fp?.party as { responsibilities?: unknown } | null)?.responsibilities;
-    const merchantResponsibilities = [...(fp?.responsibilities ?? []), ...(Array.isArray(partyResp) ? partyResp.filter((x): x is string => typeof x === 'string') : [])];
-    const stored = RETEIVA_AGENT_TYPE_KEYS.includes(s?.reteIvaAgentType as ReteIvaAgentType) ? (s!.reteIvaAgentType as ReteIvaAgentType) : null;
+    const [s, b] = await Promise.all([this.prisma.db.purchaseSettings.findFirst(), this.fiscal.business()]);
+    const stored = RETEIVA_AGENT_TYPE_KEYS.includes(b.reteIvaAgentType as ReteIvaAgentType) ? (b.reteIvaAgentType as ReteIvaAgentType) : null;
     const base = {
-      withholdingAgent: s?.withholdingAgent ?? false,
-      reteIvaAgent: s?.reteIvaAgent ?? false,
+      withholdingAgent: b.withholdingAgent,
+      reteIvaAgent: b.reteIvaAgent,
       reteIvaAgentType: stored,
       reteIcaPerMil: Number(s?.reteIcaPerMil ?? 0),
       reteIcaMinGoodsUvt: Number(s?.reteIcaMinGoodsUvt ?? 0),
       reteIcaMinServicesUvt: Number(s?.reteIcaMinServicesUvt ?? 0),
-      ivaDeductible: s?.ivaDeductible ?? true,
+      ivaDeductible: b.effectiveResponsableIva,
     };
-    // Responsable de IVA = su IVA de compras es descontable (configuración del comercio).
-    return { ...base, ivaResponsible: base.ivaDeductible, effectiveReteIvaAgentType: effectiveReteIvaAgentType(base, merchantResponsibilities) };
+    // Responsable de IVA = su IVA de compras es descontable (dato fiscal del negocio).
+    return { ...base, ivaResponsible: base.ivaDeductible, effectiveReteIvaAgentType: effectiveReteIvaAgentType(base, b.responsibilities) };
   }
 
   /**
@@ -226,6 +230,8 @@ export class PurchasesService {
     const { ivaResponsible: _ir, ...view } = s;
     return {
       ...view,
+      /** Datos fiscales del negocio que faltan (se editan en Configuración → Datos fiscales). */
+      fiscalMissing: await this.fiscal.missing('purchases'),
       reteIvaAgentTypes: RETEIVA_AGENT_TYPE_KEYS.map((k) => ({ value: k, ...RETEIVA_AGENT_TYPES[k] })),
       accountingConfigured: !!acc?.configured,
       expenseCategories: EXPENSE_CATEGORY_KEYS.map((key) => {
@@ -250,9 +256,13 @@ export class PurchasesService {
     const dto = purchaseSettingsSchema.parse(body);
     const merchantId = requireMerchantId();
     const before = await this.settingsView();
+    // Agentes de retención y responsable de IVA: datos fiscales unificados (formulario anterior, compatibilidad).
+    const fiscal: Record<string, unknown> = {};
+    for (const k of ['withholdingAgent', 'reteIvaAgent', 'reteIvaAgentType'] as const) if (dto[k] !== undefined) fiscal[k] = dto[k];
+    if (dto.ivaDeductible !== undefined) fiscal.responsableIva = dto.ivaDeductible;
+    if (Object.keys(fiscal).length) await this.fiscal.patchBusiness(fiscal, 'PURCHASES');
     await this.prisma.tx(async (tx) => {
       const data: Record<string, unknown> = {};
-      for (const k of ['withholdingAgent', 'reteIvaAgent', 'ivaDeductible', 'reteIvaAgentType'] as const) if (dto[k] !== undefined) data[k] = dto[k];
       for (const k of ['reteIcaPerMil', 'reteIcaMinGoodsUvt', 'reteIcaMinServicesUvt'] as const) if (dto[k] !== undefined) data[k] = new Prisma.Decimal(dto[k]!);
       await tx.purchaseSettings.upsert({ where: { merchantId }, create: data as never, update: data });
       if (dto.expenseAccounts?.length) {

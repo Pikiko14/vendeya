@@ -1,19 +1,19 @@
 import { Injectable } from '@nestjs/common';
-import type { TaxEstablishment } from '@prisma/client';
 import {
   computeIca,
   fillForm,
   formatCOP,
   icaRateFor,
+  fiscalDeepLink,
   MUNICIPALITIES,
   municipalDueDate,
-  normalizeCity,
   previousTaxPeriod,
   reteIcaRuleCheck,
   suggestIcaRegime,
   TAX_B_MESSAGES,
   TAX_DISCLAIMER,
   TAX_MESSAGES,
+  FISCAL_MESSAGES,
   taxEstablishmentSchema,
   taxPeriodEnded,
   type IcaPeriodicity,
@@ -23,7 +23,8 @@ import {
 } from '@vendeya/shared';
 import { bogotaDay } from '../accounting/accounting.util';
 import { AuditService } from '../audit/audit.service';
-import { ctx, requireMerchantId } from '../common/context';
+import { requireMerchantId } from '../common/context';
+import { FiscalProfileService, matchCityCode, type EstablishmentRow } from '../fiscal/fiscal-profile.service';
 import { PdfService } from '../orders/pdf.service';
 import { PrismaService, type Tx } from '../prisma/prisma.service';
 import { formHtml, formLines, renderPdf } from './taxes-docs';
@@ -59,6 +60,7 @@ export class TaxLocalService {
     private readonly ledger: TaxLedgerService,
     private readonly audit: AuditService,
     private readonly pdf: PdfService,
+    private readonly fiscal: FiscalProfileService,
   ) {}
 
   private read<T>(fn: (tx: Tx) => Promise<T>) {
@@ -67,12 +69,19 @@ export class TaxLocalService {
 
   // ───────────── Establecimientos ─────────────
 
-  async establishmentRows(activeOnly = true) {
-    return this.prisma.db.taxEstablishment.findMany({ where: activeOnly ? { active: true } : {}, orderBy: [{ isMain: 'desc' }, { createdAt: 'asc' }] });
+  /** Establecimientos = sedes con municipio en los datos fiscales unificados (TaxEstablishment ya no se usa). */
+  async establishmentRows(activeOnly = true): Promise<EstablishmentRow[]> {
+    return this.fiscal.establishmentRows(activeOnly);
+  }
+
+  /** Tarifa de una sede en el periodo: la propia (con su fuente) o la de la ciudad por actividad CIIU. */
+  private rateOf(cfg: MunicipalTaxConfig | null, e: EstablishmentRow, firstMonth: string, per: IcaPeriodicity) {
+    if (e.icaRateOverridePerMil !== null) return { perMil: e.icaRateOverridePerMil, code: e.ciiu ?? 'PROPIA', label: 'Tarifa propia de la sede', residual: false, verified: true, source: e.icaRateSource ?? undefined, note: undefined as string | undefined };
+    return cfg ? icaRateFor(cfg.ica, e.ciiu, firstMonth, per, e.icaGroup as never) : null;
   }
 
   /** Establecimiento principal (recibe los ingresos sin sede). */
-  mainOf(rows: TaxEstablishment[]) {
+  mainOf(rows: EstablishmentRow[]) {
     return rows.find((r) => r.isMain && r.active) ?? rows.find((r) => r.active) ?? null;
   }
 
@@ -94,7 +103,7 @@ export class TaxLocalService {
       const reg = await this.cityRegime(r.cityCode, year, profile);
       const per: IcaPeriodicity = (r.icaPeriodicity as IcaPeriodicity | null) ?? reg.periodicity;
       const firstMonth = per === 'ANUAL' ? `${year}-01` : bogotaDay(new Date()).slice(0, 4) === String(year) ? bogotaDay(new Date()).slice(0, 7) : `${year}-01`;
-      const rate = cfg ? icaRateFor(cfg.ica, r.ciiu, firstMonth, per, r.icaGroup as never) : null;
+      const rate = this.rateOf(cfg, r, firstMonth, per);
       const loc = locations.find((l) => l.id === r.locationId);
       out.push({
         id: r.id,
@@ -113,7 +122,10 @@ export class TaxLocalService {
         bomberil: r.bomberil,
         active: r.active,
         rate: rate ? { perMil: rate.perMil, code: rate.code, label: rate.label, residual: rate.residual, verified: rate.verified, source: rate.source ?? null, note: rate.note ?? null } : null,
-        rateMessage: !cfg || !cfg.researched ? TAX_B_MESSAGES.CITY_NOT_LOADED : !r.ciiu ? TAX_B_MESSAGES.ACTIVITY_REQUIRED : rate?.residual ? TAX_B_MESSAGES.ACTIVITY_RATE_MISSING : !rate ? TAX_B_MESSAGES.ACTIVITY_RATE_MISSING : null,
+        rateOverride: r.icaRateOverridePerMil !== null ? { perMil: r.icaRateOverridePerMil, source: r.icaRateSource } : null,
+        sellsWithInc: r.sellsWithInc,
+        editUrl: fiscalDeepLink('ciiu', r.locationId),
+        rateMessage: r.icaRateOverridePerMil !== null ? null : !cfg || !cfg.researched ? TAX_B_MESSAGES.CITY_NOT_LOADED : !r.ciiu ? TAX_B_MESSAGES.ACTIVITY_REQUIRED : rate?.residual ? TAX_B_MESSAGES.ACTIVITY_RATE_MISSING : !rate ? TAX_B_MESSAGES.ACTIVITY_RATE_MISSING : null,
         icaRegime: r.icaRegime,
         icaPeriodicity: r.icaPeriodicity,
         confirmed: !!r.confirmedAt,
@@ -127,50 +139,56 @@ export class TaxLocalService {
   }
 
   private matchCity(city: string | null | undefined): string | null {
-    const n = normalizeCity(city);
-    if (!n) return null;
-    return MUNICIPALITIES.find((m) => m.aliases.includes(n) || normalizeCity(m.name) === n)?.code ?? null;
+    return matchCityCode(city);
   }
 
-  private async checkLocation(locationId: string | null | undefined) {
-    if (!locationId) return;
-    const loc = await this.prisma.db.location.findFirst({ where: { id: locationId, deletedAt: null }, select: { id: true } });
-    if (!loc) taxNotFound('No encontramos esa sede', 'LOCATION_NOT_FOUND');
+  private toFiscal(dto: Record<string, unknown>) {
+    const out: Record<string, unknown> = {};
+    for (const k of ['cityCode', 'ciiu', 'activityLabel', 'icaGroup', 'isMain', 'hasAvisos', 'icaRegime', 'icaPeriodicity', 'bomberil'] as const) if (dto[k] !== undefined) out[k] = dto[k];
+    if (dto.active !== undefined) out.declaresIca = dto.active;
+    return out;
   }
 
+  private async establishmentOf(locationId: string) {
+    return (await this.establishmentRows(false)).find((e) => e.locationId === locationId) ?? null;
+  }
+
+  /**
+   * Formulario anterior de establecimientos (compatibilidad por una versión): escribe los datos fiscales de la sede
+   * (`PUT /fiscal/locations/:id`). Sin sede ya no se puede: el establecimiento es la sede.
+   */
   async createEstablishment(body: unknown) {
     const dto = taxEstablishmentSchema.parse(body);
-    await this.checkLocation(dto.locationId);
-    const any = await this.prisma.db.taxEstablishment.count({ where: { active: true } });
-    const isMain = dto.isMain ?? any === 0;
-    const confirmed = dto.icaRegime || dto.icaPeriodicity ? { confirmedAt: new Date(), confirmedById: ctx().userId ?? null } : {};
-    const row = await this.prisma.tx(async (tx) => {
-      if (isMain) await tx.taxEstablishment.updateMany({ where: { isMain: true }, data: { isMain: false } });
-      try {
-        return await tx.taxEstablishment.create({ data: { ...dto, locationId: dto.locationId ?? null, isMain, ...confirmed } as never });
-      } catch {
-        taxBad('Esa sede ya tiene un establecimiento registrado', 'ESTABLISHMENT_EXISTS');
-      }
-    });
-    await this.audit.log('taxes.establishment', 'TaxEstablishment', row.id, null, dto);
+    if (!dto.locationId) taxBad(FISCAL_MESSAGES.LOCATION_REQUIRED, 'LOCATION_REQUIRED');
+    const current = await this.establishmentOf(dto.locationId);
+    if (current) taxBad('Esa sede ya tiene un establecimiento registrado', 'ESTABLISHMENT_EXISTS');
+    const any = (await this.establishmentRows()).length;
+    await this.fiscal.patchLocation(dto.locationId, { ...this.toFiscal(dto), isMain: dto.isMain ?? any === 0, declaresIca: dto.active ?? true }, 'TAXES');
+    const row = (await this.establishmentOf(dto.locationId))!;
+    await this.audit.log('taxes.establishment', 'LocationFiscalProfile', row.locationId, null, dto);
     return row;
   }
 
+  /** `id` es la sede (o el id del establecimiento anterior, que se traduce a su sede). */
   async updateEstablishment(id: string, body: unknown) {
     const dto = taxEstablishmentSchema.partial().parse(body);
-    const before = await this.prisma.db.taxEstablishment.findFirst({ where: { id } });
+    let locationId = id;
+    let before = await this.establishmentOf(id);
+    if (!before) {
+      const legacy = await this.prisma.db.locationFiscalProfile.findFirst({ where: { legacyEstablishmentId: id }, select: { locationId: true } });
+      if (legacy) {
+        locationId = legacy.locationId;
+        before = await this.establishmentOf(locationId);
+      }
+    }
     if (!before) taxNotFound('No encontramos ese establecimiento', 'ESTABLISHMENT_NOT_FOUND');
-    if (dto.locationId !== undefined) await this.checkLocation(dto.locationId);
-    const confirmed = dto.icaRegime !== undefined || dto.icaPeriodicity !== undefined ? { confirmedAt: new Date(), confirmedById: ctx().userId ?? null } : {};
-    const row = await this.prisma.tx(async (tx) => {
-      if (dto.isMain) await tx.taxEstablishment.updateMany({ where: { isMain: true, id: { not: id } }, data: { isMain: false } });
-      return tx.taxEstablishment.update({ where: { id }, data: { ...dto, ...confirmed } as never });
-    });
-    await this.audit.log('taxes.establishment', 'TaxEstablishment', id, before, dto);
-    return row;
+    if (dto.locationId !== undefined && dto.locationId !== locationId) taxBad('El establecimiento es la sede: para otra sede completa sus datos fiscales en Configuración → Sedes.', 'LOCATION_CHANGE_NOT_ALLOWED');
+    await this.fiscal.patchLocation(locationId, this.toFiscal(dto), 'TAXES');
+    await this.audit.log('taxes.establishment', 'LocationFiscalProfile', locationId, before, dto);
+    return (await this.establishmentOf(locationId))!;
   }
 
-  /** Crea los establecimientos de las sedes cuya ciudad reconocemos (la primera queda como principal). */
+  /** Completa el municipio de las sedes cuya ciudad reconocemos (la primera queda como principal). */
   async syncFromLocations() {
     const locations = await this.prisma.db.location.findMany({ where: { deletedAt: null, active: true }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, city: true } });
     const existing = await this.establishmentRows(false);
@@ -181,13 +199,12 @@ export class TaxLocalService {
       if (existing.some((e) => e.locationId === l.id)) continue;
       const code = this.matchCity(l.city);
       if (!code) {
-        skipped.push({ locationId: l.id, name: l.name, city: l.city, reason: 'No reconocemos la ciudad de la sede: créalo a mano con el código DANE del municipio.' });
+        skipped.push({ locationId: l.id, name: l.name, city: l.city, reason: 'No reconocemos la ciudad de la sede: indica su municipio (código DANE) en Configuración → Sedes.' });
         continue;
       }
-      const row = await this.prisma.db.taxEstablishment.create({ data: { locationId: l.id, name: l.name, cityCode: code, isMain: !hasMain } as never });
+      await this.fiscal.patchLocation(l.id, { cityCode: code, isMain: !hasMain }, 'TAXES_SYNC');
       hasMain = true;
-      created.push(row.id);
-      await this.audit.log('taxes.establishment', 'TaxEstablishment', row.id, null, { locationId: l.id, cityCode: code, source: 'SYNC' });
+      created.push(l.id);
     }
     return { created: created.length, skipped, establishments: (await this.establishments()).establishments };
   }
@@ -195,7 +212,7 @@ export class TaxLocalService {
   // ───────────── Régimen y periodicidad por ciudad ─────────────
 
   /** Atribución de ingresos y ReteICA sufrida por ciudad en un rango (ver DIAN_EXPLAIN). */
-  async attribution(from: string, toExclusive: string, rowsIn?: TaxEstablishment[]) {
+  async attribution(from: string, toExclusive: string, rowsIn?: EstablishmentRow[]) {
     const m = requireMerchantId();
     const r = periodDates({ from, toExclusive });
     const rows = await this.read((tx) =>
@@ -262,7 +279,7 @@ export class TaxLocalService {
     let prevYearTax: number | null = null;
     if (cfg && prev.complete) {
       const ests0 = ests[0];
-      const rate = icaRateFor(cfg.ica, ests0?.ciiu, `${year - 1}-01`, 'ANUAL', ests0?.icaGroup as never);
+      const rate = ests0 ? this.rateOf(cfg, ests0, `${year - 1}-01`, 'ANUAL') : icaRateFor(cfg.ica, null, `${year - 1}-01`, 'ANUAL');
       prevYearTax = rate ? Math.round((prev.amount * rate.perMil) / 1000) : null;
     }
     const suggested = cfg
@@ -282,7 +299,7 @@ export class TaxLocalService {
     if (!/^\d{5}$/.test(cityCode)) taxBad(TAX_B_MESSAGES.JURISDICTION_REQUIRED, 'JURISDICTION_REQUIRED');
     const p = periodOrFail(key, ['BIMESTER', 'YEAR']);
     const profile = await this.profile.resolved();
-    const tp = await this.prisma.db.taxProfile.findFirst({ select: { taxRegime: true } });
+    const tp = { taxRegime: (await this.fiscal.business()).taxRegime };
     const ests = await this.establishmentRows();
     const inCity = ests.filter((e) => e.cityCode === cityCode);
     if (!inCity.length) taxNotFound(TAX_B_MESSAGES.NO_ESTABLISHMENTS, 'ESTABLISHMENT_NOT_FOUND');
@@ -296,8 +313,8 @@ export class TaxLocalService {
     const warnings: string[] = [];
     const lines = inCity.map((e) => {
       const inc = bucket?.byEstablishment.get(e.id) ?? { income: 0, returns: 0 };
-      const rate = cfg ? icaRateFor(cfg.ica, e.ciiu, p.months[0]!, periodicity, e.icaGroup as never) : null;
-      if (cfg?.researched && !e.ciiu) warnings.push(`${e.name}: ${TAX_B_MESSAGES.ACTIVITY_REQUIRED}`);
+      const rate = this.rateOf(cfg, e, p.months[0]!, periodicity);
+      if (cfg?.researched && !e.ciiu && e.icaRateOverridePerMil === null) warnings.push(`${e.name}: ${TAX_B_MESSAGES.ACTIVITY_REQUIRED}`);
       else if (cfg?.researched && (!rate || rate.residual)) warnings.push(`${e.name}: ${TAX_B_MESSAGES.ACTIVITY_RATE_MISSING}`);
       if (rate && !rate.verified) warnings.push(`${e.name}: la tarifa de ${rate.perMil.toLocaleString('es-CO')} por mil (${rate.label}) está por validar${rate.note ? ` — ${rate.note}` : ''}.`);
       return { establishmentId: e.id, name: e.name, locationId: e.locationId, ciiu: e.ciiu, isMain: e.isMain, avisos: e.hasAvisos, income: inc.income, returns: inc.returns, base: inc.income - inc.returns, rate: rate ? { perMil: rate.perMil, code: rate.code, label: rate.label, residual: rate.residual, verified: rate.verified, source: rate.source ?? null } : null };

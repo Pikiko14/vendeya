@@ -72,6 +72,9 @@ async function makeRouter(path = '/impuestos') {
       { path: '/compras/notas-credito/:id', name: 'purchase-credit-note', component: stub },
       { path: '/compras/caja-menor', name: 'purchases-petty-cash', component: stub },
       { path: '/compras/configuracion', name: 'purchases-settings', component: stub },
+      { path: '/configuracion/fiscal', name: 'settings-fiscal', component: stub },
+      { path: '/configuracion/sedes', name: 'settings-locations', component: stub },
+      { path: '/configuracion/sedes/:id', name: 'settings-location', component: stub },
       ...taxesModule.routes,
     ],
   });
@@ -573,77 +576,63 @@ describe('certificados de retención', () => {
 
 // ───────────────────────── Perfil y periodicidad ─────────────────────────
 
-describe('perfil tributario y periodicidad', () => {
-  it('muestra la sugerencia con su explicación y confirma con motivo si difiere', async () => {
+const FISCAL_SUMMARY = {
+  business: {
+    nit: '900123456', dv: 8, idType: 'NIT', personType: 'JURIDICA', legalName: 'Moda SAS', tradeName: null, taxRegime: 'ORDINARIO', simpleGroup: null,
+    responsibilities: ['R-99-PN'], granContribuyente: false, responsableIva: true, ivaPeriodicity: 'CUATRIMESTRAL', periodicityConfirmed: false,
+    cityCode: '11001', cityName: 'Bogotá D.C.', accountingFramework: 'MICRO', businessType: 'RETAIL', withholdingAgent: true, reteIvaAgent: false,
+    incResponsible: null, incFranchise: false, plasticBagsEnabled: false,
+  },
+  locations: [],
+  wizardCompletedAt: '2026-11-30T10:00:00Z',
+  complete: true,
+  missingCount: 0,
+  editUrl: '/configuracion/fiscal',
+};
+
+describe('configuración de impuestos: datos fiscales en solo lectura', () => {
+  it('muestra el resumen con «Editar en Configuración» y la periodicidad se confirma en Datos fiscales (no aquí)', async () => {
     login('ACCOUNTANT');
-    getRoutes({ '/taxes/profile': PROFILE, '/accounting/settings': {} });
-    vi.mocked(http.post).mockResolvedValue({ ...PROFILE, periodicity: 'BIMESTRAL', periodicityConfirmed: true } as never);
+    getRoutes({ '/taxes/profile/b': {}, '/taxes/profile': PROFILE, '/fiscal/summary': FISCAL_SUMMARY, '/fiscal/missing': { module: 'taxes', items: [] }, '/taxes/establishments': {} });
     const router = await makeRouter('/impuestos/configuracion');
     const w = mount(TaxProfilePage, { attachTo: document.body, global: { plugins: [router] } });
     await flushPromises();
-    const s = w.get('[data-testid="periodicity-suggestion"]').text();
-    expect(s).toContain('Te sugerimos: Cada cuatro meses');
-    expect(s).toContain('$800.000.000');
-    expect(s).toContain('$4.581.508.000');
-    expect(s).toContain('92.000 UVT');
-    expect(w.text()).toContain('tomado de Facturación electrónica');
-
-    await w.get('[data-testid="periodicity-BIMESTRAL"]').setValue(true);
-    await w.get('#tax-periodicity-form').trigger('submit');
-    await flushPromises();
-    expect(w.text()).toContain('por qué eliges una periodicidad distinta');
-    expect(w.text()).toContain('Confirma que lo revisaste con tu contador');
+    const summary = w.get('[data-testid="fiscal-summary"]');
+    expect(summary.text()).toContain('900123456-8');
+    expect(summary.text()).toContain('Régimen ordinario');
+    expect(summary.get('[data-testid="fiscal-edit-link"]').attributes('href')).toBe('/configuracion/fiscal?campo=nit');
+    expect(summary.get('[data-testid="fiscal-edit-link"]').text()).toContain('Editar en Configuración');
+    // Ya no se piden aquí: NIT, tipo de persona, gran contribuyente, responsable de IVA, ciudad.
+    expect(w.find('#tax-nit').exists()).toBe(false);
+    expect(w.find('#tax-person').exists()).toBe(false);
+    expect(w.find('#tax-city').exists()).toBe(false);
+    expect(w.find('#tax-periodicity-form').exists()).toBe(false);
+    expect(w.get('[data-testid="periodicity-suggestion"]').text()).toContain('Te sugerimos: Cada cuatro meses');
+    expect(w.get('[data-testid="periodicity-edit"]').attributes('href')).toBe('/configuracion/fiscal?campo=ivaPeriodicity');
     expect(http.post).not.toHaveBeenCalled();
-
-    await w.get('#tax-reason').setValue('Somos responsables del art. 477');
-    await w.get('#tax-reviewed').setValue(true);
-    await w.get('#tax-periodicity-form').trigger('submit');
-    await flushPromises();
-    expect(http.post).toHaveBeenCalledWith('/taxes/profile/periodicity', { periodicity: 'BIMESTRAL', year: 2026, reason: 'Somos responsables del art. 477' });
-    expect(w.get('[data-testid="periodicity-confirmed"]').text()).toContain('Cada dos meses');
     w.unmount();
   });
 
-  it('si la contabilidad no tiene el año completo pide los ingresos y recalcula la sugerencia', async () => {
+  it('guarda solo los avisos y certificados; solo lectura no puede editar', async () => {
     login('OWNER');
-    getRoutes({ '/taxes/profile': { ...PROFILE, suggestion: { ...PROFILE.suggestion, incomeComplete: false, grossIncome: 0 } } });
-    vi.mocked(http.post).mockResolvedValue(PROFILE as never);
+    getRoutes({ '/taxes/profile/b': {}, '/taxes/profile': PROFILE, '/fiscal/summary': FISCAL_SUMMARY, '/fiscal/missing': { items: [] }, '/taxes/establishments': {} });
+    vi.mocked(http.put).mockResolvedValue({ ...PROFILE, autoCertificates: false } as never);
     const router = await makeRouter('/impuestos/configuracion');
-    const w = mount(TaxProfilePage, { global: { plugins: [router] } });
+    const w = mount(TaxProfilePage, { attachTo: document.body, global: { plugins: [router] } });
     await flushPromises();
-    expect(w.find('[data-testid="periodicity-incomplete"]').exists()).toBe(true);
-    await w.get('[data-testid="periodicity-income"]').setValue('5000000000');
-    await flushPromises();
-    expect(w.get('[data-testid="periodicity-suggestion"]').text()).toContain('Cada dos meses');
-    await w.get('[data-testid="periodicity-BIMESTRAL"]').setValue(true);
-    await w.get('#tax-reviewed').setValue(true);
-    await w.get('#tax-periodicity-form').trigger('submit');
-    await flushPromises();
-    expect(http.post).toHaveBeenCalledWith('/taxes/profile/periodicity', { periodicity: 'BIMESTRAL', year: 2026, previousYearGrossIncome: 5_000_000_000 });
-  });
-
-  it('guarda los datos del negocio y solo lectura no puede editar', async () => {
-    login('OWNER');
-    getRoutes({ '/taxes/profile': PROFILE });
-    vi.mocked(http.put).mockResolvedValue(PROFILE as never);
-    const router = await makeRouter('/impuestos/configuracion');
-    const w = mount(TaxProfilePage, { global: { plugins: [router] } });
-    await flushPromises();
-    await w.get('[data-testid="profile-nit"]').setValue('900.123');
-    await w.get('#tax-profile-form').trigger('submit');
-    expect(w.text()).toContain('Solo dígitos');
-    await w.get('[data-testid="profile-nit"]').setValue('900123456');
+    await w.get('#tax-auto-cert').trigger('click');
     await w.get('#tax-profile-form').trigger('submit');
     await flushPromises();
-    expect(http.put).toHaveBeenCalledWith('/taxes/profile', { personType: 'JURIDICA', nit: '900123456', granContribuyente: false, responsableIva: true, notifyEmails: [], autoCertificates: true });
+    expect(http.put).toHaveBeenCalledWith('/taxes/profile', { notifyEmails: [], autoCertificates: false });
+    w.unmount();
 
     setActivePinia(createPinia());
     login('READONLY');
     const r = mount(TaxProfilePage, { global: { plugins: [router] } });
     await flushPromises();
     expect(r.find('[data-testid="profile-save"]').exists()).toBe(false);
-    expect(r.find('[data-testid="periodicity-confirm"]').exists()).toBe(false);
     expect(r.text()).toContain('solo lectura');
+    expect(r.get('[data-testid="fiscal-edit-link"]').text()).toContain('Ver en Configuración');
   });
 });
 

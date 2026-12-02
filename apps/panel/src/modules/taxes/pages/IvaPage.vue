@@ -138,7 +138,7 @@ async function download(format: 'pdf' | 'xlsx') {
 
       <Alert v-if="!data.matchesProfile" variant="warning" title="Este periodo no es el de tu periodicidad">
         Tu perfil dice que declaras {{ data.periodicityLabel ?? 'con otra periodicidad' }}. Revisa en
-        <RouterLink :to="{ name: 'taxes-profile' }" class="font-medium text-primary hover:underline">tus datos tributarios</RouterLink>.
+        <RouterLink :to="{ name: 'settings-fiscal', query: { campo: 'ivaPeriodicity' } }" class="font-medium text-primary hover:underline">tus datos fiscales</RouterLink>.
       </Alert>
       <Alert v-if="data.estimated" variant="info" title="Valor estimado">{{ data.estimatedNote || 'El periodo aún no termina: el valor puede cambiar con nuevas ventas y compras.' }}</Alert>
 

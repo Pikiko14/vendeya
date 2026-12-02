@@ -11,6 +11,7 @@ import { accountingApi, currentMonth, monthNameCap, type AccountingSettings, typ
 import MonthPicker from '../components/MonthPicker.vue';
 import MonthSummaryView from '../components/MonthSummary.vue';
 import SetupWizard from '../components/SetupWizard.vue';
+import FiscalMissingNotices from '@/modules/fiscal/components/FiscalMissingNotices.vue';
 import { useAccountingStore } from '../store';
 
 const store = useAccountingStore();
@@ -59,6 +60,7 @@ function onSetupDone(s: AccountingSettings) {
           <MonthPicker v-model="month" label="Mes del resumen" />
         </template>
       </PageHeader>
+      <FiscalMissingNotices v-if="store.settings.fiscalMissing?.length" class="mb-5" :items="store.settings.fiscalMissing" />
       <div v-if="loading && !summary" class="grid grid-cols-2 gap-3 lg:grid-cols-4"><Skeleton v-for="i in 4" :key="i" class="h-36" /></div>
       <Alert v-else-if="error" variant="warning" title="No pudimos cargar el resumen">
         {{ error }} <Button variant="link" size="sm" class="ml-1" @click="load">Reintentar</Button>

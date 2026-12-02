@@ -69,7 +69,7 @@ const rateInfo = computed(() => store.profileB?.bagRate ?? null);
       <TaxDisclaimer :text="data.disclaimer" short />
       <Alert v-if="!data.plasticBagsEnabled" variant="info" title="No tienes activado el impuesto de bolsas" data-testid="bags-disabled">
         {{ TAX_B_MESSAGES.BAGS_DISABLED }}
-        <RouterLink :to="{ name: 'taxes-profile' }" class="font-medium text-primary hover:underline">Ir a la configuración</RouterLink>
+        <RouterLink :to="{ name: 'settings-fiscal', query: { campo: 'plasticBagsEnabled' } }" class="font-medium text-primary hover:underline">Activarlo en Datos fiscales</RouterLink>
       </Alert>
       <Alert v-if="!rate" variant="warning" title="Falta la tarifa del año">{{ TAX_B_MESSAGES.BAG_RATE_MISSING }}</Alert>
 

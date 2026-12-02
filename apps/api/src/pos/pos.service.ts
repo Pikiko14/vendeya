@@ -7,6 +7,7 @@ import { ctx, requireMerchantId } from '../common/context';
 import { assertLocationAccess, locationFilter } from '../common/location-scope';
 import { CustomersService } from '../customers/customers.service';
 import { EInvoicingService } from '../einvoicing/einvoicing.service';
+import { FiscalProfileService } from '../fiscal/fiscal-profile.service';
 import { PlansService } from '../plans/plans.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { saleUnitPrice, unitPrice } from '../products/pricing';
@@ -26,6 +27,7 @@ export class PosService {
     private readonly storage: StorageService,
     private readonly einvoicing: EInvoicingService,
     private readonly customersSvc: CustomersService,
+    private readonly fiscal: FiscalProfileService,
   ) {}
 
   /** Foto del comprobante de un movimiento de caja: mismo pipeline seguro (magic bytes + sharp, sin metadatos). */
@@ -217,9 +219,8 @@ export class PosService {
         });
       }
     }
-    // Impuesto a las bolsas plásticas: la caja muestra el contador solo si el comercio lo activó en Impuestos.
-    const taxProfile = await this.prisma.db.taxProfile.findFirst({ select: { plasticBagsEnabled: true } }).catch(() => null);
-    const plasticBagsEnabled = !!taxProfile?.plasticBagsEnabled;
+    // Impuesto a las bolsas plásticas: la caja muestra el contador solo si el comercio lo activó (datos fiscales unificados).
+    const plasticBagsEnabled = (await this.fiscal.business()).plasticBagsEnabled;
     let plasticBagRate: number | null = null;
     if (plasticBagsEnabled) {
       const year = Number(new Date(now.getTime() - 5 * 3600_000).toISOString().slice(0, 4));

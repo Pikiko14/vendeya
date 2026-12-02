@@ -334,13 +334,16 @@ describe('aviso de habilitación', () => {
       'Configura las credenciales del proveedor tecnológico.',
       'Otra cosa',
     ]);
+    // Los datos del emisor se completan en Configuración › Datos fiscales (el campo exacto); el proveedor, en Facturación.
     expect(steps.map((s) => (s.to as { name: string }).name)).toEqual([
-      'einvoicing-settings',
-      'einvoicing-settings',
+      'settings-fiscal',
+      'settings-fiscal',
       'einvoicing-resolutions',
       'einvoicing-resolutions',
       'einvoicing-settings',
       'einvoicing-enablement',
     ]);
+    expect((steps[1]!.to as { query: { campo: string } }).query.campo).toBe('cityCode');
+    expect((steps[0]!.to as { query: { campo: string } }).query.campo).toBe('nit');
   });
 });

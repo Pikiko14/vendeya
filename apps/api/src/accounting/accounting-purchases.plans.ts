@@ -12,6 +12,7 @@ import {
   type VoucherType,
 } from '@vendeya/shared';
 import { requireMerchantId } from '../common/context';
+import { FiscalProfileService } from '../fiscal/fiscal-profile.service';
 import type { Tx } from '../prisma/prisma.service';
 import { AccountingCoreService, type LineSpec } from './accounting-core.service';
 import type { Plan } from './accounting-posting.service';
@@ -42,7 +43,10 @@ export function expenseRole(category: string | null | undefined): string {
  */
 @Injectable()
 export class PurchasePostingPlans {
-  constructor(private readonly core: AccountingCoreService) {}
+  constructor(
+    private readonly core: AccountingCoreService,
+    private readonly fiscal: FiscalProfileService,
+  ) {}
 
   private logOf(tx: Tx, sourceType: SourceType, sourceId: string, kind: SourceKind) {
     return tx.accountingSourceLog.findFirst({ where: { sourceType, sourceId, kind } });
@@ -59,8 +63,8 @@ export class PurchasePostingPlans {
   }
 
   private async ivaDeductible(tx: Tx) {
-    const s = await tx.purchaseSettings.findFirst({ select: { ivaDeductible: true } });
-    return s?.ivaDeductible ?? true;
+    // Responsable de IVA (datos fiscales unificados) = el IVA de las compras es descontable.
+    return this.fiscal.responsableIvaTx(tx);
   }
 
   /** Cuenta de donde sale el dinero: la elegida (11…) o la del medio de pago (reglas de recaudo). */

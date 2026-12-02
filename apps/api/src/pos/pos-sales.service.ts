@@ -24,6 +24,7 @@ import { RedisService } from '../common/redis.service';
 import { EInvoicingDeliveryService } from '../einvoicing/einvoicing-delivery.service';
 import { sendSchema } from '../einvoicing/einvoicing.schemas';
 import { EInvoicingService } from '../einvoicing/einvoicing.service';
+import { FiscalProfileService } from '../fiscal/fiscal-profile.service';
 import { InsufficientStockError, StockEngine } from '../inventory/stock.engine';
 import { storeCachePrefix } from '../merchants/merchants.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -89,6 +90,7 @@ export class PosSalesService {
     private readonly alerts: AlertService,
     private readonly events: EventBus,
     private readonly redis: RedisService,
+    private readonly fiscal: FiscalProfileService,
   ) {}
 
   // ───────────── Venta ─────────────
@@ -478,14 +480,15 @@ export class PosSalesService {
   private async receiptData(sale: PosSale, doc: Awaited<ReturnType<EInvoicingService['posDocumentView']>>) {
     const [merchant, profile, location, register, names, settings, customer] = await Promise.all([
       this.prisma.db.merchant.findFirstOrThrow({ select: { name: true, legalId: true, phone: true, city: true } }),
-      this.prisma.db.fiscalProfile.findFirst({ select: { party: true } }),
+      this.fiscal.business(),
       this.prisma.db.location.findFirst({ where: { id: sale.locationId }, select: { id: true, name: true, address: true, phone: true } }),
       this.prisma.db.cashRegister.findFirst({ where: { id: sale.registerId }, select: { id: true, name: true } }),
       this.pos.userNames([sale.userId]),
       this.pos.settings(),
       sale.customerId ? this.prisma.db.customer.findFirst({ where: { id: sale.customerId }, select: { name: true } }) : Promise.resolve(null),
     ]);
-    const party = (profile?.party ?? null) as { name?: string; tradeName?: string; idType?: string; idNumber?: string; dv?: number; address?: string; regime?: string } | null;
+    // Emisor: datos fiscales unificados.
+    const party = profile.nit || profile.legalName ? { name: profile.legalName ?? undefined, tradeName: profile.tradeName ?? undefined, idNumber: profile.nit ?? undefined, dv: profile.idType === 'NIT' && profile.dv !== null ? profile.dv : undefined, address: profile.address ?? undefined, regime: profile.einvoicingRegime } : null;
     const lines = sale.lines as unknown as SaleLineSnapshot[];
     const calc = computeInvoice(
       lines.map((l) => ({ description: l.name, quantity: l.quantity, unitPriceGross: l.unitPrice * 100, ...(l.discount + l.globalDiscount ? { discountGross: (l.discount + l.globalDiscount) * 100 } : {}), taxCode: l.taxCode })),

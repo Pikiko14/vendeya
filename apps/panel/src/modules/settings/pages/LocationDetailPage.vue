@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatDate, formatDateTime } from '@vendeya/shared';
-import { CalendarOff, CalendarX2, Clock, Info, MapPin, PartyPopper, Plus, Trash2 } from 'lucide-vue-next';
+import { CalendarOff, CalendarX2, Clock, Info, Landmark, MapPin, PartyPopper, Plus, Trash2 } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import LocationForm from '@/components/LocationForm.vue';
@@ -19,33 +19,52 @@ import Tabs from '@/components/ui/Tabs.vue';
 import { confirm } from '@/composables/useConfirm';
 import { notifyError } from '@/lib/notify';
 import type { Holiday, Location, ScheduleItem } from '@/lib/types';
+import LocationFiscalSection from '@/modules/fiscal/components/LocationFiscalSection.vue';
+import { useFiscalStore } from '@/modules/fiscal/store';
+import { useAuthStore } from '@/stores/auth';
 import { toast } from '@/stores/toast';
 import { locationsApi, merchantApi } from '../api';
+import { SETTINGS_ADMINS } from '../sections';
 
-type Tab = 'datos' | 'horario' | 'cierres';
+type Tab = 'datos' | 'horario' | 'cierres' | 'fiscal';
 
 const route = useRoute();
 const router = useRouter();
+const auth = useAuthStore();
+const fiscal = useFiscalStore();
 const id = computed(() => (route.params.id as string | undefined) ?? null);
 const isNew = computed(() => !id.value);
+/** Dueño y administrador ven toda la sede; el contador y solo lectura, solo su sección fiscal. */
+const isAdmin = computed(() => auth.hasRole(...SETTINGS_ADMINS));
+const campo = computed(() => (typeof route.query.campo === 'string' ? route.query.campo : null));
 
 const location = ref<Location | null>(null);
 const loading = ref(false);
 const saving = ref(false);
-const tab = ref<Tab>((route.query.tab as Tab) || 'datos');
+const initialTab = (): Tab => (!isAdmin.value || campo.value ? 'fiscal' : (['datos', 'horario', 'cierres', 'fiscal'] as Tab[]).includes(route.query.tab as Tab) ? (route.query.tab as Tab) : 'datos');
+const tab = ref<Tab>(isNew.value ? 'datos' : initialTab());
 const form = ref<InstanceType<typeof LocationForm> | null>(null);
 const editor = ref<InstanceType<typeof ScheduleEditor> | null>(null);
 const schedule = ref<Omit<ScheduleItem, 'id'>[]>([]);
 const formKey = ref(0);
 
-const tabs = computed(() => [
-  { value: 'datos' as const, label: 'Datos y ubicación', icon: MapPin },
-  { value: 'horario' as const, label: 'Horario y festivos', icon: Clock, disabled: isNew.value },
-  { value: 'cierres' as const, label: 'Cierres temporales', icon: CalendarOff, disabled: isNew.value, count: location.value?.closures.length },
-]);
+const tabs = computed(() =>
+  isAdmin.value
+    ? [
+        { value: 'datos' as const, label: 'Datos y ubicación', icon: MapPin },
+        { value: 'fiscal' as const, label: 'Datos fiscales', icon: Landmark, disabled: isNew.value },
+        { value: 'horario' as const, label: 'Horario y festivos', icon: Clock, disabled: isNew.value },
+        { value: 'cierres' as const, label: 'Cierres temporales', icon: CalendarOff, disabled: isNew.value, count: location.value?.closures.length },
+      ]
+    : [{ value: 'fiscal' as const, label: 'Datos fiscales', icon: Landmark }],
+);
+// Un enlace «Completar» (`?campo=ciiu`) abre la sección fiscal aunque ya estés en la sede.
+watch(campo, (c) => c && (tab.value = 'fiscal'));
 
 async function load() {
   if (!id.value) return;
+  // El contador y solo lectura solo necesitan la sección fiscal (que carga sus propios datos).
+  if (!isAdmin.value) return;
   loading.value = true;
   try {
     location.value = await locationsApi.get(id.value);
@@ -62,6 +81,9 @@ async function load() {
 onMounted(load);
 watch(id, load);
 watch(tab, (t) => void router.replace({ query: { ...route.query, tab: t } }));
+const title = computed(() => (isNew.value ? 'Nueva sede' : (location.value?.name ?? fiscalName.value ?? 'Sede')));
+const fiscalName = computed(() => fiscal.summary?.locations?.find((l) => l.locationId === id.value)?.name ?? null);
+if (!isAdmin.value) void fiscal.ensureSummary();
 
 async function saveData() {
   const values = await form.value?.getValues();
@@ -187,8 +209,8 @@ async function removeClosure(closureId: string) {
 
 <template>
   <div>
-    <PageHeader :title="isNew ? 'Nueva sede' : (location?.name ?? 'Sede')" :back="{ name: 'settings-locations' }" back-label="Sedes">
-      <template v-if="location" #actions>
+    <PageHeader :title="title" :back="{ name: 'settings-locations' }" back-label="Sedes">
+      <template v-if="location && isAdmin" #actions>
         <Badge v-if="location.status" :variant="location.status.open ? 'success' : 'default'" dot>
           {{ location.status.open ? 'Abierta ahora' : `Cerrada · ${location.status.reason}` }}
         </Badge>
@@ -200,7 +222,9 @@ async function removeClosure(closureId: string) {
     <template v-else>
       <Tabs v-model="tab" :tabs="tabs" label="Secciones de la sede" class="mb-5" />
 
-      <form v-if="tab === 'datos'" novalidate @submit.prevent="saveData">
+      <LocationFiscalSection v-if="tab === 'fiscal' && id" :location-id="id" :can-edit="fiscal.canEdit" :focus="campo" />
+
+      <form v-else-if="tab === 'datos'" novalidate @submit.prevent="saveData">
         <Card>
           <LocationForm ref="form" :key="formKey" :initial="location ?? { name: '' }" />
           <template #footer>

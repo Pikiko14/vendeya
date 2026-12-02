@@ -288,3 +288,26 @@ reclasificar). El ICA se registra como gasto **al presentar**: si el contador lo
 
 ## B7. Pruebas
 `apps/api/test/phase22-taxes-b.e2e.ts` y `packages/shared/src/taxes-local.test.ts`.
+
+# Datos fiscales unificados (migración `20261220110000_fiscal_unified`, aditiva)
+
+Ya no hay «perfiles tributarios» repetidos: Impuestos lee los datos del negocio y de cada sede desde
+`FiscalProfileService` (`apps/api/src/fiscal/`).
+
+- **Negocio** (`BusinessFiscalProfile`): NIT/DV, tipo de persona, razón social, régimen ordinario/SIMPLE y grupo,
+  responsabilidades del RUT (gran contribuyente = O-13), responsable de IVA, **periodicidad del IVA** (sugerencia y
+  confirmación auditada movidas aquí: `POST /api/fiscal/business/periodicity`), municipio principal, agentes de retención,
+  impuesto al consumo, franquicia y bolsas plásticas.
+- **Sedes** (`LocationFiscalProfile`, reemplaza a `TaxEstablishment` en los cálculos): municipio DANE, CIIU principal y
+  secundarias, declara ICA allí, tarifa sugerida (ciudad + CIIU) o **tarifa propia con su fuente**, avisos y tableros,
+  vende con INC, principal, régimen/periodicidad municipal y bomberil. Un establecimiento = una sede con municipio; el ICA
+  atribuye cada ingreso a la ciudad de su sede (centro de costo) y usa su tarifa.
+- En Impuestos quedan solo los ajustes operativos (`TaxProfile.notifyEmails`, `autoCertificates`, `prevYearIncome`).
+- Compatibilidad por una versión: `PUT /taxes/profile`, `PUT /taxes/profile/b`, `POST /taxes/profile/periodicity` y
+  `POST/PUT /taxes/establishments` (el `id` ahora es la sede; sin sede → 400 `LOCATION_REQUIRED`) escriben en los datos
+  unificados. `GET /taxes/home` trae `fiscalMissing` (p. ej. «Para calcular el ICA de la sede Norte falta su actividad
+  CIIU» con enlace a `/configuracion/sedes/<id>?campo=ciiu`).
+- Unificación: la primera lectura combina Facturación, Impuestos, Contabilidad, Compras y los establecimientos (los que no
+  tenían sede pasan a la sede libre de su misma ciudad; si no hay, quedan como diferencia para revisar). Gana el valor más
+  reciente; cada diferencia queda en `fiscal.merge_conflict` y en `GET /api/fiscal/conflicts`.
+- Pruebas: `apps/api/test/phase23-fiscal-unified.e2e.ts`.

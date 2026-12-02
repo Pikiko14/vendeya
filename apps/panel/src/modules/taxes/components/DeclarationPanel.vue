@@ -8,6 +8,7 @@ import Skeleton from '@/components/ui/Skeleton.vue';
 import { accountingDay } from '@/modules/accounting/api';
 import { toast } from '@/stores/toast';
 import { attachmentError, DIAN_PORTAL_URL, dueText, friendlyError, settlesOnFile, taxesApi, todayISO, type Declaration } from '../api';
+import { useAccountingStore } from '@/modules/accounting/store';
 import { useTaxesStore } from '../store';
 import FileDeclarationDialog from './FileDeclarationDialog.vue';
 import PayDeclarationDialog from './PayDeclarationDialog.vue';
@@ -40,6 +41,16 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ changed: [d: Declaration] }>();
 const store = useTaxesStore();
+/**
+ * Periodos que terminaron antes de la fecha de inicio de la contabilidad en VendeYa: no se calculan aquí,
+ * así que no se muestran como vencidos (salvo que ya se haya registrado algo).
+ */
+const accounting = useAccountingStore();
+void Promise.resolve(accounting.ensure()).catch(() => undefined);
+const beforeStart = computed(() => {
+  const start = accounting.settings?.startDate;
+  return !!start && !!props.periodEnd && props.periodEnd < start;
+});
 
 const decl = shallowRef<Declaration | null>(null);
 const loading = ref(true);
@@ -144,9 +155,12 @@ const KIND_LABEL = { FORM: 'Formulario', RECEIPT: 'Recibo de pago', OTHER: 'Otro
     <div v-if="loading" class="space-y-2"><Skeleton class="h-5 w-2/3" /><Skeleton class="h-5 w-1/2" /></div>
     <p v-else-if="error" class="text-sm text-danger" role="alert">{{ error }} <Button variant="link" size="sm" @click="load">Reintentar</Button></p>
     <div v-else class="space-y-4 text-sm">
-      <p v-if="required === false && status === 'PENDING'" class="rounded-lg bg-success/5 p-3" data-testid="decl-not-required">No tuviste operaciones en este periodo: no tienes que presentar esta declaración.</p>
+      <p v-if="beforeStart && status === 'PENDING'" class="rounded-lg bg-muted/40 p-3" data-testid="decl-before-start">
+        Este periodo es anterior a cuando empezaste a llevar la contabilidad en VendeYa, así que no lo calculamos aquí. Si lo debías declarar, revísalo con tu contador.
+      </p>
+      <p v-else-if="required === false && status === 'PENDING'" class="rounded-lg bg-success/5 p-3" data-testid="decl-not-required">No tuviste operaciones en este periodo: no tienes que presentar esta declaración.</p>
 
-      <template v-if="status === 'PENDING' && required !== false">
+      <template v-if="status === 'PENDING' && required !== false && !beforeStart">
         <p>
           <template v-if="dueDate">{{ dueText(daysLeft, dueDate) }} ({{ accountingDay(dueDate) }}).</template>
           <template v-else-if="municipal">La fecha de vencimiento de {{ jurisdictionName ?? 'esta ciudad' }} aún no está cargada. Revísala en la Secretaría de Hacienda del municipio.</template>
