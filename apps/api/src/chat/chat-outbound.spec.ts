@@ -47,3 +47,38 @@ describe('envío de asesores por cola', () => {
     expect(b.updates.at(-1)).toMatchObject({ deliveryStatus: 'FAILED' });
   });
 });
+
+describe('chat de un número que se eliminó y se volvió a conectar', () => {
+  function svcWith(channels: Array<Record<string, unknown>>) {
+    const convUpdates: unknown[] = [];
+    const prisma = {
+      db: {
+        channel: {
+          findFirstOrThrow: jest.fn(async ({ where }) => channels.find((c) => c.id === where.id)),
+          findFirst: jest.fn(async ({ where }) => channels.find((c) => c.externalId === where.externalId && c.type === where.type && !c.deletedAt) ?? null),
+        },
+        conversation: { update: jest.fn(async (a) => convUpdates.push(a.data)) },
+      },
+    };
+    const svc = Object.create(ChatService.prototype) as ChatService;
+    Object.assign(svc, { prisma });
+    return { svc, convUpdates };
+  }
+  const channelFor = (svc: ChatService, conv: Record<string, unknown>) => (svc as unknown as { channelFor(c: unknown): Promise<{ id: string }> }).channelFor(conv);
+
+  it('pasa el chat al canal activo con el mismo número', async () => {
+    const { svc, convUpdates } = svcWith([
+      { id: 'viejo', type: 'WHATSAPP', externalId: '1542', deletedAt: new Date() },
+      { id: 'nuevo', type: 'WHATSAPP', externalId: '1542', deletedAt: null },
+    ]);
+    const conv = { id: 'c1', channelId: 'viejo' };
+    expect((await channelFor(svc, conv)).id).toBe('nuevo');
+    expect(conv.channelId).toBe('nuevo');
+    expect(convUpdates).toEqual([{ channelId: 'nuevo' }]);
+  });
+
+  it('si el número no se volvió a conectar, explica cómo hacerlo', async () => {
+    const { svc } = svcWith([{ id: 'viejo', type: 'WHATSAPP', externalId: '1542', deletedAt: new Date() }]);
+    await expect(channelFor(svc, { id: 'c1', channelId: 'viejo' })).rejects.toThrow('Vuelve a conectarlo');
+  });
+});

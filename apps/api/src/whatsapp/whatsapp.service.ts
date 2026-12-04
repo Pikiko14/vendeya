@@ -177,7 +177,10 @@ export class WhatsappService {
       ? await this.prisma.db.channel.update({ where: { id: existing.id }, data })
       : await this.prisma.db.channel.create({ data: data as never });
     await this.sender.meta.subscribeApp(this.sender.cloudCreds(c)).catch((e) => this.logger.warn(`subscribeApp: ${(e as Error).message}`));
-    await this.audit.log(action, 'Channel', c.id, null, { phoneNumberId: dto.phoneNumberId, wabaId: dto.wabaId });
+    // Si este número ya estuvo conectado (canal eliminado), sus chats pasan al canal nuevo.
+    const old = await this.prisma.db.channel.findMany({ where: { externalId: dto.phoneNumberId, deletedAt: { not: null }, id: { not: c.id } }, select: { id: true } });
+    const moved = old.length ? (await this.prisma.db.conversation.updateMany({ where: { channelId: { in: old.map((o) => o.id) } }, data: { channelId: c.id } })).count : 0;
+    await this.audit.log(action, 'Channel', c.id, null, { phoneNumberId: dto.phoneNumberId, wabaId: dto.wabaId, conversationsMoved: moved });
     const { credentialsEnc: _x, ...safe } = c;
     return safe;
   }

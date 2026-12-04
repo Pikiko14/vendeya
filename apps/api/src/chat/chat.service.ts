@@ -180,17 +180,31 @@ export class ChatService {
 
   // ───────────── Salida ─────────────
 
+  /**
+   * Canal por el que se responde un chat. Si el comercio eliminó ese canal y volvió a conectar el mismo
+   * número (canal nuevo), el chat se pasa al canal activo; si no hay, explica cómo reconectarlo.
+   */
+  private async channelFor(conv: Conversation): Promise<Channel> {
+    const ch = await this.prisma.db.channel.findFirstOrThrow({ where: { id: conv.channelId } });
+    if (!ch.deletedAt) return ch;
+    const active = ch.externalId ? await this.prisma.db.channel.findFirst({ where: { type: ch.type, externalId: ch.externalId, deletedAt: null } }) : null;
+    if (!active) throw new BadRequestException('El número de este chat fue eliminado. Vuelve a conectarlo en Configuración → WhatsApp para poder responder.');
+    await this.prisma.db.conversation.update({ where: { id: conv.id }, data: { channelId: active.id } });
+    conv.channelId = active.id;
+    return active;
+  }
+
   /** Respuesta del bot o de un agente por el canal de la conversación. */
   async reply(conversationId: string, content: { text: string; actions?: BotAction[] }, senderType: 'BOT' | 'AGENT' | 'SYSTEM') {
     const conv = await this.prisma.db.conversation.findFirstOrThrow({ where: { id: conversationId } });
-    const channel = await this.prisma.db.channel.findFirstOrThrow({ where: { id: conv.channelId } });
+    const channel = await this.channelFor(conv);
     return this.send(conv, channel, { kind: 'text', text: content.text, actions: content.actions }, senderType);
   }
 
   /** Foto de producto: se convierte a JPEG (WhatsApp no acepta WebP en imágenes) y se envía por el canal. */
   async sendImage(conversationId: string, mediaKey: string, caption?: string) {
     const conv = await this.prisma.db.conversation.findFirstOrThrow({ where: { id: conversationId } });
-    const channel = await this.prisma.db.channel.findFirstOrThrow({ where: { id: conv.channelId } });
+    const channel = await this.channelFor(conv);
     if (channel.type === 'WEBCHAT') return null;
     const raw = await this.storage.get(mediaKey);
     if (!raw) return null;
@@ -256,7 +270,7 @@ export class ChatService {
     const msg = await this.prisma.db.message.findFirst({ where: { id: messageId } });
     if (!msg || msg.deliveryStatus !== 'QUEUED') return; // ya enviado o cancelado
     const conv = await this.prisma.db.conversation.findFirstOrThrow({ where: { id: msg.conversationId } });
-    const channel = await this.prisma.db.channel.findFirstOrThrow({ where: { id: conv.channelId } });
+    const channel = await this.channelFor(conv);
     try {
       const r = await this.sender.deliver(channel, conv, { kind: 'text', text: msg.content }, { messageId: msg.id });
       await this.prisma.db.message.update({ where: { id: msg.id }, data: { deliveryStatus: r.status, metaMessageId: r.externalId, error: null } });
@@ -273,7 +287,7 @@ export class ChatService {
 
   async sendAgentMessage(conversationId: string, text: string) {
     const conv = await this.getVisible(conversationId);
-    const channel = await this.prisma.db.channel.findFirstOrThrow({ where: { id: conv.channelId } });
+    const channel = await this.channelFor(conv);
     // El agente toma el control: el bot se pausa en esta conversación.
     if (conv.botActive || !conv.assignedToId) {
       await this.prisma.db.conversation.update({ where: { id: conv.id }, data: { botActive: false, assignedToId: conv.assignedToId ?? ctx().userId } });
@@ -287,7 +301,7 @@ export class ChatService {
   /** Plantilla aprobada (Cloud API) — única opción con la ventana de 24 h cerrada. */
   async sendTemplate(conversationId: string, templateId: string, variables: string[]) {
     const conv = await this.getVisible(conversationId);
-    const channel = await this.prisma.db.channel.findFirstOrThrow({ where: { id: conv.channelId } });
+    const channel = await this.channelFor(conv);
     if (channel.provider !== 'CLOUD') throw new ForbiddenException('Las plantillas solo están disponibles con WhatsApp Cloud API');
     const t = await this.prisma.db.template.findFirst({ where: { id: templateId, status: 'APPROVED', deletedAt: null } });
     if (!t) throw new BadRequestException('Plantilla no aprobada');
