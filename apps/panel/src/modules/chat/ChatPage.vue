@@ -20,6 +20,7 @@ import {
   Mic,
   Paperclip,
   Phone,
+  Reply,
   RotateCcw,
   RotateCw,
   Search,
@@ -224,14 +225,28 @@ function onComposerKey(e: KeyboardEvent) {
   }
 }
 
+// Responder (citar) un mensaje, como en WhatsApp.
+const replyingTo = ref<ChatMessage | null>(null);
+function startReply(m: ChatMessage) {
+  mode.value = 'reply';
+  replyingTo.value = m;
+  void nextTick(() => composer.value?.focus());
+}
+function quoted(id?: string | null) {
+  return id ? messages.value.find((x) => x.id === id) ?? null : null;
+}
+const quoteLabel = (m: ChatMessage) => (m.direction === 'IN' ? conv.value?.contactName || 'Cliente' : m.senderType === 'BOT' ? 'Bot' : 'Tú');
+watch(() => conv.value?.id, () => (replyingTo.value = null));
+
 async function send() {
   const body = text.value.trim();
   if (!body || !conv.value || sending.value) return;
   sending.value = true;
   try {
     if (mode.value === 'note') await chatApi.note(conv.value.id, body);
-    else await chatApi.send(conv.value.id, body);
+    else await chatApi.send(conv.value.id, body, replyingTo.value?.id);
     text.value = '';
+    replyingTo.value = null;
     await refreshThread();
     await scrollBottom();
   } catch (e) {
@@ -551,7 +566,24 @@ const bubbleClass = (m: ChatMessage) =>
           <template v-else>
             <div v-if="hasMore" class="text-center"><Button variant="ghost" size="sm" @click="loadOlder">Cargar mensajes anteriores</Button></div>
             <div v-for="m in messages" :key="m.id" :class="cn('flex w-full flex-col', m.direction === 'IN' ? 'items-start' : m.direction === 'NOTE' || m.senderType === 'SYSTEM' ? 'items-center' : 'items-end')">
-              <div :class="cn('max-w-[85%] rounded-2xl px-3.5 py-2 text-sm shadow-sm sm:max-w-[70%]', bubbleClass(m))">
+              <div :class="cn('group/msg relative max-w-[85%] rounded-2xl px-3.5 py-2 text-sm shadow-sm sm:max-w-[70%]', bubbleClass(m))">
+                <button
+                  v-if="canAct && (m.direction === 'IN' || m.direction === 'OUT') && m.senderType !== 'SYSTEM' && m.metaMessageId"
+                  type="button"
+                  :class="cn('absolute top-1 rounded-full border border-border bg-surface p-1 text-fg-muted opacity-0 shadow-sm transition-opacity hover:text-primary focus:opacity-100 group-hover/msg:opacity-100', m.direction === 'IN' ? '-right-8' : '-left-8')"
+                  aria-label="Responder este mensaje"
+                  title="Responder"
+                  @click="startReply(m)"
+                >
+                  <Reply class="h-3.5 w-3.5" />
+                </button>
+                <div v-if="m.replyToId" class="mb-1 rounded-lg border-l-4 border-primary/60 bg-black/5 px-2 py-1 text-xs dark:bg-white/10">
+                  <template v-if="quoted(m.replyToId)">
+                    <span class="block font-semibold text-primary">{{ quoteLabel(quoted(m.replyToId)!) }}</span>
+                    <span class="line-clamp-2 text-fg-muted">{{ quoted(m.replyToId)!.content }}</span>
+                  </template>
+                  <span v-else class="text-fg-muted">Respuesta a un mensaje anterior</span>
+                </div>
                 <p v-if="m.direction === 'NOTE'" class="mb-0.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide"><StickyNote class="h-3 w-3" aria-hidden="true" /> Nota interna</p>
                 <p v-else-if="m.senderType === 'BOT'" class="mb-0.5 flex items-center gap-1 text-[11px] font-medium text-fg-muted"><Bot class="h-3 w-3" aria-hidden="true" /> Bot</p>
                 <p v-if="!(m.hasMedia && /^\[(Imagen|Audio|Nota de voz|Video|Sticker)\]$/.test(m.content))" class="whitespace-pre-wrap break-words">{{ m.content }}</p>
@@ -586,6 +618,14 @@ const bubbleClass = (m: ChatMessage) =>
             <button type="button" :aria-pressed="mode === 'reply'" :class="cn('rounded-md px-2.5 py-1 text-xs font-medium', mode === 'reply' ? 'bg-muted text-fg' : 'text-fg-muted')" @click="mode = 'reply'">Responder</button>
             <button type="button" :aria-pressed="mode === 'note'" :class="cn('rounded-md px-2.5 py-1 text-xs font-medium', mode === 'note' ? 'bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-200' : 'text-fg-muted')" @click="mode = 'note'">Nota interna</button>
             <span class="ml-auto hidden text-[11px] text-fg-muted xl:inline">Escribe <span class="kbd">/</span> para respuestas rápidas · <span class="kbd">Shift</span>+<span class="kbd">Enter</span> nueva línea</span>
+          </div>
+          <div v-if="replyingTo && mode === 'reply'" class="mb-2 flex items-start gap-2 rounded-xl border-l-4 border-primary bg-muted/60 px-3 py-2 text-xs">
+            <Reply class="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+            <div class="min-w-0 flex-1">
+              <span class="block font-semibold text-primary">Respondiendo a {{ quoteLabel(replyingTo) }}</span>
+              <span class="line-clamp-2 text-fg-muted">{{ replyingTo.content }}</span>
+            </div>
+            <button type="button" class="rounded p-0.5 text-fg-muted hover:text-fg" aria-label="Cancelar respuesta" @click="replyingTo = null"><X class="h-3.5 w-3.5" /></button>
           </div>
           <div v-if="mode === 'reply' && !windowOpen" class="flex items-center gap-2">
             <Alert variant="warning" class="flex-1">La ventana de 24 horas está cerrada.</Alert>

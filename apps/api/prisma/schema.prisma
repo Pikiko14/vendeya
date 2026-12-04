@@ -898,6 +898,8 @@ model Message {
   deliveryStatus String       @default("SENT")
   metaMessageId  String?
   error          String?
+  /// Mensaje al que responde (cita, como en WhatsApp).
+  replyToId      String?      @db.Uuid
   createdAt      DateTime     @default(now())
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 

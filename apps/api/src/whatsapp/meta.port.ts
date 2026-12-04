@@ -25,7 +25,8 @@ export type SendResult = { messageId: string };
 
 /** Puerto de WhatsApp Cloud API (Meta). Adaptador simulado (dev/pruebas) y adaptador Graph real. */
 export interface MetaPort {
-  sendText(creds: CloudCreds, to: string, text: string): Promise<SendResult>;
+  /** replyTo: wamid del mensaje que se cita (respuesta como en WhatsApp). */
+  sendText(creds: CloudCreds, to: string, text: string, replyTo?: string): Promise<SendResult>;
   sendInteractive(creds: CloudCreds, to: string, text: string, actions: BotAction[], page?: number): Promise<SendResult>;
   /** Imagen JPEG/PNG (se sube a Meta y se envía por id). */
   sendImage(creds: CloudCreds, to: string, image: Buffer, mime: string, caption?: string): Promise<SendResult>;
@@ -86,8 +87,8 @@ export class SimulatedMeta implements MetaPort {
     this.logger.debug(`→ ${kind} a ***${to.slice(-4)}`);
     return { messageId: `wamid.SIM${randomUUID().replace(/-/g, '')}` };
   }
-  async sendText(_c: CloudCreds, to: string, text: string) {
-    return this.push(to, 'text', { text });
+  async sendText(_c: CloudCreds, to: string, text: string, replyTo?: string) {
+    return this.push(to, 'text', { text, replyTo });
   }
   async sendInteractive(_c: CloudCreds, to: string, text: string, actions: BotAction[], page = 1) {
     return this.push(to, 'interactive', cloudInteractive(text, actions, page));
@@ -180,8 +181,8 @@ export class GraphMeta implements MetaPort {
     return this.message(c, { to, type: 'audio', audio: { id } });
   }
 
-  sendText(c: CloudCreds, to: string, text: string) {
-    return this.message(c, { to, type: 'text', text: { body: text.slice(0, 4096), preview_url: false } });
+  sendText(c: CloudCreds, to: string, text: string, replyTo?: string) {
+    return this.message(c, { to, type: 'text', text: { body: text.slice(0, 4096), preview_url: false }, ...(replyTo ? { context: { message_id: replyTo } } : {}) });
   }
   sendInteractive(c: CloudCreds, to: string, text: string, actions: BotAction[], page = 1) {
     return this.message(c, { to, type: 'interactive', interactive: cloudInteractive(text, actions, page) });

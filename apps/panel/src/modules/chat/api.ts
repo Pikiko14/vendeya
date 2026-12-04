@@ -37,6 +37,10 @@ export interface ChatMessage {
   senderUserId: string | null;
   deliveryStatus: string;
   error: string | null;
+  /** Mensaje que este responde (cita). */
+  replyToId?: string | null;
+  /** Id del mensaje en WhatsApp (necesario para citarlo). */
+  metaMessageId?: string | null;
   createdAt: string;
   hasMedia: boolean;
 }
@@ -67,7 +71,7 @@ export const chatApi = {
   list: (params: Record<string, unknown>) => http.get<Paged<ConversationListItem>>('/chat/conversations', { params }),
   get: (id: string) => http.get<Conversation>(`/chat/conversations/${id}`),
   messages: (id: string, params: { before?: string; limit?: number } = {}) => http.get<ChatMessage[]>(`/chat/conversations/${id}/messages`, { params }),
-  send: (id: string, text: string) => http.post<ChatMessage>(`/chat/conversations/${id}/messages`, { text }, { silent: true }),
+  send: (id: string, text: string, replyToId?: string) => http.post<ChatMessage>(`/chat/conversations/${id}/messages`, { text, replyToId }, { silent: true }),
   /** Foto o audio del asesor (solo WhatsApp). */
   sendMedia: (id: string, file: File, caption?: string) => uploadFile<ChatMessage>(`/chat/conversations/${id}/media`, file, 'file', caption ? { caption } : undefined),
   /** Reenvía un mensaje que quedó con error. */

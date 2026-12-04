@@ -214,7 +214,7 @@ export class ChatService {
     return this.send(conv, channel, { kind: 'image', image, mime: 'image/jpeg', caption, mediaKey }, 'BOT');
   }
 
-  private async send(conv: Conversation, channel: Channel, content: OutboundContent, senderType: 'BOT' | 'AGENT' | 'SYSTEM') {
+  private async send(conv: Conversation, channel: Channel, content: OutboundContent, senderType: 'BOT' | 'AGENT' | 'SYSTEM', replyToId?: string) {
     // Asesores por Cloud API: el mensaje aparece al instante y se entrega por cola con reintentos
     // (si Meta frena por velocidad, se reintenta solo). Las validaciones se hacen antes de encolar.
     const queued = senderType === 'AGENT' && content.kind !== 'template' && channel.type === 'WHATSAPP' && channel.provider === 'CLOUD' && env().NODE_ENV !== 'test';
@@ -232,6 +232,7 @@ export class ChatService {
         content: content.kind === 'text' ? ChannelSenderService.plain(content.text, content.actions).slice(0, 4096) : text,
         mediaKey: content.kind === 'image' || content.kind === 'audio' ? content.mediaKey : undefined,
         interactive: content.kind === 'text' && content.actions?.length ? (content.actions as unknown as Prisma.InputJsonValue) : undefined,
+        replyToId: replyToId ?? undefined,
         senderType,
         senderUserId: senderType === 'AGENT' ? ctx().userId ?? null : null,
         deliveryStatus: 'QUEUED',
@@ -293,7 +294,13 @@ export class ChatService {
   }
 
   /** Reconstruye lo que se envía a partir del mensaje guardado (texto, botones, foto o audio). */
-  private async contentOf(msg: { type: string; content: string; mediaKey: string | null; interactive: unknown }): Promise<OutboundContent> {
+  /** Datos del mensaje citado para WhatsApp (id externo, si es nuestro y su texto). */
+  private async replyTarget(messageId: string) {
+    const t = await this.prisma.db.message.findFirst({ where: { id: messageId }, select: { metaMessageId: true, direction: true, content: true } });
+    return t?.metaMessageId ? { externalId: t.metaMessageId, fromMe: t.direction === 'OUT', text: t.content.slice(0, 200) } : undefined;
+  }
+
+  private async contentOf(msg: { type: string; content: string; mediaKey: string | null; interactive: unknown; replyToId?: string | null }): Promise<OutboundContent> {
     if ((msg.type === 'IMAGE' || msg.type === 'AUDIO') && msg.mediaKey) {
       const data = await this.storage.get(msg.mediaKey);
       if (!data) throw new BadRequestException('El archivo de este mensaje ya no está disponible');
@@ -303,6 +310,7 @@ export class ChatService {
       return { kind: 'audio', audio: data, mime, voice: ogg, mediaKey: msg.mediaKey };
     }
     const actions = Array.isArray(msg.interactive) ? (msg.interactive as BotAction[]) : undefined;
+    const replyTo = msg.replyToId ? await this.replyTarget(msg.replyToId) : undefined;
     // Con botones se guarda el texto con las opciones numeradas al final; se quitan para reenviar con botones.
     let text = msg.content;
     if (actions?.length) {
@@ -310,7 +318,7 @@ export class ChatService {
       const candidate = cut > 0 ? msg.content.slice(0, cut) : msg.content;
       if (ChannelSenderService.plain(candidate, actions) === msg.content) text = candidate;
     }
-    return { kind: 'text', text, actions };
+    return { kind: 'text', text, actions, replyTo };
   }
 
   /**
@@ -363,7 +371,7 @@ export class ChatService {
     return this.prisma.db.message.findFirstOrThrow({ where: { id: msg.id } });
   }
 
-  async sendAgentMessage(conversationId: string, text: string) {
+  async sendAgentMessage(conversationId: string, text: string, replyToId?: string) {
     const conv = await this.getVisible(conversationId);
     const channel = await this.channelFor(conv);
     // El agente toma el control: el bot se pausa en esta conversación.
@@ -373,7 +381,14 @@ export class ChatService {
     const merchant = await this.prisma.db.merchant.findFirstOrThrow({ select: { name: true } });
     const rendered = renderTemplate(text, { nombre: conv.contactName ?? '', comercio: merchant.name });
     await this.prisma.db.conversation.update({ where: { id: conv.id }, data: { unreadCount: 0 } });
-    return this.send({ ...conv, botActive: false }, channel, { kind: 'text', text: rendered }, 'AGENT');
+    // Responder (citar) un mensaje de esta misma conversación.
+    let replyTo: { externalId: string; fromMe: boolean; text: string } | undefined;
+    if (replyToId) {
+      const target = await this.prisma.db.message.findFirst({ where: { id: replyToId, conversationId: conv.id, direction: { in: ['IN', 'OUT'] } }, select: { id: true } });
+      if (!target) throw new BadRequestException('El mensaje que quieres responder no está en esta conversación');
+      replyTo = await this.replyTarget(target.id);
+    }
+    return this.send({ ...conv, botActive: false }, channel, { kind: 'text', text: rendered, replyTo }, 'AGENT', replyToId);
   }
 
   /** Plantilla aprobada (Cloud API) — única opción con la ventana de 24 h cerrada. */

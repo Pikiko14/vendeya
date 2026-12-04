@@ -33,6 +33,8 @@ class MessagesQuery {
 
 class TextDto {
   @Transform(trim) @IsString() @Length(1, 4096) text: string;
+  /** Mensaje que se responde (cita). */
+  @IsOptional() @IsUUID() replyToId?: string;
 }
 
 class TemplateSendDto {
@@ -93,7 +95,7 @@ export class ChatController {
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Post('conversations/:id/messages')
   send(@Param('id', ParseUUIDPipe) id: string, @Body() dto: TextDto) {
-    return this.chat.sendAgentMessage(id, dto.text);
+    return this.chat.sendAgentMessage(id, dto.text, dto.replyToId);
   }
 
   /** Foto o audio del asesor (solo WhatsApp: QR o Cloud API). Campo "file" y "caption" opcional. */

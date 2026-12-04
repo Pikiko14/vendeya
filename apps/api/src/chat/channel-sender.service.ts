@@ -9,7 +9,7 @@ import { CloudCreds, GraphMeta, MetaPort, SimulatedMeta } from '../whatsapp/meta
 import { WaUsageService } from '../whatsapp/wa-usage.service';
 
 export type OutboundContent =
-  | { kind: 'text'; text: string; actions?: BotAction[] }
+  | { kind: 'text'; text: string; actions?: BotAction[]; replyTo?: { externalId: string; fromMe: boolean; text: string } }
   | { kind: 'image'; image: Buffer; mime: string; caption?: string; mediaKey: string }
   | { kind: 'audio'; audio: Buffer; mime: string; voice: boolean; mediaKey: string }
   | { kind: 'template'; template: { name: string; language: string; category: string; variables: string[]; buttonUrlSuffix?: string } };
@@ -64,7 +64,7 @@ export class ChannelSenderService {
           ? { type: 'send', merchantId: requireMerchantId(), channelId: channel.id, to: conv.contactPhone, text: content.caption ?? '', actions: [], image: content.image.toString('base64'), messageId: meta.messageId }
           : content.kind === 'audio'
             ? { type: 'send', merchantId: requireMerchantId(), channelId: channel.id, to: conv.contactPhone, text: '', actions: [], audio: content.audio.toString('base64'), audioMime: content.mime, voice: content.voice, messageId: meta.messageId }
-            : { type: 'send', merchantId: requireMerchantId(), channelId: channel.id, to: conv.contactPhone, text: content.text, actions: content.actions ?? [], messageId: meta.messageId },
+            : { type: 'send', merchantId: requireMerchantId(), channelId: channel.id, to: conv.contactPhone, text: content.text, actions: content.actions ?? [], quoted: content.replyTo, messageId: meta.messageId },
         { attempts: 2 },
         true,
       );
@@ -88,7 +88,7 @@ export class ChannelSenderService {
     }
     const r = content.actions?.length
       ? await this.meta.sendInteractive(creds, conv.contactPhone, content.text, content.actions)
-      : await this.meta.sendText(creds, conv.contactPhone, content.text);
+      : await this.meta.sendText(creds, conv.contactPhone, content.text, content.replyTo?.externalId);
     await this.usage.record(channel.id, 'service');
     return { externalId: r.messageId, status: 'SENT' };
   }

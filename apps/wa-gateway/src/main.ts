@@ -9,7 +9,7 @@ import { sign, verify, type SignedEnvelope } from './security';
 
 type Command =
   | { type: 'connect' | 'disconnect' | 'logout'; merchantId: string; channelId: string }
-  | { type: 'send'; merchantId: string; channelId: string; to: string; text: string; actions: Array<{ id: string; title: string; description?: string }>; image?: string; audio?: string; audioMime?: string; voice?: boolean; messageId: string };
+  | { type: 'send'; merchantId: string; channelId: string; to: string; text: string; actions: Array<{ id: string; title: string; description?: string }>; image?: string; audio?: string; audioMime?: string; voice?: boolean; quoted?: { externalId: string; fromMe: boolean; text: string }; messageId: string };
 
 function connection() {
   const u = new URL(process.env.REDIS_URL ?? 'redis://127.0.0.1:6379');
@@ -64,7 +64,7 @@ class GatewayService implements OnModuleInit, OnApplicationShutdown {
           const image = typeof cmd.image === 'string' && cmd.image.length <= 4_000_000 ? cmd.image : undefined;
           const audio = typeof cmd.audio === 'string' && cmd.audio.length <= 22_000_000 ? cmd.audio : undefined;
           const audioMime = typeof cmd.audioMime === 'string' && /^audio\/[a-z0-9.+-]{2,20}$/.test(cmd.audioMime) ? cmd.audioMime : 'audio/ogg';
-          await this.provider.send({ ...cmd, text: String(cmd.text).slice(0, 4096), actions: (cmd.actions ?? []).slice(0, 30), image, audio, audioMime, voice: cmd.voice === true });
+          await this.provider.send({ ...cmd, text: String(cmd.text).slice(0, 4096), actions: (cmd.actions ?? []).slice(0, 30), image, audio, audioMime, voice: cmd.voice === true, quoted: cmd.quoted && typeof cmd.quoted.externalId === 'string' && cmd.quoted.externalId.length <= 128 ? { externalId: cmd.quoted.externalId, fromMe: cmd.quoted.fromMe === true, text: String(cmd.quoted.text ?? '').slice(0, 200) } : undefined });
         }
       },
       { connection: connection(), concurrency: 20 },

@@ -36,7 +36,7 @@ export interface Hooks {
 export interface SessionProvider {
   connect(merchantId: string, channelId: string): Promise<void>;
   disconnect(channelId: string, logout: boolean): Promise<void>;
-  send(p: { merchantId: string; channelId: string; to: string; text: string; actions: BotAction[]; image?: string; audio?: string; audioMime?: string; voice?: boolean; messageId: string }): Promise<void>;
+  send(p: { merchantId: string; channelId: string; to: string; text: string; actions: BotAction[]; image?: string; audio?: string; audioMime?: string; voice?: boolean; quoted?: { externalId: string; fromMe: boolean; text: string }; messageId: string }): Promise<void>;
   restore(): Promise<void>;
   shutdown(): Promise<void>;
 }
@@ -51,7 +51,7 @@ abstract class AntiBanSender {
 
   constructor(protected readonly hooks: Hooks) {}
 
-  async send(p: { merchantId: string; channelId: string; to: string; text: string; actions: BotAction[]; image?: string; audio?: string; audioMime?: string; voice?: boolean; messageId: string }) {
+  async send(p: { merchantId: string; channelId: string; to: string; text: string; actions: BotAction[]; image?: string; audio?: string; audioMime?: string; voice?: boolean; quoted?: { externalId: string; fromMe: boolean; text: string }; messageId: string }) {
     const phone = p.to.replace(/\D/g, '');
     // Barrera en el gateway: Baileys nunca inicia conversaciones (prohibido en código).
     if (!(await this.hooks.hasWrittenFirst(p.channelId, phone))) {
@@ -66,7 +66,7 @@ abstract class AntiBanSender {
       const wait = anti.minGapMs - (Date.now() - (this.lastOutbound.get(p.merchantId) ?? 0));
       if (wait > 0) await sleep(wait + jitter(0, 400));
       try {
-        const externalId = await this.deliver(p.channelId, phone, p.text, p.actions, p.image ? Buffer.from(p.image, 'base64') : undefined, p.audio ? { data: Buffer.from(p.audio, 'base64'), mime: p.audioMime ?? 'audio/ogg', voice: p.voice === true } : undefined);
+        const externalId = await this.deliver(p.channelId, phone, p.text, p.actions, p.image ? Buffer.from(p.image, 'base64') : undefined, p.audio ? { data: Buffer.from(p.audio, 'base64'), mime: p.audioMime ?? 'audio/ogg', voice: p.voice === true } : undefined, p.quoted);
         await this.hooks.emit({ type: 'ack', merchantId: p.merchantId, channelId: p.channelId, messageId: p.messageId, status: 'SENT', externalId });
       } catch (e) {
         await this.hooks.emit({ type: 'ack', merchantId: p.merchantId, channelId: p.channelId, messageId: p.messageId, status: 'FAILED', error: (e as Error).message.slice(0, 200) });
@@ -78,7 +78,7 @@ abstract class AntiBanSender {
     });
   }
 
-  protected abstract deliver(channelId: string, phone: string, text: string, actions: BotAction[], image?: Buffer, audio?: { data: Buffer; mime: string; voice: boolean }): Promise<string>;
+  protected abstract deliver(channelId: string, phone: string, text: string, actions: BotAction[], image?: Buffer, audio?: { data: Buffer; mime: string; voice: boolean }, quoted?: { externalId: string; fromMe: boolean; text: string }): Promise<string>;
 }
 
 /** Modo simulado: sin conexión real a WhatsApp (desarrollo, demos y CI). */
@@ -301,7 +301,7 @@ export class BaileysSessions extends AntiBanSender implements SessionProvider {
     return t ? resolveInteractiveInput(t) : null;
   }
 
-  protected async deliver(channelId: string, phone: string, text: string, actions: BotAction[], image?: Buffer, audio?: { data: Buffer; mime: string; voice: boolean }) {
+  protected async deliver(channelId: string, phone: string, text: string, actions: BotAction[], image?: Buffer, audio?: { data: Buffer; mime: string; voice: boolean }, quoted?: { externalId: string; fromMe: boolean; text: string }) {
     const s = this.sessions.get(channelId);
     if (!s?.sock || s.status !== 'CONNECTED') throw new Error('WhatsApp (QR) no está conectado');
     const jid = `${phone}@s.whatsapp.net`;
@@ -323,7 +323,9 @@ export class BaileysSessions extends AntiBanSender implements SessionProvider {
         sent = undefined; // respaldo automático en texto numerado
       }
     }
-    if (!sent && body) sent = await s.sock.sendMessage(jid, { text: body });
+    // Respuesta citada (como "Responder" en WhatsApp).
+    const quote = quoted ? { quoted: { key: { remoteJid: jid, id: quoted.externalId, fromMe: quoted.fromMe }, message: { conversation: quoted.text } } as WAMessage } : undefined;
+    if (!sent && body) sent = await s.sock.sendMessage(jid, { text: body }, quote);
     try {
       await s.sock.sendPresenceUpdate('paused', jid);
     } catch {
