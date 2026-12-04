@@ -5,6 +5,7 @@ import { Worker } from 'bullmq';
 import { AppModule } from '../app.module';
 import { AlertService } from '../audit/audit.service';
 import { runAsMerchant } from '../common/context';
+import { env } from '../config/env';
 import { QUEUES, redisConnection, verifyEnvelope, type SignedEnvelope } from '../common/queues';
 import { RedisService } from '../common/redis.service';
 import { ChatService } from '../chat/chat.service';
@@ -53,9 +54,9 @@ export class WorkerJobs implements OnModuleInit, OnApplicationShutdown {
           }
           await this.whatsapp.handleGatewayEvent(evt);
         },
-        { connection, concurrency: 10 },
+        { connection, concurrency: env().GATEWAY_EVENTS_CONCURRENCY },
       ),
-      new Worker(QUEUES.metaWebhooks, async (job) => this.metaHooks.process(job.data), { connection, concurrency: 5 }),
+      new Worker(QUEUES.metaWebhooks, async (job) => this.metaHooks.process(job.data), { connection, concurrency: env().META_WEBHOOK_CONCURRENCY }),
     );
     for (const ext of this.extensions()) this.workers.push(...ext.workers(connection));
     for (const w of this.workers) w.on('failed', (job, err) => this.logger.warn(`Trabajo ${job?.queueName}/${job?.name} falló: ${err.message}`));

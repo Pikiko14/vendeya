@@ -49,6 +49,9 @@ const schema = z
     META_APP_SECRET: z.string().default(''),
     META_VERIFY_TOKEN: z.string().default(''),
     META_GRAPH_VERSION: z.string().default('v21.0'),
+    /** Mensajes de WhatsApp procesados en paralelo por el worker (el orden por cliente lo garantiza un candado). */
+    META_WEBHOOK_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
+    GATEWAY_EVENTS_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
     AI_MODE: z.enum(['simulated', 'live']).default('simulated'),
     ANTHROPIC_API_KEY: z.string().optional(),
     PAYMENTS_MODE: z.enum(['simulated', 'live']).default('simulated'),

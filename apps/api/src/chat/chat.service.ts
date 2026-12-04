@@ -69,7 +69,16 @@ export class ChatService {
   // ───────────── Entrada ─────────────
 
   /** Mensaje entrante (WhatsApp o chat web): registra, enruta al bot o al humano. */
+  /**
+   * Mensaje entrante. Candado por conversación (canal + contacto): si un cliente manda varios
+   * mensajes seguidos, se procesan uno tras otro y en orden, aunque los workers trabajen en paralelo
+   * con otros clientes.
+   */
   async ingest(channel: Channel, msg: InboundMessage) {
+    return this.redis.withLock(`lock:chat-in:${channel.id}:${msg.from}`, () => this.ingestNow(channel, msg));
+  }
+
+  private async ingestNow(channel: Channel, msg: InboundMessage) {
     const merchantId = requireMerchantId();
     if (msg.externalId) {
       const dup = await this.prisma.db.message.findFirst({ where: { metaMessageId: msg.externalId }, select: { id: true } });
