@@ -55,6 +55,11 @@ const schema = z
     /** Envíos de asesores por Cloud API en paralelo. */
     CHAT_OUTBOUND_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
     AI_MODE: z.enum(['simulated', 'live']).default('simulated'),
+    /** Fotos de producto con IA (OpenAI Images). Sin llave queda en modo simulado. */
+    IMAGE_AI_MODE: z.enum(['simulated', 'live']).default('simulated'),
+    OPENAI_API_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(20).optional()),
+    IMAGE_AI_MODEL: z.string().regex(/^[a-z0-9.-]{3,40}$/).default('gpt-image-1'),
+    IMAGE_AI_QUALITY: z.enum(['low', 'medium', 'high']).default('low'),
     ANTHROPIC_API_KEY: z.string().optional(),
     PAYMENTS_MODE: z.enum(['simulated', 'live']).default('simulated'),
     WOMPI_EVENTS_SECRET: z.string().optional(),

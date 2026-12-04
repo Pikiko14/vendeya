@@ -10,7 +10,10 @@ import { PlansService } from '../plans/plans.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AiRequest, AiResponse, AIProviderPort, AnthropicProvider, MODEL_PRICING, SimulatedProvider } from './ai.port';
 
-export type AiFeature = 'bot' | 'extraction' | 'vision' | 'marketing';
+export type AiFeature = 'bot' | 'extraction' | 'vision' | 'marketing' | 'image';
+
+/** Créditos por función si la configuración de la plataforma aún no la trae (planes existentes). */
+const DEFAULT_CREDIT_COST: Partial<Record<AiFeature, number>> = { image: 5 };
 
 export class AiNotAllowedError extends ForbiddenException {
   constructor(message = 'La IA generativa solo está disponible en el plan Distribuidor') {
@@ -57,12 +60,12 @@ export class AiGatewayService {
     const plan = await this.plans.planFor(merchantId);
     if (!plan.features.includes('ai')) throw new AiNotAllowedError();
     const [models, costs] = await Promise.all([this.plans.platformSetting('aiModels'), this.plans.platformSetting('aiCreditCost')]);
-    const cost = costs[feature] ?? 1;
+    const cost = costs[feature] ?? DEFAULT_CREDIT_COST[feature] ?? 1;
     if ((await this.balance(merchantId)) < cost) throw new AiNotAllowedError('No tienes créditos de IA suficientes. Compra un paquete adicional.');
     // Rate limit por comercio: 30 llamadas/min.
     const n = await this.redis.hit(`ai-rate:${merchantId}`, 60);
     if (n > 30) throw new AiNotAllowedError('Demasiadas solicitudes de IA por minuto. Intenta en un momento.');
-    return { cost, model: models[feature] ?? 'claude-haiku-5-5' };
+    return { cost, model: (models as Record<string, string>)[feature] ?? 'claude-haiku-5-5' };
   }
 
   /** Ejecuta una llamada estructurada con caché y validación. */
@@ -173,10 +176,10 @@ export class AiGatewayService {
     );
   }
 
-  async log(feature: string, model: string, res: AiResponse | null, success: boolean, cacheHit: string | null, credits: number, error?: string) {
+  async log(feature: string, model: string, res: AiResponse | null, success: boolean, cacheHit: string | null, credits: number, error?: string, costUsdOverride?: number) {
     const p = MODEL_PRICING[model] ?? MODEL_PRICING['claude-haiku-5-5'];
     const u = res?.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-    const costUsd = (u.input * p.input + u.output * p.output + u.cacheRead * p.cacheRead + u.cacheWrite * p.input * 1.25) / 1_000_000;
+    const costUsd = costUsdOverride ?? (u.input * p.input + u.output * p.output + u.cacheRead * p.cacheRead + u.cacheWrite * p.input * 1.25) / 1_000_000;
     await this.prisma.db.aiUsageLog.create({
       data: {
         feature,

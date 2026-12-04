@@ -64,6 +64,8 @@ const categories = ref<Category[]>([]);
 const priceLists = ref<PriceList[]>([]);
 const images = ref<ProductImage[]>([]);
 const uploading = ref(false);
+const generating = ref(false);
+const hasAiImages = computed(() => images.value.some((i) => i.aiGenerated));
 const scanOpen = ref(false);
 const lookupCode = ref('');
 const showSaleDates = ref(false);
@@ -271,6 +273,22 @@ async function lookup(code = lookupCode.value.trim()) {
 }
 
 // ── Imágenes ──
+/** Foto de referencia con IA: queda de portada; usa créditos de IA (plan Distribuidor). */
+async function generateAiImage() {
+  if (!auth.can('ai')) return ui.showUpgrade({ feature: 'ai' });
+  if (!id.value || generating.value) return;
+  generating.value = true;
+  try {
+    const img = await productsApi.aiImage(id.value);
+    images.value = [img, ...images.value];
+    toast.success('Foto generada', 'Quedó de portada. Es una foto de referencia: cuando puedas, sube la foto real.');
+  } catch (err) {
+    notifyError(err, 'No se pudo generar la foto');
+  } finally {
+    generating.value = false;
+  }
+}
+
 async function onFiles(e: Event) {
   const files = Array.from((e.target as HTMLInputElement).files ?? []);
   (e.target as HTMLInputElement).value = '';
@@ -552,6 +570,7 @@ const margin = (v: VariantRow) => (v.cost && v.price ? Math.round(((v.price - v.
             >
               <img :src="img.thumbUrl ?? img.url ?? ''" :alt="`Imagen ${i + 1} de ${form.name}`" class="h-full w-full object-cover" />
               <span v-if="i === 0" class="absolute left-1.5 top-1.5 rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-fg">Portada</span>
+              <span v-if="img.aiGenerated" class="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-white" title="Foto de referencia generada con IA"><Sparkles class="h-2.5 w-2.5" aria-hidden="true" />IA</span>
               <div class="absolute inset-x-1 bottom-1 flex justify-between opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                 <span class="flex gap-1">
                   <button type="button" class="rounded bg-surface/90 p-1 text-fg shadow" :aria-label="`Mover imagen ${i + 1} antes`" @click="moveImage(i, -1)"><ArrowUp class="h-3.5 w-3.5 -rotate-90" /></button>
@@ -568,7 +587,23 @@ const margin = (v: VariantRow) => (v.cost && v.price ? Math.round(((v.price - v.
               {{ uploading ? 'Subiendo…' : 'Agregar' }}
               <input type="file" accept="image/jpeg,image/png,image/webp" multiple class="sr-only" :disabled="uploading" @change="onFiles" />
             </label>
+            <button
+              v-if="images.length < 10 && canEdit"
+              type="button"
+              :disabled="generating"
+              class="flex aspect-square flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-amber-400/70 bg-amber-50/40 px-2 text-center text-xs text-amber-700 hover:border-amber-500 hover:bg-amber-50 disabled:opacity-60 dark:bg-amber-500/5 dark:text-amber-300"
+              :aria-label="auth.can('ai') ? 'Generar foto con IA' : 'Generar foto con IA (plan Distribuidor)'"
+              @click="generateAiImage"
+            >
+              <Sparkles :class="cn('h-5 w-5', generating && 'animate-pulse')" aria-hidden="true" />
+              <span class="font-medium">{{ generating ? 'Creando foto…' : 'Generar con IA' }}</span>
+              <span class="text-[10px] text-fg-muted">{{ auth.can('ai') ? (generating ? 'Tarda unos segundos' : 'Usa 5 créditos') : 'Plan Distribuidor' }}</span>
+            </button>
           </div>
+          <p v-if="!isNew && hasAiImages" class="mt-3 flex items-start gap-1.5 text-xs text-fg-muted">
+            <Sparkles class="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" />
+            Las fotos marcadas con <b>IA</b> son de referencia: se parecen al producto pero no son la foto real. Te recomendamos subir la foto real cuando la tengas.
+          </p>
         </Card>
 
         <Card title="Variantes y precios" description="Define atributos como Talla o Color y generamos todas las combinaciones. Precios en pesos, IVA incluido.">

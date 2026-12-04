@@ -8,6 +8,7 @@ const ALLOWED_HOSTS = new Set([
   'graph.facebook.com',
   'lookaside.fbsbx.com', // descarga de adjuntos de WhatsApp Cloud API
   'api.anthropic.com',
+  'api.openai.com', // generación de fotos de producto (IMAGE_AI_MODE=live)
   'challenges.cloudflare.com',
   'production.wompi.co',
   'sandbox.wompi.co',

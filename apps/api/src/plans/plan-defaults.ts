@@ -106,7 +106,7 @@ export const DEFAULT_PLATFORM_SETTINGS = {
     { code: 'AI_2000', credits: 2000, priceCOP: 169_000 },
   ],
   aiModels: { bot: 'claude-haiku-5-5', extraction: 'claude-haiku-5-5', vision: 'claude-haiku-5-5', marketing: 'claude-sonnet-5-5' },
-  aiCreditCost: { bot: 1, extraction: 2, vision: 3, marketing: 3 },
+  aiCreditCost: { bot: 1, extraction: 2, vision: 3, marketing: 3, image: 5 },
 };
 
 /**

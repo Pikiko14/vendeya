@@ -39,6 +39,8 @@ export interface ProductImage {
   thumbUrl: string | null;
   blurDataUrl: string | null;
   sortOrder: number;
+  /** Foto de referencia generada con IA. */
+  aiGenerated?: boolean;
 }
 
 export type SoldOutBehavior = 'HIDE' | 'SHOW' | 'WAITLIST';
@@ -160,6 +162,10 @@ export const productsApi = {
   remove: (id: string) => http.delete(`/products/${id}`),
   addImage: (id: string, file: File) => uploadFile<ProductImage>(`/products/${id}/images`, file),
   removeImage: (id: string, imageId: string) => http.delete(`/products/${id}/images/${imageId}`),
+  /** Foto con IA (plan Distribuidor, usa créditos). */
+  aiImage: (id: string) => http.post<ProductImage>(`/ai/products/${id}/image`),
+  /** Fotos con IA en segundo plano para los productos sin foto. */
+  aiImagesBulk: (productIds?: string[]) => http.post<{ queued: number; credits: number; pending?: number; message?: string }>('/ai/products/images', { productIds }),
   reorderImages: (id: string, ids: string[]) => http.put(`/products/${id}/images/order`, { ids }),
   library: (barcode: string) => http.get<LibraryProduct>(`/library/${encodeURIComponent(barcode)}`, { silent: true }),
   importFile: (file: File, dryRun: boolean) => uploadFile<ImportResult>('/products/import', file, 'file', undefined, { dryRun: String(dryRun) }),

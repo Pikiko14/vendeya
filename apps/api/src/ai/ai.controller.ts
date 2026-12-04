@@ -3,7 +3,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Worker } from 'bullmq';
-import { IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
 import { requireMerchantId, runAsMerchant } from '../common/context';
 import { RequireFeature, Roles } from '../common/decorators';
 import { pageArgs, paged, PageQueryDto } from '../common/pagination';
@@ -14,6 +14,7 @@ import { uploadOptions } from '../products/products.controller';
 import { WorkerExtension } from '../worker/worker-extensions';
 import { AiGatewayService } from './ai-gateway.service';
 import { AiService } from './ai.service';
+import { ProductImagesAiService } from './product-images-ai.service';
 
 class OrderTextDto {
   @IsString() @Length(3, 2000) text: string;
@@ -30,6 +31,10 @@ class ReceiptDto {
   @IsOptional() @IsString() @MaxLength(300) hint?: string;
 }
 
+class BulkImagesDto {
+  @IsOptional() @IsArray() @ArrayMaxSize(200) @IsUUID('4', { each: true }) productIds?: string[];
+}
+
 class PackDto {
   @IsString() @Matches(/^[A-Z0-9_]{3,20}$/) code: string;
 }
@@ -43,7 +48,26 @@ export class AiController {
     private readonly gateway: AiGatewayService,
     private readonly plans: PlansService,
     private readonly prisma: PrismaService,
+    private readonly productImages: ProductImagesAiService,
   ) {}
+
+  /** Foto de producto generada con IA (queda de portada, marcada como foto de referencia). */
+  @RequireFeature('ai')
+  @Roles('OWNER', 'ADMIN', 'WAREHOUSE')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Post('products/:id/image')
+  productImage(@Param('id', ParseUUIDPipe) id: string) {
+    return this.productImages.generate(id);
+  }
+
+  /** Genera en segundo plano las fotos de los productos sin foto (o de los indicados). */
+  @RequireFeature('ai')
+  @Roles('OWNER', 'ADMIN', 'WAREHOUSE')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('products/images')
+  productImagesBulk(@Body() dto: BulkImagesDto) {
+    return this.productImages.queueBulk(dto.productIds);
+  }
 
   /** Estado visible para todos los planes (el panel muestra candado e invitación). */
   @Get('status')
@@ -150,6 +174,7 @@ export class AiWorkerExtension implements WorkerExtension {
     private readonly gateway: AiGatewayService,
     private readonly prisma: PrismaService,
     private readonly plans: PlansService,
+    private readonly productImages: ProductImagesAiService,
   ) {}
 
   workers(connection: ReturnType<typeof redisConnection>) {
@@ -157,6 +182,10 @@ export class AiWorkerExtension implements WorkerExtension {
       new Worker(
         QUEUES.aiBatch,
         async (job) => {
+          if (job.name === 'product-image') {
+            const { merchantId, productId } = job.data as { merchantId: string; productId: string };
+            return this.productImages.processJob(merchantId, productId);
+          }
           const { merchantId, jobId, key } = job.data as { merchantId: string; jobId: string; key: string };
           await this.ai.processPriceList(merchantId, jobId, key);
         },

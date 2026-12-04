@@ -363,6 +363,8 @@ model ProductImage {
   height      Int
   blurDataUrl String?
   sortOrder   Int      @default(0)
+  /// Generada con IA (foto de referencia, no la real del producto).
+  aiGenerated Boolean  @default(false)
   createdAt   DateTime @default(now())
   product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
 

@@ -359,7 +359,7 @@ export class ProductsService {
 
   // ───────────── Imágenes ─────────────
 
-  async addImage(productId: string, file: Buffer) {
+  async addImage(productId: string, file: Buffer, opts: { aiGenerated?: boolean; asCover?: boolean } = {}) {
     await this.get(productId);
     const count = await this.prisma.db.productImage.count({ where: { productId } });
     if (count >= 10) throw new BadRequestException('Máximo 10 imágenes por producto');
@@ -371,8 +371,15 @@ export class ProductsService {
     await this.storage.put(key, img.main, 'image/webp');
     await this.storage.put(thumbKey, img.thumb, 'image/webp');
     const row = await this.prisma.db.productImage.create({
-      data: { id, productId, key, thumbKey, width: img.width, height: img.height, blurDataUrl: img.blurDataUrl, sortOrder: count } as never,
+      data: { id, productId, key, thumbKey, width: img.width, height: img.height, blurDataUrl: img.blurDataUrl, sortOrder: opts.asCover ? -1 : count, aiGenerated: opts.aiGenerated ?? false } as never,
     });
+    if (opts.asCover) {
+      // Queda de primera (portada) y las demás se corren un puesto.
+      const all = await this.prisma.db.productImage.findMany({ where: { productId }, orderBy: { sortOrder: 'asc' }, select: { id: true } });
+      await this.prisma.tx(async (tx) => {
+        for (const [i, im] of all.entries()) await tx.productImage.updateMany({ where: { id: im.id, productId }, data: { sortOrder: i } });
+      });
+    }
     await this.invalidateCatalog();
     return { ...row, url: await this.storage.signedUrl(key), thumbUrl: await this.storage.signedUrl(thumbKey) };
   }

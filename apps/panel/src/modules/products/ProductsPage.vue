@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatCOP, PRODUCT_STATUSES, type ProductStatus } from '@vendeya/shared';
-import { Download, FileSpreadsheet, FolderTree, Package, Plus, ScanBarcode, Search, Star, Tags } from 'lucide-vue-next';
+import { Download, FileSpreadsheet, FolderTree, Package, Plus, ScanBarcode, Search, Sparkles, Star, Tags } from 'lucide-vue-next';
 import { computed, onMounted, ref } from 'vue';
 import BarcodeScanner from '@/components/BarcodeScanner.vue';
 import PageHeader from '@/components/PageHeader.vue';
@@ -16,10 +16,36 @@ import Table from '@/components/ui/Table.vue';
 import { usePaged } from '@/composables/usePaged';
 import { downloadFile } from '@/lib/download';
 import { notifyError } from '@/lib/notify';
+import { confirm } from '@/composables/useConfirm';
 import { useAuthStore } from '@/stores/auth';
+import { toast } from '@/stores/toast';
+import { useUiStore } from '@/stores/ui';
 import { categoriesApi, flattenCategories, PRODUCT_STATUS_LABELS, productsApi, type Category } from './api';
 
 const auth = useAuthStore();
+const ui = useUiStore();
+const aiBusy = ref(false);
+
+/** Fotos con IA para todos los productos sin foto (en segundo plano). */
+async function generateMissingPhotos() {
+  if (!auth.can('ai')) return ui.showUpgrade({ feature: 'ai' });
+  const ok = await confirm({
+    title: '¿Generar fotos con IA?',
+    description: 'Creamos una foto de referencia para cada producto que todavía no tiene foto (hasta 200 por vez). Cada foto usa 5 créditos de IA. Se hace en segundo plano: puedes seguir trabajando y las fotos van apareciendo.',
+    confirmLabel: 'Generar fotos',
+  });
+  if (!ok) return;
+  aiBusy.value = true;
+  try {
+    const r = await productsApi.aiImagesBulk();
+    if (!r.queued) toast.info(r.message ?? 'Todos tus productos ya tienen foto.');
+    else toast.success(`Generando ${r.queued} foto(s)`, r.message ?? `Usará ${r.credits} créditos. Recarga la lista en unos minutos para verlas.`);
+  } catch (e) {
+    notifyError(e, 'No se pudieron generar las fotos');
+  } finally {
+    aiBusy.value = false;
+  }
+}
 const canEdit = computed(() => auth.hasRole('OWNER', 'ADMIN', 'WAREHOUSE'));
 const categories = ref<Category[]>([]);
 const scanning = ref(false);
@@ -65,6 +91,7 @@ function onScan(code: string) {
       <template #actions>
         <Button variant="outline" :to="{ name: 'categories' }"><FolderTree class="h-4 w-4" /> <span class="hidden sm:inline">Categorías</span></Button>
         <Button variant="outline" :to="{ name: 'price-lists' }"><Tags class="h-4 w-4" /> <span class="hidden sm:inline">Listas de precios</span></Button>
+        <Button v-if="canEdit" variant="outline" :loading="aiBusy" :title="auth.can('ai') ? 'Fotos de referencia para los productos sin foto' : 'Disponible en el plan Distribuidor'" @click="generateMissingPhotos"><Sparkles class="h-4 w-4 text-amber-500" /> <span class="hidden sm:inline">Fotos con IA</span></Button>
         <Button v-if="canEdit" variant="outline" :to="{ name: 'products-import' }"><FileSpreadsheet class="h-4 w-4" /> <span class="hidden sm:inline">Importar</span></Button>
         <Button v-if="auth.hasRole('OWNER', 'ADMIN')" variant="outline" :loading="exporting" @click="exportExcel"><Download class="h-4 w-4" /> <span class="hidden sm:inline">Exportar</span></Button>
         <Button v-if="canEdit" :to="{ name: 'product-new' }"><Plus class="h-4 w-4" /> Nuevo producto</Button>
