@@ -42,6 +42,11 @@ $S 'cd ~/vendeya && bash infra/scripts/deploy.sh 2>&1 | tee ~/deploy.log | grep 
 `deploy.sh` construye imágenes, hace backup cifrado (restic), aplica `prisma migrate deploy`, reinicia servicio
 por servicio esperando el healthcheck y limpia imágenes y caché viejas.
 
+Para reiniciar un servicio (por ejemplo tras cambiar el `.env`) exporta la versión, o compose usará la imagen
+`latest`: `cd ~/vendeya && export TAG=$(cat REVISION) && docker compose -f docker-compose.prod.yml --env-file .env up -d --no-deps --force-recreate api worker`.
+El despliegue largo conviene lanzarlo desacoplado de la sesión SSH (si se corta la conexión, sigue):
+`nohup setsid bash -c "bash infra/scripts/deploy.sh > ~/deploy.log 2>&1; echo EXIT=\$? > ~/deploy.done" &` y esperar `~/deploy.done`.
+
 Para cambios solo de Caddy o del catálogo puedes reconstruir un servicio:
 `docker compose -f docker-compose.prod.yml --env-file .env build caddy && ... up -d --no-deps caddy`
 (valida antes el Caddyfile con `caddy validate`).
