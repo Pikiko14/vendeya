@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChatMediaAudio from './ChatMediaAudio.vue';
 import ChatMediaImage from './ChatMediaImage.vue';
 import { formatCOP, formatDate, formatDateTime, ORDER_STATUS_LABELS, type OrderStatus } from '@vendeya/shared';
 import {
@@ -11,15 +12,19 @@ import {
   Clock,
   FileText,
   Hand,
+  ImagePlus,
   Inbox,
   MessageSquare,
   MessagesSquare,
+  Mic,
   Paperclip,
   Phone,
   RotateCcw,
+  RotateCw,
   Search,
   Send,
   ShoppingBag,
+  Square,
   StickyNote,
   User,
   UserCheck,
@@ -239,6 +244,104 @@ async function send() {
   }
 }
 
+// ── Fotos, audios y reenvíos (solo WhatsApp) ──
+const isWhatsapp = computed(() => !!conv.value && channelOf(conv.value.channelId)?.type === 'WHATSAPP');
+const fileInput = ref<HTMLInputElement | null>(null);
+const uploading = ref(false);
+
+async function sendMediaFile(file: File) {
+  if (!conv.value || uploading.value) return;
+  if (file.size > 16 * 1024 * 1024) return toast.error('El archivo pesa demasiado (máximo 16 MB)');
+  uploading.value = true;
+  try {
+    // El texto escrito se usa como pie de foto.
+    const caption = file.type.startsWith('image/') ? text.value.trim() || undefined : undefined;
+    await chatApi.sendMedia(conv.value.id, file, caption);
+    if (caption) text.value = '';
+    await refreshThread();
+    await scrollBottom();
+  } catch (e) {
+    const err = toApiError(e);
+    if (err.code === 'WINDOW_CLOSED') {
+      toast.warning('La ventana de 24 horas está cerrada', 'Envía una plantilla aprobada para retomar la conversación.');
+      openTemplates();
+    } else notifyError(e, 'No se pudo enviar el archivo');
+  } finally {
+    uploading.value = false;
+  }
+}
+function onPickFile(e: Event) {
+  const f = (e.target as HTMLInputElement).files?.[0];
+  (e.target as HTMLInputElement).value = '';
+  if (f) void sendMediaFile(f);
+}
+
+// Nota de voz con el micrófono del navegador (el servidor la convierte al formato de WhatsApp).
+const recording = ref(false);
+const recordSecs = ref(0);
+let recorder: MediaRecorder | null = null;
+let chunks: Blob[] = [];
+let recTimer: ReturnType<typeof setInterval> | null = null;
+let cancelRec = false;
+const MAX_REC_SECS = 300;
+
+function stopTracks() {
+  recorder?.stream.getTracks().forEach((t) => t.stop());
+}
+async function startRecording() {
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return toast.error('Tu navegador no permite grabar audio. Adjunta un archivo de audio.');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mime = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
+    recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    chunks = [];
+    cancelRec = false;
+    recorder.ondataavailable = (ev) => ev.data.size && chunks.push(ev.data);
+    recorder.onstop = () => {
+      stopTracks();
+      if (recTimer) clearInterval(recTimer);
+      recording.value = false;
+      if (cancelRec || !chunks.length) return;
+      const type = recorder?.mimeType || 'audio/webm';
+      const ext = type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'm4a' : 'webm';
+      void sendMediaFile(new File(chunks, `nota-de-voz.${ext}`, { type }));
+    };
+    recorder.start();
+    recording.value = true;
+    recordSecs.value = 0;
+    recTimer = setInterval(() => {
+      recordSecs.value++;
+      if (recordSecs.value >= MAX_REC_SECS) recorder?.stop();
+    }, 1000);
+  } catch {
+    toast.error('No pudimos usar el micrófono', 'Permite el acceso al micrófono en tu navegador e inténtalo de nuevo.');
+  }
+}
+function stopRecording(send = true) {
+  cancelRec = !send;
+  if (recorder && recorder.state !== 'inactive') recorder.stop();
+}
+onBeforeUnmount(() => stopRecording(false));
+const recLabel = computed(() => `${Math.floor(recordSecs.value / 60)}:${String(recordSecs.value % 60).padStart(2, '0')}`);
+
+const retrying = ref<string | null>(null);
+async function retry(m: ChatMessage) {
+  if (!conv.value || retrying.value) return;
+  retrying.value = m.id;
+  try {
+    await chatApi.retry(conv.value.id, m.id);
+    await refreshThread();
+  } catch (e) {
+    const err = toApiError(e);
+    if (err.code === 'WINDOW_CLOSED') {
+      toast.warning('La ventana de 24 horas está cerrada', 'Envía una plantilla aprobada para retomar la conversación.');
+      openTemplates();
+    } else notifyError(e, 'No se pudo reenviar');
+  } finally {
+    retrying.value = null;
+  }
+}
+
 // ── Plantillas ──
 const templatesOpen = ref(false);
 const templates = ref<WaTemplate[]>([]);
@@ -450,8 +553,9 @@ const bubbleClass = (m: ChatMessage) =>
               <div :class="cn('max-w-[85%] rounded-2xl px-3.5 py-2 text-sm shadow-sm sm:max-w-[70%]', bubbleClass(m))">
                 <p v-if="m.direction === 'NOTE'" class="mb-0.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide"><StickyNote class="h-3 w-3" aria-hidden="true" /> Nota interna</p>
                 <p v-else-if="m.senderType === 'BOT'" class="mb-0.5 flex items-center gap-1 text-[11px] font-medium text-fg-muted"><Bot class="h-3 w-3" aria-hidden="true" /> Bot</p>
-                <p v-if="!(m.type === 'IMAGE' && m.hasMedia && m.content === '[Imagen]')" class="whitespace-pre-wrap break-words">{{ m.content }}</p>
+                <p v-if="!((m.type === 'IMAGE' && m.hasMedia && m.content === '[Imagen]') || (m.type === 'AUDIO' && m.hasMedia && m.content === '[Audio]'))" class="whitespace-pre-wrap break-words">{{ m.content }}</p>
                 <ChatMediaImage v-if="m.type === 'IMAGE' && m.hasMedia" :key="m.id" :conversation-id="conv!.id" :message-id="m.id" />
+                <ChatMediaAudio v-else-if="m.type === 'AUDIO' && m.hasMedia" :key="`a-${m.id}`" :conversation-id="conv!.id" :message-id="m.id" />
                 <button v-else-if="m.hasMedia" type="button" class="mt-1 inline-flex items-center gap-1 text-xs underline" @click="openAttachment(m)"><Paperclip class="h-3 w-3" aria-hidden="true" /> Ver adjunto</button>
                 <div v-if="m.interactive?.length" class="mt-2 flex flex-wrap gap-1">
                   <span v-for="a in m.interactive" :key="a.id" class="rounded-full border border-current/20 bg-surface/60 px-2 py-0.5 text-xs text-fg">{{ a.title }}</span>
@@ -459,7 +563,16 @@ const bubbleClass = (m: ChatMessage) =>
               </div>
               <span class="mt-0.5 px-1 text-[10px] text-fg-muted">
                 {{ formatDateTime(m.createdAt).slice(11) }}
-                <template v-if="m.direction === 'OUT' && m.senderType !== 'SYSTEM'"> · {{ m.deliveryStatus === 'FAILED' ? 'Error al enviar' : m.deliveryStatus === 'QUEUED' ? 'Enviando…' : m.deliveryStatus === 'READ' ? 'Leído' : m.deliveryStatus === 'DELIVERED' ? 'Entregado' : 'Enviado' }}</template>
+                <template v-if="m.direction === 'OUT' && m.senderType !== 'SYSTEM'"> · <span :class="m.deliveryStatus === 'FAILED' && 'text-danger'" :title="m.deliveryStatus === 'FAILED' ? m.error ?? undefined : undefined">{{ m.deliveryStatus === 'FAILED' ? 'Error al enviar' : m.deliveryStatus === 'QUEUED' ? 'Enviando…' : m.deliveryStatus === 'READ' ? 'Leído' : m.deliveryStatus === 'DELIVERED' ? 'Entregado' : 'Enviado' }}</span></template>
+                <button
+                  v-if="m.direction === 'OUT' && m.deliveryStatus === 'FAILED' && canAct && ['TEXT', 'INTERACTIVE', 'IMAGE', 'AUDIO'].includes(m.type)"
+                  type="button"
+                  class="ml-1 inline-flex items-center gap-0.5 font-medium text-primary hover:underline disabled:opacity-50"
+                  :disabled="retrying === m.id"
+                  @click="retry(m)"
+                >
+                  <RotateCw :class="cn('h-3 w-3', retrying === m.id && 'animate-spin')" aria-hidden="true" /> Reenviar
+                </button>
               </span>
             </div>
           </template>
@@ -495,6 +608,16 @@ const bubbleClass = (m: ChatMessage) =>
               @keydown="onComposerKey"
               @input="(e) => (((e.target as HTMLTextAreaElement).style.height = 'auto'), ((e.target as HTMLTextAreaElement).style.height = `${(e.target as HTMLTextAreaElement).scrollHeight}px`))"
             />
+            <template v-if="mode === 'reply' && isWhatsapp">
+              <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp,audio/*" class="sr-only" tabindex="-1" @change="onPickFile" />
+              <Button variant="ghost" size="icon" :loading="uploading" :disabled="recording" aria-label="Adjuntar foto o audio" title="Adjuntar foto o audio (lo que escribas va como pie de foto)" @click="fileInput?.click()"><ImagePlus v-if="!uploading" class="h-4 w-4" /></Button>
+              <Button v-if="!recording" variant="ghost" size="icon" :disabled="uploading" aria-label="Grabar nota de voz" title="Grabar nota de voz" @click="startRecording"><Mic class="h-4 w-4" /></Button>
+              <span v-else class="flex items-center gap-1 rounded-full bg-danger/10 py-1 pl-2.5 pr-1 text-xs font-medium text-danger" role="status">
+                <span class="h-2 w-2 animate-pulse rounded-full bg-danger" aria-hidden="true" /> {{ recLabel }}
+                <button type="button" class="rounded-full p-1 hover:bg-danger/10" aria-label="Cancelar grabación" @click="stopRecording(false)"><X class="h-3.5 w-3.5" /></button>
+                <button type="button" class="rounded-full bg-danger p-1 text-white" aria-label="Detener y enviar nota de voz" @click="stopRecording(true)"><Square class="h-3 w-3" /></button>
+              </span>
+            </template>
             <Button v-if="isCloud" variant="ghost" size="icon" aria-label="Enviar plantilla" @click="openTemplates"><FileText class="h-4 w-4" /></Button>
             <Button size="icon" :loading="sending" :disabled="!text.trim()" :aria-label="mode === 'note' ? 'Guardar nota' : 'Enviar'" @click="send"><Send v-if="!sending" class="h-4 w-4" /></Button>
           </div>

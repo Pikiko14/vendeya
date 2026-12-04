@@ -1,3 +1,4 @@
+import { uploadFile } from '@/lib/download';
 import { http } from '@/lib/api';
 import type { Paged } from '@/lib/types';
 
@@ -67,6 +68,10 @@ export const chatApi = {
   get: (id: string) => http.get<Conversation>(`/chat/conversations/${id}`),
   messages: (id: string, params: { before?: string; limit?: number } = {}) => http.get<ChatMessage[]>(`/chat/conversations/${id}/messages`, { params }),
   send: (id: string, text: string) => http.post<ChatMessage>(`/chat/conversations/${id}/messages`, { text }, { silent: true }),
+  /** Foto o audio del asesor (solo WhatsApp). */
+  sendMedia: (id: string, file: File, caption?: string) => uploadFile<ChatMessage>(`/chat/conversations/${id}/media`, file, 'file', caption ? { caption } : undefined),
+  /** Reenvía un mensaje que quedó con error. */
+  retry: (id: string, messageId: string) => http.post<ChatMessage>(`/chat/conversations/${id}/messages/${messageId}/retry`),
   template: (id: string, templateId: string, variables: string[]) => http.post(`/chat/conversations/${id}/template`, { templateId, variables }),
   note: (id: string, text: string) => http.post(`/chat/conversations/${id}/notes`, { text }),
   read: (id: string) => http.post(`/chat/conversations/${id}/read`, undefined, { silent: true }),

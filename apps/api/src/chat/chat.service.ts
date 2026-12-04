@@ -18,6 +18,7 @@ import { BOT_HANDLER, BotHandler, BotReplyOut, InboundMessage } from './chat.typ
 import { WaUsageService } from '../whatsapp/wa-usage.service';
 import { QUEUES, QueueService } from '../common/queues';
 import { MetaApiError } from '../whatsapp/meta.port';
+import { prepareAgentMedia } from './chat-media';
 import { env } from '../config/env';
 
 export type ConversationFilters = {
@@ -215,20 +216,20 @@ export class ChatService {
   private async send(conv: Conversation, channel: Channel, content: OutboundContent, senderType: 'BOT' | 'AGENT' | 'SYSTEM') {
     // Asesores por Cloud API: el mensaje aparece al instante y se entrega por cola con reintentos
     // (si Meta frena por velocidad, se reintenta solo). Las validaciones se hacen antes de encolar.
-    const queued = senderType === 'AGENT' && content.kind === 'text' && channel.type === 'WHATSAPP' && channel.provider === 'CLOUD' && env().NODE_ENV !== 'test';
+    const queued = senderType === 'AGENT' && content.kind !== 'template' && channel.type === 'WHATSAPP' && channel.provider === 'CLOUD' && env().NODE_ENV !== 'test';
     if (queued) {
       if (!conv.contactPhone) throw new BadRequestException('La conversación no tiene número de contacto');
       if (!this.sender.windowOpen(conv)) throw new ForbiddenException({ message: 'La ventana de 24 horas está cerrada: usa una plantilla aprobada', code: 'WINDOW_CLOSED' });
       this.sender.cloudCreds(channel); // lanza si el canal no tiene credenciales
     }
-    const text = content.kind === 'text' ? content.text : content.kind === 'image' ? content.caption || '[Imagen]' : `📄 Plantilla: ${content.template.name}`;
+    const text = content.kind === 'text' ? content.text : content.kind === 'image' ? content.caption || '[Imagen]' : content.kind === 'audio' ? '[Audio]' : `📄 Plantilla: ${content.template.name}`;
     const msg = await this.prisma.db.message.create({
       data: {
         conversationId: conv.id,
         direction: 'OUT',
-        type: content.kind === 'template' ? 'TEMPLATE' : content.kind === 'image' ? 'IMAGE' : content.kind === 'text' && content.actions?.length ? 'INTERACTIVE' : 'TEXT',
+        type: content.kind === 'template' ? 'TEMPLATE' : content.kind === 'image' ? 'IMAGE' : content.kind === 'audio' ? 'AUDIO' : content.kind === 'text' && content.actions?.length ? 'INTERACTIVE' : 'TEXT',
         content: content.kind === 'text' ? ChannelSenderService.plain(content.text, content.actions).slice(0, 4096) : text,
-        mediaKey: content.kind === 'image' ? content.mediaKey : undefined,
+        mediaKey: content.kind === 'image' || content.kind === 'audio' ? content.mediaKey : undefined,
         interactive: content.kind === 'text' && content.actions?.length ? (content.actions as unknown as Prisma.InputJsonValue) : undefined,
         senderType,
         senderUserId: senderType === 'AGENT' ? ctx().userId ?? null : null,
@@ -236,7 +237,7 @@ export class ChatService {
       } as never,
     });
     if (queued) {
-      await this.queues.add(QUEUES.chatOutbound, 'send', { merchantId: requireMerchantId(), messageId: msg.id }, { jobId: msg.id, attempts: 6, backoff: { type: 'exponential', delay: 1500 } });
+      await this.enqueueOutbound(msg.id);
       await this.touchAfterSend(conv, senderType);
       this.notify(conv, msg.id, 'OUT');
       return this.prisma.db.message.findFirstOrThrow({ where: { id: msg.id } });
@@ -272,7 +273,7 @@ export class ChatService {
     const conv = await this.prisma.db.conversation.findFirstOrThrow({ where: { id: msg.conversationId } });
     const channel = await this.channelFor(conv);
     try {
-      const r = await this.sender.deliver(channel, conv, { kind: 'text', text: msg.content }, { messageId: msg.id });
+      const r = await this.sender.deliver(channel, conv, await this.contentOf(msg), { messageId: msg.id });
       await this.prisma.db.message.update({ where: { id: msg.id }, data: { deliveryStatus: r.status, metaMessageId: r.externalId, error: null } });
     } catch (e) {
       const retry = (e instanceof MetaApiError ? e.retryable : !(e instanceof HttpException)) && attempt + 1 < maxAttempts;
@@ -283,6 +284,82 @@ export class ChatService {
       await this.prisma.db.message.update({ where: { id: msg.id }, data: { deliveryStatus: 'FAILED', error: (e as Error).message.slice(0, 300) } });
     }
     this.notify(conv, msg.id, 'OUT');
+  }
+
+  private enqueueOutbound(messageId: string) {
+    // jobId único por intento (un reenvío crea un trabajo nuevo; BullMQ ignora ids repetidos).
+    return this.queues.add(QUEUES.chatOutbound, 'send', { merchantId: requireMerchantId(), messageId }, { jobId: `${messageId}-${Date.now()}`, attempts: 6, backoff: { type: 'exponential', delay: 1500 } });
+  }
+
+  /** Reconstruye lo que se envía a partir del mensaje guardado (texto, botones, foto o audio). */
+  private async contentOf(msg: { type: string; content: string; mediaKey: string | null; interactive: unknown }): Promise<OutboundContent> {
+    if ((msg.type === 'IMAGE' || msg.type === 'AUDIO') && msg.mediaKey) {
+      const data = await this.storage.get(msg.mediaKey);
+      if (!data) throw new BadRequestException('El archivo de este mensaje ya no está disponible');
+      if (msg.type === 'IMAGE') return { kind: 'image', image: data, mime: 'image/jpeg', caption: msg.content && msg.content !== '[Imagen]' ? msg.content : undefined, mediaKey: msg.mediaKey };
+      const ogg = msg.mediaKey.endsWith('.ogg');
+      const mime = ogg ? 'audio/ogg' : msg.mediaKey.endsWith('.mp3') ? 'audio/mpeg' : msg.mediaKey.endsWith('.amr') ? 'audio/amr' : msg.mediaKey.endsWith('.aac') ? 'audio/aac' : 'audio/mp4';
+      return { kind: 'audio', audio: data, mime, voice: ogg, mediaKey: msg.mediaKey };
+    }
+    const actions = Array.isArray(msg.interactive) ? (msg.interactive as BotAction[]) : undefined;
+    // Con botones se guarda el texto con las opciones numeradas al final; se quitan para reenviar con botones.
+    let text = msg.content;
+    if (actions?.length) {
+      const cut = msg.content.lastIndexOf('\n\n');
+      const candidate = cut > 0 ? msg.content.slice(0, cut) : msg.content;
+      if (ChannelSenderService.plain(candidate, actions) === msg.content) text = candidate;
+    }
+    return { kind: 'text', text, actions };
+  }
+
+  /**
+   * Foto o audio que envía un asesor (WhatsApp por QR o Cloud API). Se valida por su firma, la foto
+   * pasa a JPEG y el audio a nota de voz OGG/Opus; queda guardado para verlo en el Chat Center.
+   */
+  async sendAgentMedia(conversationId: string, file: Buffer, caption?: string) {
+    const conv = await this.getVisible(conversationId);
+    const channel = await this.channelFor(conv);
+    if (channel.type !== 'WHATSAPP') throw new BadRequestException('Las fotos y audios se envían solo por WhatsApp.');
+    const media = await prepareAgentMedia(file);
+    const key = `m/${requireMerchantId()}/chat/out/${randomUUID()}.${media.ext}`;
+    await this.storage.put(key, media.data, media.mime);
+    if (conv.botActive || !conv.assignedToId) {
+      await this.prisma.db.conversation.update({ where: { id: conv.id }, data: { botActive: false, assignedToId: conv.assignedToId ?? ctx().userId } });
+    }
+    await this.prisma.db.conversation.update({ where: { id: conv.id }, data: { unreadCount: 0 } });
+    const cap = caption?.trim().slice(0, 1024) || undefined;
+    const content: OutboundContent = media.kind === 'image' ? { kind: 'image', image: media.data, mime: media.mime, caption: cap, mediaKey: key } : { kind: 'audio', audio: media.data, mime: media.mime, voice: media.voice, mediaKey: key };
+    return this.send({ ...conv, botActive: false }, channel, content, 'AGENT');
+  }
+
+  /** Reenvía un mensaje que falló (texto, botones, foto o audio). */
+  async retryMessage(conversationId: string, messageId: string) {
+    const conv = await this.getVisible(conversationId);
+    const msg = await this.prisma.db.message.findFirst({ where: { id: messageId, conversationId: conv.id } });
+    if (!msg || msg.direction !== 'OUT') throw new NotFoundException('Mensaje no encontrado');
+    if (msg.deliveryStatus !== 'FAILED') throw new BadRequestException('Este mensaje no tiene error: no hace falta reenviarlo.');
+    if (!['TEXT', 'INTERACTIVE', 'IMAGE', 'AUDIO'].includes(msg.type)) throw new BadRequestException('Este tipo de mensaje no se puede reenviar. Escríbelo de nuevo.');
+    const channel = await this.channelFor(conv);
+    if (channel.type === 'WHATSAPP' && channel.provider === 'CLOUD') {
+      if (!this.sender.windowOpen(conv)) throw new ForbiddenException({ message: 'Pasaron más de 24 horas desde el último mensaje del cliente: usa una plantilla aprobada', code: 'WINDOW_CLOSED' });
+      this.sender.cloudCreds(channel);
+    }
+    await this.prisma.db.message.update({ where: { id: msg.id }, data: { deliveryStatus: 'QUEUED', error: null } });
+    await this.audit.log('chat.message_retry', 'Message', msg.id, null, { conversationId: conv.id });
+    if (channel.type === 'WHATSAPP' && channel.provider === 'CLOUD' && env().NODE_ENV !== 'test') {
+      await this.enqueueOutbound(msg.id);
+    } else {
+      try {
+        const r = await this.sender.deliver(channel, conv, await this.contentOf(msg), { messageId: msg.id });
+        await this.prisma.db.message.update({ where: { id: msg.id }, data: { deliveryStatus: r.status, metaMessageId: r.externalId } });
+      } catch (e) {
+        await this.prisma.db.message.update({ where: { id: msg.id }, data: { deliveryStatus: 'FAILED', error: (e as Error).message.slice(0, 300) } });
+        this.notify(conv, msg.id, 'OUT');
+        throw e;
+      }
+    }
+    this.notify(conv, msg.id, 'OUT');
+    return this.prisma.db.message.findFirstOrThrow({ where: { id: msg.id } });
   }
 
   async sendAgentMessage(conversationId: string, text: string) {

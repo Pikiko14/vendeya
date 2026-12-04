@@ -29,6 +29,8 @@ export interface MetaPort {
   sendInteractive(creds: CloudCreds, to: string, text: string, actions: BotAction[], page?: number): Promise<SendResult>;
   /** Imagen JPEG/PNG (se sube a Meta y se envía por id). */
   sendImage(creds: CloudCreds, to: string, image: Buffer, mime: string, caption?: string): Promise<SendResult>;
+  /** Audio (OGG/Opus se muestra como nota de voz). */
+  sendAudio(creds: CloudCreds, to: string, audio: Buffer, mime: string): Promise<SendResult>;
   sendTemplate(creds: CloudCreds, to: string, template: { name: string; language: string; variables: string[]; buttonUrlSuffix?: string }): Promise<SendResult>;
   exchangeCode(code: string): Promise<{ accessToken: string }>;
   subscribeApp(creds: CloudCreds): Promise<void>;
@@ -96,6 +98,9 @@ export class SimulatedMeta implements MetaPort {
   async sendImage(_c: CloudCreds, to: string, image: Buffer, mime: string, caption?: string) {
     return this.push(to, 'image', { bytes: image.length, mime, caption });
   }
+  async sendAudio(_c: CloudCreds, to: string, audio: Buffer, mime: string) {
+    return this.push(to, 'audio', { bytes: audio.length, mime });
+  }
   async exchangeCode(code: string) {
     if (!code || code === 'invalid') throw new Error('Código de Embedded Signup inválido');
     return { accessToken: `SIMULATED-TOKEN-${randomUUID()}` };
@@ -153,15 +158,26 @@ export class GraphMeta implements MetaPort {
     return { messageId: String(data.messages?.[0]?.id ?? '') };
   }
 
-  async sendImage(c: CloudCreds, to: string, image: Buffer, mime: string, caption?: string) {
+  /** Sube un archivo a /media y devuelve su id. */
+  private async upload(c: CloudCreds, data: Buffer, mime: string, filename: string) {
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
     form.append('type', mime);
-    form.append('file', new Blob([new Uint8Array(image)], { type: mime }), mime === 'image/png' ? 'foto.png' : 'foto.jpg');
-    const res = await safeFetch(`${this.base}/${c.phoneNumberId}/media`, { method: 'POST', headers: { Authorization: `Bearer ${c.accessToken}` }, body: form, timeoutMs: 30_000 });
+    form.append('file', new Blob([new Uint8Array(data)], { type: mime }), filename);
+    const res = await safeFetch(`${this.base}/${c.phoneNumberId}/media`, { method: 'POST', headers: { Authorization: `Bearer ${c.accessToken}` }, body: form, timeoutMs: 45_000 });
     const up = (await res.json().catch(() => ({}))) as Record<string, any>;
-    if (!res.ok || !up.id) throw new Error(`Meta ${res.status}: ${String(up?.error?.message ?? 'no se pudo subir la imagen').slice(0, 200)}`);
-    return this.message(c, { to, type: 'image', image: { id: String(up.id), ...(caption ? { caption: caption.slice(0, 1024) } : {}) } });
+    if (!res.ok || !up.id) throw new MetaApiError(`Meta ${res.status}: ${String(up?.error?.message ?? 'no se pudo subir el archivo').slice(0, 200)}`, res.status, typeof up?.error?.code === 'number' ? up.error.code : undefined);
+    return String(up.id);
+  }
+
+  async sendImage(c: CloudCreds, to: string, image: Buffer, mime: string, caption?: string) {
+    const id = await this.upload(c, image, mime, mime === 'image/png' ? 'foto.png' : 'foto.jpg');
+    return this.message(c, { to, type: 'image', image: { id, ...(caption ? { caption: caption.slice(0, 1024) } : {}) } });
+  }
+
+  async sendAudio(c: CloudCreds, to: string, audio: Buffer, mime: string) {
+    const id = await this.upload(c, audio, mime, mime === 'audio/ogg' ? 'nota.ogg' : mime === 'audio/mpeg' ? 'audio.mp3' : 'audio.m4a');
+    return this.message(c, { to, type: 'audio', audio: { id } });
   }
 
   sendText(c: CloudCreds, to: string, text: string) {

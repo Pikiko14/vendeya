@@ -9,7 +9,7 @@ import { sign, verify, type SignedEnvelope } from './security';
 
 type Command =
   | { type: 'connect' | 'disconnect' | 'logout'; merchantId: string; channelId: string }
-  | { type: 'send'; merchantId: string; channelId: string; to: string; text: string; actions: Array<{ id: string; title: string; description?: string }>; image?: string; messageId: string };
+  | { type: 'send'; merchantId: string; channelId: string; to: string; text: string; actions: Array<{ id: string; title: string; description?: string }>; image?: string; audio?: string; audioMime?: string; voice?: boolean; messageId: string };
 
 function connection() {
   const u = new URL(process.env.REDIS_URL ?? 'redis://127.0.0.1:6379');
@@ -62,7 +62,9 @@ class GatewayService implements OnModuleInit, OnApplicationShutdown {
           // Las campañas y envíos masivos no existen en este gateway: solo respuestas 1 a 1.
           // Imagen en base64 (JPEG generado por el API), máximo ~3 MB.
           const image = typeof cmd.image === 'string' && cmd.image.length <= 4_000_000 ? cmd.image : undefined;
-          await this.provider.send({ ...cmd, text: String(cmd.text).slice(0, 4096), actions: (cmd.actions ?? []).slice(0, 30), image });
+          const audio = typeof cmd.audio === 'string' && cmd.audio.length <= 22_000_000 ? cmd.audio : undefined;
+          const audioMime = typeof cmd.audioMime === 'string' && /^audio\/[a-z0-9.+-]{2,20}$/.test(cmd.audioMime) ? cmd.audioMime : 'audio/ogg';
+          await this.provider.send({ ...cmd, text: String(cmd.text).slice(0, 4096), actions: (cmd.actions ?? []).slice(0, 30), image, audio, audioMime, voice: cmd.voice === true });
         }
       },
       { connection: connection(), concurrency: 20 },

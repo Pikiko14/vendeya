@@ -1,4 +1,5 @@
-import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Transform, Type } from 'class-transformer';
@@ -93,6 +94,24 @@ export class ChatController {
   @Post('conversations/:id/messages')
   send(@Param('id', ParseUUIDPipe) id: string, @Body() dto: TextDto) {
     return this.chat.sendAgentMessage(id, dto.text);
+  }
+
+  /** Foto o audio del asesor (solo WhatsApp: QR o Cloud API). Campo "file" y "caption" opcional. */
+  @Roles(...AGENTS)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('conversations/:id/media')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 16 * 1024 * 1024, files: 1 } }))
+  sendMedia(@Param('id', ParseUUIDPipe) id: string, @UploadedFile() file?: Express.Multer.File, @Body('caption') caption?: string) {
+    if (!file?.buffer?.length) throw new BadRequestException('Adjunta una foto o un audio');
+    return this.chat.sendAgentMedia(id, file.buffer, typeof caption === 'string' ? caption : undefined);
+  }
+
+  /** Reenvía un mensaje que quedó con error. */
+  @Roles(...AGENTS)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('conversations/:id/messages/:messageId/retry')
+  retry(@Param('id', ParseUUIDPipe) id: string, @Param('messageId', ParseUUIDPipe) messageId: string) {
+    return this.chat.retryMessage(id, messageId);
   }
 
   @Roles(...AGENTS)

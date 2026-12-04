@@ -21,7 +21,8 @@ RUN pnpm deploy --filter @vendeya/api --prod /out \
  && cd /out && npx prisma generate
 
 FROM node:22-bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates tini \
+# ffmpeg: notas de voz del Chat Center (el navegador graba WebM; WhatsApp exige OGG/Opus).
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates tini ffmpeg \
  && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production TZ=America/Bogota NODE_OPTIONS=--max-old-space-size=512
 WORKDIR /app
