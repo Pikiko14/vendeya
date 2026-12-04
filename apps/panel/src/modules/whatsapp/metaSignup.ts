@@ -22,12 +22,19 @@ declare global {
 
 const SDK_SRC = 'https://connect.facebook.net/es_LA/sdk.js';
 let sdkPromise: Promise<FbSdk> | null = null;
+let sdkReady: FbSdk | null = null;
+
+/** Carga el SDK por adelantado (al abrir el diálogo) para que el clic abra la ventana sin que el navegador la bloquee. */
+export function preloadMetaSdk(cfg: SignupConfig): Promise<FbSdk> {
+  return loadSdk(cfg);
+}
 
 function loadSdk(cfg: SignupConfig): Promise<FbSdk> {
   if (sdkPromise) return sdkPromise;
   sdkPromise = new Promise<FbSdk>((resolve, reject) => {
     const init = () => {
       window.FB!.init({ appId: cfg.appId, autoLogAppEvents: false, xfbml: false, version: cfg.graphVersion });
+      sdkReady = window.FB!;
       resolve(window.FB!);
     };
     if (window.FB) return init();
@@ -38,7 +45,7 @@ function loadSdk(cfg: SignupConfig): Promise<FbSdk> {
     s.crossOrigin = 'anonymous';
     s.onerror = () => {
       sdkPromise = null;
-      reject(new Error('No pudimos abrir la ventana de Meta. Revisa tu conexión o desactiva el bloqueador de anuncios e inténtalo de nuevo.'));
+      reject(new Error('Tu navegador bloqueó la ventana de Meta. Si usas Brave, baja los escudos (ícono del león) para app.vendeloya.tech; si tienes bloqueador de anuncios, desactívalo aquí, y vuelve a intentarlo.'));
     };
     document.head.appendChild(s);
   });
@@ -71,9 +78,18 @@ export function parseSignupMessage(origin: string, data: unknown): { kind: 'fini
   return null;
 }
 
-/** Abre la ventana de Meta y resuelve con el código y los IDs. Rechaza si el comercio cancela. */
-export async function launchMetaSignup(cfg: SignupConfig): Promise<SignupResult> {
-  const FB = await loadSdk(cfg);
+/**
+ * Abre la ventana de Meta y resuelve con el código y los IDs. Rechaza si el comercio cancela.
+ * Llamar directamente desde el clic: si el SDK ya cargó, FB.login se ejecuta en el mismo gesto y el
+ * navegador no bloquea la ventana emergente.
+ */
+export function launchMetaSignup(cfg: SignupConfig): Promise<SignupResult> {
+  if (!sdkReady) {
+    return loadSdk(cfg).then(() => {
+      throw new Error('La ventana de Meta ya está lista. Toca de nuevo "Abrir ventana de Meta".');
+    });
+  }
+  const FB = sdkReady;
   return new Promise<SignupResult>((resolve, reject) => {
     let code = '';
     let ids: { phoneNumberId: string; wabaId: string } | null = null;

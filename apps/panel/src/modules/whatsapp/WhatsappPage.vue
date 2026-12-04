@@ -24,7 +24,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useLocationsStore } from '@/stores/locations';
 import { useRealtime } from '@/stores/realtime';
 import { toast } from '@/stores/toast';
-import { launchMetaSignup } from './metaSignup';
+import { launchMetaSignup, preloadMetaSdk } from './metaSignup';
 import { CHANNEL_STATUS, PROVIDER_LABELS, TEMPLATE_STATUS, templateVarCount, whatsappApi, type Channel, type UsageSummary, type WaTemplate } from './api';
 
 const auth = useAuthStore();
@@ -138,6 +138,8 @@ const showFields = ref(false);
 const metaBusy = ref(false);
 function openCloud() {
   showFields.value = cloudMode.value === 'simulated';
+  const cfg = cloudCfg.value;
+  if (oneClick.value && cfg?.appId && cfg.configId) void preloadMetaSdk({ appId: cfg.appId, configId: cfg.configId, graphVersion: cfg.graphVersion }).catch(() => undefined);
   signup.value = { code: '', phoneNumberId: '', wabaId: '', phoneNumber: '', name: 'WhatsApp oficial' };
   manual.value = { phoneNumberId: '', wabaId: '', accessToken: '', phoneNumber: '', name: 'WhatsApp oficial' };
   cloudOpen.value = true;
@@ -147,8 +149,15 @@ async function connectWithMeta() {
   const cfg = cloudCfg.value;
   if (!cfg?.appId || !cfg.configId) return;
   metaBusy.value = true;
+  let r: Awaited<ReturnType<typeof launchMetaSignup>>;
   try {
-    const r = await launchMetaSignup({ appId: cfg.appId, configId: cfg.configId, graphVersion: cfg.graphVersion });
+    // Sin await antes: la ventana debe abrirse en el mismo clic.
+    r = await launchMetaSignup({ appId: cfg.appId, configId: cfg.configId, graphVersion: cfg.graphVersion });
+  } catch (e) {
+    metaBusy.value = false;
+    return toast.error('No se pudo abrir la ventana de Meta', e instanceof Error ? e.message : undefined);
+  }
+  try {
     await whatsappApi.embedded({ ...r, name: opt(signup.value.name === 'WhatsApp oficial' ? '' : signup.value.name) });
     cloudOpen.value = false;
     toast.success('¡Tu WhatsApp quedó conectado!', 'Los mensajes de tus clientes llegarán al Chat Center.');
@@ -440,7 +449,7 @@ const locationOptions = computed(() => [{ value: '', label: 'Todas las sedes' },
       <template #footer>
         <Button variant="outline" @click="cloudOpen = false">Cancelar</Button>
         <Button v-if="cloudTab === 'signup' && showFields" @click="submitSignup"><Plug class="h-4 w-4" /> Conectar</Button>
-        <Button v-else @click="submitManual"><Plug class="h-4 w-4" /> Guardar configuración</Button>
+        <Button v-else-if="cloudTab === 'manual'" @click="submitManual"><Plug class="h-4 w-4" /> Guardar configuración</Button>
       </template>
     </Dialog>
 
