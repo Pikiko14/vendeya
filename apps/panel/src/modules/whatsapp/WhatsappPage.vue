@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatCOP, formatDate } from '@vendeya/shared';
-import { AlertTriangle, BadgeCheck, FlaskConical, LogOut, MessageCircle, Plug, Plus, QrCode, RefreshCw, Send, Trash2, Unplug } from 'lucide-vue-next';
+import { AlertTriangle, BadgeCheck, FlaskConical, LogOut, MessageCircle, Pencil, Plug, Plus, QrCode, RefreshCw, Send, Trash2, Unplug } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import PageHeader from '@/components/PageHeader.vue';
 import PlanLock from '@/components/PlanLock.vue';
@@ -119,8 +119,40 @@ async function disconnect(c: Channel, logout: boolean) {
     notifyError(e);
   }
 }
+// ── Editar conexión (sin eliminarla) ──
+const editOpen = ref<Channel | null>(null);
+const edit = ref({ name: '', locationId: '', token: '' });
+const editSaving = ref(false);
+function openEdit(c: Channel) {
+  edit.value = { name: c.name, locationId: c.locationId ?? '', token: '' };
+  editOpen.value = c;
+}
+async function saveEdit() {
+  const c = editOpen.value;
+  if (!c) return;
+  const name = edit.value.name.trim();
+  if (name.length < 2) return toast.error('Escribe un nombre para el canal');
+  const token = edit.value.token.trim();
+  if (token && token.length < 20) return toast.error('El token de Meta parece incompleto');
+  editSaving.value = true;
+  try {
+    await whatsappApi.update(c.id, { name, locationId: edit.value.locationId || null });
+    if (token && c.provider === 'CLOUD' && c.externalId && c.wabaId) {
+      // Mismo número: se actualiza la conexión existente (no se crea otra ni cuenta como número nuevo).
+      await whatsappApi.manual({ phoneNumberId: c.externalId, wabaId: c.wabaId, accessToken: token, name });
+    }
+    editOpen.value = null;
+    toast.success('Conexión actualizada', token ? 'El token nuevo quedó guardado cifrado.' : undefined);
+    await loadChannels();
+  } catch (e) {
+    notifyError(e, 'No se pudo actualizar la conexión');
+  } finally {
+    editSaving.value = false;
+  }
+}
+
 async function removeChannel(c: Channel) {
-  if (!(await confirm({ title: `¿Eliminar “${c.name}”?`, description: 'Las conversaciones se conservan, pero ya no podrás responder por este canal.', confirmLabel: 'Eliminar canal', danger: true }))) return;
+  if (!(await confirm({ title: `¿Eliminar “${c.name}”?`, description: 'Las conversaciones se conservan. Si solo venció el token de Meta o quieres cambiar el nombre, mejor usa “Editar”: no tendrás que conectar el número de nuevo.', confirmLabel: 'Eliminar canal', danger: true }))) return;
   try {
     await whatsappApi.remove(c.id);
     await loadChannels();
@@ -320,6 +352,7 @@ const locationOptions = computed(() => [{ value: '', label: 'Todas las sedes' },
                 <Button v-if="c.status === 'DISCONNECTED' && c.provider === 'BAILEYS'" size="sm" variant="outline" @click="connect(c)"><RefreshCw class="h-4 w-4" /> Conectar</Button>
                 <Button v-if="c.status === 'CONNECTED' && c.provider === 'BAILEYS'" size="sm" variant="ghost" @click="disconnect(c, false)"><Unplug class="h-4 w-4" /> Desconectar</Button>
                 <Button v-if="c.provider === 'BAILEYS' && c.status !== 'DISCONNECTED'" size="sm" variant="ghost" @click="disconnect(c, true)"><LogOut class="h-4 w-4" /> Cerrar sesión</Button>
+                <Button size="sm" variant="ghost" @click="openEdit(c)"><Pencil class="h-4 w-4" /> <span class="hidden sm:inline">Editar</span></Button>
                 <Button size="sm" variant="ghost" @click="simOpen = c"><FlaskConical class="h-4 w-4" /> <span class="hidden sm:inline">Simular mensaje</span></Button>
                 <Button v-if="isOwner" size="icon-sm" variant="ghost" :aria-label="`Eliminar ${c.name}`" @click="removeChannel(c)"><Trash2 class="h-4 w-4" /></Button>
               </template>
@@ -450,6 +483,26 @@ const locationOptions = computed(() => [{ value: '', label: 'Todas las sedes' },
         <Button variant="outline" @click="cloudOpen = false">Cancelar</Button>
         <Button v-if="cloudTab === 'signup' && showFields" @click="submitSignup"><Plug class="h-4 w-4" /> Conectar</Button>
         <Button v-else-if="cloudTab === 'manual'" @click="submitManual"><Plug class="h-4 w-4" /> Guardar configuración</Button>
+      </template>
+    </Dialog>
+
+    <Dialog :open="!!editOpen" title="Editar conexión" description="Cambia el nombre, la sede o el token de Meta sin eliminar el canal: tus chats siguen aquí." size="md" @update:open="!$event && (editOpen = null)">
+      <div class="space-y-3">
+        <FormField label="Nombre del canal" for="ed-name"><Input id="ed-name" v-model="edit.name" maxlength="60" /></FormField>
+        <FormField label="Sede" for="ed-loc" hint="Los chats de este número se asignan a esa sede."><Select id="ed-loc" v-model="edit.locationId" :options="locationOptions" /></FormField>
+        <template v-if="editOpen?.provider === 'CLOUD'">
+          <FormField v-if="isOwner" label="Nuevo token de Meta" for="ed-token" optional hint="Úsalo si Meta te dio un token nuevo (por ejemplo, venció el de prueba). Se guarda cifrado y no se vuelve a mostrar.">
+            <Input id="ed-token" v-model="edit.token" type="password" autocomplete="new-password" spellcheck="false" placeholder="Déjalo vacío para conservar el actual" />
+          </FormField>
+          <p v-else class="text-xs text-fg-muted">Solo el propietario puede cambiar el token de Meta.</p>
+          <div v-if="oneClick" class="rounded-xl border border-dashed border-border p-3 text-sm text-fg-muted">
+            ¿Prefieres no copiar tokens? <button type="button" class="font-medium text-primary hover:underline" @click="(editOpen = null), openCloud()">Reconecta con la ventana de Meta</button>: si eliges el mismo número, se actualiza esta conexión.
+          </div>
+        </template>
+      </div>
+      <template #footer>
+        <Button variant="outline" @click="editOpen = null">Cancelar</Button>
+        <Button :loading="editSaving" @click="saveEdit">Guardar cambios</Button>
       </template>
     </Dialog>
 

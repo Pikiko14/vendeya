@@ -84,6 +84,18 @@ export class WhatsappService {
     return { status: 'DISCONNECTED' };
   }
 
+  async updateChannel(id: string, dto: { name?: string; locationId?: string | null }) {
+    const c = await this.channel(id);
+    if (dto.locationId && !(await this.prisma.db.location.findFirst({ where: { id: dto.locationId, deletedAt: null } }))) throw new BadRequestException('Sede no encontrada');
+    const updated = await this.prisma.db.channel.update({
+      where: { id: c.id },
+      data: { ...(dto.name !== undefined ? { name: dto.name.trim() } : {}), ...(dto.locationId !== undefined ? { locationId: dto.locationId } : {}) },
+    });
+    await this.audit.log('whatsapp.channel_updated', 'Channel', id, { name: c.name, locationId: c.locationId }, dto);
+    const { credentialsEnc: _x, ...safe } = updated;
+    return safe;
+  }
+
   async remove(id: string) {
     const c = await this.channel(id);
     if (c.type === 'WEBCHAT') throw new BadRequestException('El chat web no se puede eliminar');

@@ -1,22 +1,8 @@
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  Delete,
-  ForbiddenException,
-  Get,
-  HttpCode,
-  Param,
-  ParseUUIDPipe,
-  Post,
-  Query,
-  Req,
-  Res,
-} from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { Transform } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, ValidateIf } from 'class-validator';
 import type { Request, Response } from 'express';
 import { Public, RequireFeature, RequireVerifiedEmail, Roles } from '../common/decorators';
 import { QUEUES, QueueService } from '../common/queues';
@@ -43,6 +29,12 @@ class EmbeddedSignupDto {
   @IsOptional() @IsString() @Matches(/^\+?[0-9 ()-]{7,20}$/) phoneNumber?: string;
   @IsOptional() @IsString() @Length(2, 60) name?: string;
   @IsOptional() @IsUUID() locationId?: string;
+}
+
+class UpdateChannelDto {
+  @IsOptional() @IsString() @Length(2, 60) name?: string;
+  /** null = todas las sedes. */
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsUUID() locationId?: string | null;
 }
 
 class ManualCloudDto {
@@ -110,6 +102,13 @@ export class WhatsappController {
   @Post('channels/:id/disconnect')
   disconnect(@Param('id', ParseUUIDPipe) id: string, @Query('logout') logout?: string) {
     return this.wa.disconnect(id, logout === 'true');
+  }
+
+  /** Editar la conexión sin eliminarla (nombre y sede). El token de Meta se actualiza con cloud/manual. */
+  @Roles('OWNER', 'ADMIN')
+  @Patch('channels/:id')
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateChannelDto) {
+    return this.wa.updateChannel(id, dto);
   }
 
   @Roles('OWNER')

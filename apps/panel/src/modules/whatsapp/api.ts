@@ -59,6 +59,7 @@ export const whatsappApi = {
   remove: (id: string) => http.delete(`/whatsapp/channels/${id}`),
   cloudConfig: () => http.get<{ appId: string | null; configId: string | null; mode: string; graphVersion: string }>('/whatsapp/cloud/config'),
   embedded: (b: { code: string; phoneNumberId: string; wabaId: string; phoneNumber?: string; name?: string; locationId?: string }) => http.post<Channel>('/whatsapp/cloud/embedded-signup', b),
+  update: (id: string, b: { name?: string; locationId?: string | null }) => http.patch<Channel>(`/whatsapp/channels/${id}`, b),
   manual: (b: { phoneNumberId: string; wabaId: string; accessToken: string; phoneNumber?: string; name?: string; locationId?: string }) => http.post<Channel>('/whatsapp/cloud/manual', b),
   templates: () => http.get<WaTemplate[]>('/whatsapp/templates', { silent: true }),
   createTemplate: (b: { name: string; category: string; language?: string; body: string; channelId?: string }) => http.post<WaTemplate>('/whatsapp/templates', b),
