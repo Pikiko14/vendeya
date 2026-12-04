@@ -172,7 +172,7 @@ const P = {
   payment: [/\b(medios? de pago|formas? de pago|como (pago|les pago|puedo pagar)|aceptan|reciben|nequi|daviplata|bre ?b|transferencia|tarjeta|efectivo|contraentrega|contra entrega|pse|llave)\b/],
   price: [/\b(cuanto (vale|valen|cuesta|cuestan|sale|salen|es)|precio|precios|a como (esta|estan|es|son|sale)|que precio|valor de|en cuanto)\b/],
   availability: [/\b(tienen|hay|venden|manejan|les queda|les quedan|todavia hay|disponible|existencia|consigo)\b/],
-  order: [/\b(quiero|quisiera|me (regalas|regala|regalan|vende|vendes|venden|manda|mandas|envia|envias|da|das|separa|separas)|regalame|regaleme|mandame|enviame|dame|deme|necesito|pedir|ordenar|encargar|comprar|apartar|separar|me (antoje|provoca)|para llevar|agregame|agrega|anade|pon(me)?)\b/],
+  order: [/\b(quiero|quisiera|me (regalas|regala|regalan|vende|vendes|venden|manda|mandas|envia|envias|da|das|separa|separas)|regalame|regaleme|mandame|enviame|dame|deme|necesito|pedir|ordenar|encargar|comprar|apartar|separar|me (antoje|provoca)|para llevar|agregame|agregalo|agregala|agregar|agrega|anadir|anade|pon(me)?)\b/],
   catalog: [/\b(catalogo|que (venden|tienen|manejan|hay)|productos|menu|carta|lista de precios|ver todo|que ofrecen|muestrame)\b/],
   cart: [/\b(carrito|mi carrito|ver (mi )?(carrito|pedido actual)|que llevo|cuanto (llevo|va) (el total)?)\b/],
   checkout: [/\b(finalizar|terminar (el )?pedido|confirmar (el )?pedido|eso es todo|seria todo|seria todo|listo eso|nada mas|ya (es )?todo|pagar ya|cerrar (el )?pedido)\b/],
@@ -200,7 +200,8 @@ export function detectIntent(text: string): Intent {
   if (has(t, P.cancel)) return 'CANCEL';
   if (has(t, P.thanks)) return 'THANKS';
   if (has(t, P.checkout)) return 'CHECKOUT';
-  if (has(t, P.cart)) return 'CART';
+  // "agrega al carrito la diadema" es un pedido; "ver mi carrito" es el carrito.
+  if (has(t, P.cart) && !has(t, P.order)) return 'CART';
   if (has(t, P.yes)) return 'YES';
   if (has(t, P.no)) return 'NO';
   if (has(t, P.greeting)) return 'GREETING';

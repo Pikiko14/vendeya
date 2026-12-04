@@ -37,3 +37,12 @@ describe('charla y productos (prueba real del comercio)', () => {
     expect(namesProduct('teclad', 'Teclado Mecánico Redragon')).toBe(true);
   });
 });
+
+describe('carrito vs pedido', () => {
+  it('"agrega al carrito la diadema" es un pedido; "ver mi carrito" es el carrito', () => {
+    expect(detectIntent('agrega al carrito la diadema gamer')).toBe('ORDER');
+    expect(detectIntent('agregar al carrito el teclado')).toBe('ORDER');
+    expect(detectIntent('ver mi carrito')).toBe('CART');
+    expect(detectIntent('la quiero comprar')).toBe('ORDER');
+  });
+});
