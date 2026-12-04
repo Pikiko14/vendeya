@@ -44,6 +44,8 @@ const schema = z
     GOTENBERG_URL: z.string().default('http://localhost:3005'),
     META_MODE: z.enum(['simulated', 'live']).default('simulated'),
     META_APP_ID: z.string().optional(),
+    /** Configuration ID del Embedded Signup (Meta → WhatsApp → Embedded Signup). Público; sin él el panel usa el modo manual. */
+    META_CONFIG_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{5,25}$/, 'META_CONFIG_ID debe ser numérico').optional()),
     META_APP_SECRET: z.string().default(''),
     META_VERIFY_TOKEN: z.string().default(''),
     META_GRAPH_VERSION: z.string().default('v21.0'),

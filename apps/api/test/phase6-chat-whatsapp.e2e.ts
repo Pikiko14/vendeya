@@ -73,6 +73,16 @@ describe('Fase 6 — Chat Center y WhatsApp híbrido', () => {
     expect(row.credentialsEnc).not.toContain('SIMULATED-TOKEN');
   });
 
+  it('reconectar el mismo número sin número ni nombre: los toma de Meta y no cuenta como número nuevo', async () => {
+    const r = await http.post('/api/whatsapp/cloud/embedded-signup').set(auth(pro.token)).send({ code: 'codigo-2', phoneNumberId: PNID, wabaId: '777888999' }).expect(201);
+    expect(r.body.id).toBe(cloudChannelId);
+    expect(r.body.phoneNumber).toBe('+57 300 000 0000');
+    expect(r.body.name).toContain('Mi negocio');
+    expect(r.body.lastError).toBeNull();
+    const cfg = await http.get('/api/whatsapp/cloud/config').set(auth(pro.token)).expect(200);
+    expect(cfg.body).toHaveProperty('configId');
+  });
+
   let convId: string;
   it('webhook firmado crea la conversación una sola vez (idempotente) y abre la ventana de 24 h', async () => {
     const body = metaPayload(PNID, 'wamid.ABC1', '573001234567', 'Buenas, ¿tienen domicilio?');

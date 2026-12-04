@@ -35,10 +35,11 @@ puerto de canales (`ChannelSenderService`) y el mismo Chat Center y bot.
 2. Una **App de Meta** tipo "Business" con el producto WhatsApp; para que cada comercio conecte su propio número, VendeYa debe operar como **proveedor tecnológico (Tech Provider)** y habilitar **Embedded Signup** (Facebook Login for Business con `config_id`).
 3. Permisos aprobados en App Review: `whatsapp_business_management` y `whatsapp_business_messaging`.
 4. Webhook de la app: `https://app.<DOMINIO>/api/webhooks/meta` con el token de verificación `META_VERIFY_TOKEN`; suscribirse a `messages` y `message_template_status_update`.
-5. Variables: `META_APP_ID`, `META_APP_SECRET` (valida `X-Hub-Signature-256`), `META_VERIFY_TOKEN`, `META_MODE=live`.
+5. Variables: `META_APP_ID`, `META_APP_SECRET` (valida `X-Hub-Signature-256`), `META_VERIFY_TOKEN`, `META_CONFIG_ID` (configuration ID del Embedded Signup) y `META_MODE=live`. Sin `META_APP_ID` o `META_CONFIG_ID` el panel muestra "La conexión oficial aún no está activa" y sugiere el QR.
+6. En la app de Meta: dominio `app.vendeloya.tech` en *Allowed domains* / *Valid OAuth redirect URIs* de Facebook Login for Business.
 
 ### Conectar un comercio
-* Panel → WhatsApp → "Conectar con Meta" (Embedded Signup). El panel recibe `code`, `phone_number_id` y `waba_id` y los envía a `POST /api/whatsapp/cloud/embedded-signup`; el API intercambia el código por el token, lo **cifra** (AES-256-GCM), suscribe la app al WABA y deja el canal Conectado.
+* Panel → WhatsApp → "Conectar con Meta" → **Abrir ventana de Meta**: el panel carga el SDK de Facebook (`apps/panel/src/modules/whatsapp/metaSignup.ts`), abre `FB.login` con `config_id` y escucha el mensaje `WA_EMBEDDED_SIGNUP` (solo de `*.facebook.com`). El API además lee el número y el nombre verificado de Meta y **registra el número** (`/register`) con un PIN de verificación en dos pasos generado y guardado cifrado. La CSP del panel permite `connect.facebook.net` y `*.facebook.com`, y COOP es `same-origin-allow-popups` para que la ventana de Meta pueda avisarle al panel. El panel recibe `code`, `phone_number_id` y `waba_id` y los envía a `POST /api/whatsapp/cloud/embedded-signup`; el API intercambia el código por el token, lo **cifra** (AES-256-GCM), suscribe la app al WABA y deja el canal Conectado.
 * Alternativa (soporte): `POST /api/whatsapp/cloud/manual` con un token permanente de usuario del sistema (solo propietario).
 * El comercio paga sus conversaciones directamente a Meta (método de pago en su WABA).
 

@@ -138,7 +138,7 @@ export class WhatsappController {
   @Get('cloud/config')
   cloudConfig() {
     // Datos públicos para lanzar Embedded Signup desde el panel (nunca secretos).
-    return { appId: env().META_APP_ID ?? null, mode: env().META_MODE, graphVersion: env().META_GRAPH_VERSION };
+    return { appId: env().META_APP_ID ?? null, configId: env().META_CONFIG_ID ?? null, mode: env().META_MODE, graphVersion: env().META_GRAPH_VERSION };
   }
 
   @RequireFeature('whatsappCloud')

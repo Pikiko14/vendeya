@@ -14,6 +14,10 @@ export interface MetaPort {
   sendTemplate(creds: CloudCreds, to: string, template: { name: string; language: string; variables: string[]; buttonUrlSuffix?: string }): Promise<SendResult>;
   exchangeCode(code: string): Promise<{ accessToken: string }>;
   subscribeApp(creds: CloudCreds): Promise<void>;
+  /** Número visible y nombre verificado del número conectado (para no pedírselos al comercio). */
+  phoneInfo(creds: CloudCreds): Promise<{ displayPhoneNumber?: string; verifiedName?: string }>;
+  /** Registra el número en Cloud API (paso obligatorio tras el Embedded Signup) con un PIN de verificación en dos pasos. */
+  registerPhone(creds: CloudCreds, pin: string): Promise<void>;
   createTemplate(creds: CloudCreds, t: { name: string; category: string; language: string; body: string; buttons: unknown[] }): Promise<{ id: string; status: string }>;
   templateStatus(creds: CloudCreds, metaTemplateId: string): Promise<{ status: string; reason?: string }>;
   /** Descarga un adjunto entrante (imagen/documento) por su media id. null si no aplica o es muy grande. */
@@ -76,6 +80,12 @@ export class SimulatedMeta implements MetaPort {
     return { accessToken: `SIMULATED-TOKEN-${randomUUID()}` };
   }
   async subscribeApp() {
+    /* simulado */
+  }
+  async phoneInfo() {
+    return { displayPhoneNumber: '+57 300 000 0000', verifiedName: 'Mi negocio (simulado)' };
+  }
+  async registerPhone() {
     /* simulado */
   }
   async createTemplate(_c: CloudCreds, t: { name: string; body: string }) {
@@ -144,6 +154,13 @@ export class GraphMeta implements MetaPort {
   }
   async subscribeApp(c: CloudCreds) {
     if (c.wabaId) await this.call(`${c.wabaId}/subscribed_apps`, c.accessToken);
+  }
+  async phoneInfo(c: CloudCreds) {
+    const d = await this.call(`${c.phoneNumberId}?fields=display_phone_number,verified_name`, c.accessToken, { method: 'GET' });
+    return { displayPhoneNumber: d.display_phone_number ? String(d.display_phone_number).slice(0, 20) : undefined, verifiedName: d.verified_name ? String(d.verified_name).slice(0, 60) : undefined };
+  }
+  async registerPhone(c: CloudCreds, pin: string) {
+    await this.call(`${c.phoneNumberId}/register`, c.accessToken, { body: { messaging_product: 'whatsapp', pin } });
   }
   async createTemplate(c: CloudCreds, t: { name: string; category: string; language: string; body: string; buttons: unknown[] }) {
     const components: unknown[] = [{ type: 'BODY', text: t.body }];

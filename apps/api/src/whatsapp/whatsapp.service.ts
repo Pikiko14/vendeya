@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { ctx, requireMerchantId, runAsMerchant } from '../common/context';
@@ -123,9 +124,28 @@ export class WhatsappService {
   /** Embedded Signup: el comercio conecta su propio número y cuenta (Meta le factura directamente). */
   async embeddedSignup(dto: { code: string; phoneNumberId: string; wabaId: string; phoneNumber?: string; name?: string; locationId?: string }) {
     await this.plans.assertFeature('whatsappCloud');
-    await this.plans.assertLimit('whatsappNumbers');
+    // Reconectar el mismo número no cuenta como número nuevo del plan.
+    const existing = await this.prisma.db.channel.findFirst({ where: { externalId: dto.phoneNumberId, deletedAt: null } });
+    if (!existing) await this.plans.assertLimit('whatsappNumbers');
     const { accessToken } = await this.sender.meta.exchangeCode(dto.code);
-    return this.saveCloud({ ...dto, accessToken }, 'whatsapp.cloud_embedded_signup');
+    const creds = { phoneNumberId: dto.phoneNumberId, wabaId: dto.wabaId, accessToken };
+    // El comercio no escribe su número ni su nombre: se leen de Meta.
+    const info = await this.sender.meta.phoneInfo(creds).catch((e) => {
+      this.logger.warn(`phoneInfo: ${(e as Error).message}`);
+      return {} as { displayPhoneNumber?: string; verifiedName?: string };
+    });
+    // Registro del número en Cloud API (obligatorio tras el Embedded Signup). PIN de verificación en dos pasos
+    // generado aquí y guardado cifrado con las credenciales.
+    const pin = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    let lastError: string | null = null;
+    await this.sender.meta.registerPhone(creds, pin).catch((e) => {
+      this.logger.warn(`registerPhone: ${(e as Error).message}`);
+      lastError = 'Meta no terminó de activar el número. Si tiene verificación en dos pasos, desactívala en WhatsApp Manager y vuelve a tocar "Conectar con Meta".';
+    });
+    return this.saveCloud(
+      { ...dto, accessToken, pin, lastError, phoneNumber: dto.phoneNumber ?? info.displayPhoneNumber, name: dto.name ?? (info.verifiedName ? `WhatsApp ${info.verifiedName}`.slice(0, 60) : undefined) },
+      'whatsapp.cloud_embedded_signup',
+    );
   }
 
   /** Configuración manual (token permanente de usuario del sistema). Solo propietario. */
@@ -136,10 +156,10 @@ export class WhatsappService {
     return this.saveCloud(dto, 'whatsapp.cloud_manual');
   }
 
-  private async saveCloud(dto: { phoneNumberId: string; wabaId: string; accessToken: string; phoneNumber?: string; name?: string; locationId?: string }, action: string) {
+  private async saveCloud(dto: { phoneNumberId: string; wabaId: string; accessToken: string; pin?: string; lastError?: string | null; phoneNumber?: string; name?: string; locationId?: string }, action: string) {
     const taken = await this.prisma.system.channel.findFirst({ where: { externalId: dto.phoneNumberId, deletedAt: null, merchantId: { not: requireMerchantId() } } });
     if (taken) throw new ForbiddenException('Ese número ya está conectado a otro comercio');
-    const credentialsEnc = this.crypto.encrypt(JSON.stringify({ accessToken: dto.accessToken }));
+    const credentialsEnc = this.crypto.encrypt(JSON.stringify(dto.pin ? { accessToken: dto.accessToken, pin: dto.pin } : { accessToken: dto.accessToken }));
     const existing = await this.prisma.db.channel.findFirst({ where: { externalId: dto.phoneNumberId, deletedAt: null } });
     const data = {
       type: 'WHATSAPP',
@@ -151,7 +171,7 @@ export class WhatsappService {
       locationId: dto.locationId ?? null,
       credentialsEnc,
       status: 'CONNECTED',
-      lastError: null,
+      lastError: dto.lastError ?? null,
     };
     const c = existing
       ? await this.prisma.db.channel.update({ where: { id: existing.id }, data })

@@ -24,6 +24,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useLocationsStore } from '@/stores/locations';
 import { useRealtime } from '@/stores/realtime';
 import { toast } from '@/stores/toast';
+import { launchMetaSignup } from './metaSignup';
 import { CHANNEL_STATUS, PROVIDER_LABELS, TEMPLATE_STATUS, templateVarCount, whatsappApi, type Channel, type UsageSummary, type WaTemplate } from './api';
 
 const auth = useAuthStore();
@@ -32,6 +33,9 @@ void locations.ensure();
 const tab = ref<'channels' | 'templates' | 'usage'>('channels');
 const channels = ref<Channel[] | null>(null);
 const cloudMode = ref<string>('');
+const cloudCfg = ref<{ appId: string | null; configId: string | null; graphVersion: string } | null>(null);
+/** Conexión con un clic: producción con la app de Meta y el Embedded Signup configurados. */
+const oneClick = computed(() => cloudMode.value === 'live' && !!cloudCfg.value?.appId && !!cloudCfg.value?.configId);
 const isOwner = computed(() => auth.hasRole('OWNER'));
 const canBaileys = computed(() => auth.can('whatsappBaileys'));
 const canCloud = computed(() => auth.can('whatsappCloud'));
@@ -46,7 +50,9 @@ async function loadChannels() {
 }
 onMounted(async () => {
   await loadChannels();
-  cloudMode.value = (await whatsappApi.cloudConfig().catch(() => null))?.mode ?? '';
+  const cfg = await whatsappApi.cloudConfig().catch(() => null);
+  cloudMode.value = cfg?.mode ?? '';
+  cloudCfg.value = cfg;
 });
 useRealtime('channel.status', () => void loadChannels());
 
@@ -128,12 +134,31 @@ const cloudOpen = ref(false);
 const cloudTab = ref<'signup' | 'manual'>('signup');
 const signup = ref({ code: '', phoneNumberId: '', wabaId: '', phoneNumber: '', name: 'WhatsApp oficial' });
 const manual = ref({ phoneNumberId: '', wabaId: '', accessToken: '', phoneNumber: '', name: 'WhatsApp oficial' });
+const showFields = ref(false);
+const metaBusy = ref(false);
 function openCloud() {
+  showFields.value = cloudMode.value === 'simulated';
   signup.value = { code: '', phoneNumberId: '', wabaId: '', phoneNumber: '', name: 'WhatsApp oficial' };
   manual.value = { phoneNumberId: '', wabaId: '', accessToken: '', phoneNumber: '', name: 'WhatsApp oficial' };
   cloudOpen.value = true;
 }
 const opt = (s: string) => s.trim() || undefined;
+async function connectWithMeta() {
+  const cfg = cloudCfg.value;
+  if (!cfg?.appId || !cfg.configId) return;
+  metaBusy.value = true;
+  try {
+    const r = await launchMetaSignup({ appId: cfg.appId, configId: cfg.configId, graphVersion: cfg.graphVersion });
+    await whatsappApi.embedded({ ...r, name: opt(signup.value.name === 'WhatsApp oficial' ? '' : signup.value.name) });
+    cloudOpen.value = false;
+    toast.success('¡Tu WhatsApp quedó conectado!', 'Los mensajes de tus clientes llegarán al Chat Center.');
+    await loadChannels();
+  } catch (e) {
+    notifyError(e, 'No se pudo conectar con Meta');
+  } finally {
+    metaBusy.value = false;
+  }
+}
 async function submitSignup() {
   const s = signup.value;
   if (!s.code.trim() || !/^\d{5,25}$/.test(s.phoneNumberId) || !/^\d{5,25}$/.test(s.wabaId)) return toast.error('Completa el código y los IDs numéricos de Meta');
@@ -378,8 +403,23 @@ const locationOptions = computed(() => [{ value: '', label: 'Todas las sedes' },
       <Tabs v-model="cloudTab" :tabs="[{ value: 'signup', label: 'Registro integrado (Embedded Signup)' }, { value: 'manual', label: 'Configuración manual', disabled: !isOwner }]" class="mb-4" />
       <div v-if="cloudTab === 'signup'" class="space-y-4">
         <Alert v-if="cloudMode === 'simulated'" variant="info" title="Modo simulado">Escribe cualquier código e IDs numéricos (el código “invalid” simula un error). En producción este paso abre la ventana oficial de Meta.</Alert>
-        <Alert v-else variant="info">Inicia sesión con Facebook en la ventana de Meta, elige tu cuenta de WhatsApp Business y pega aquí los datos que te entrega.</Alert>
-        <div class="grid gap-3 sm:grid-cols-2">
+        <template v-else-if="oneClick">
+          <ol class="space-y-2 text-sm text-fg-muted">
+            <li class="flex gap-2"><span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">1</span><span>Toca <span class="font-medium text-fg">Abrir ventana de Meta</span> e inicia sesión con tu Facebook.</span></li>
+            <li class="flex gap-2"><span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">2</span><span>Elige tu negocio y el número de WhatsApp que usarás para vender (o crea uno nuevo; te llegará un código por SMS).</span></li>
+            <li class="flex gap-2"><span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">3</span><span>Termina los pasos y listo: VendeYa conecta tu número solo.</span></li>
+          </ol>
+          <Alert variant="info">El número que conectes aquí no puede estar abierto al mismo tiempo en la app de WhatsApp del celular. Meta le cobra a tu cuenta los mensajes que pasen el límite gratis.</Alert>
+          <div class="flex flex-col items-center gap-2 py-2">
+            <Button size="lg" :loading="metaBusy" :disabled="metaBusy" @click="connectWithMeta"><Plug class="h-4 w-4" /> Abrir ventana de Meta</Button>
+            <button type="button" class="text-xs text-fg-muted underline" @click="showFields = !showFields">{{ showFields ? 'Ocultar datos manuales' : 'Soporte me dio los datos: ingresarlos a mano' }}</button>
+          </div>
+        </template>
+        <template v-else>
+          <Alert variant="warning" title="La conexión oficial aún no está activa">Estamos terminando la aprobación con Meta. Mientras tanto conecta tu WhatsApp con la opción <span class="font-medium">Conexión por QR</span>, o escríbenos y te ayudamos a conectarlo.</Alert>
+          <button type="button" class="text-xs text-fg-muted underline" @click="showFields = !showFields">{{ showFields ? 'Ocultar datos manuales' : 'Soporte me dio los datos: ingresarlos a mano' }}</button>
+        </template>
+        <div v-if="showFields" class="grid gap-3 sm:grid-cols-2">
           <FormField label="Código de autorización" for="s-code" class="sm:col-span-2"><Input id="s-code" v-model="signup.code" autocomplete="off" spellcheck="false" /></FormField>
           <FormField label="Phone number ID" for="s-pn"><Input id="s-pn" v-model="signup.phoneNumberId" inputmode="numeric" /></FormField>
           <FormField label="WABA ID" for="s-waba"><Input id="s-waba" v-model="signup.wabaId" inputmode="numeric" /></FormField>
@@ -399,7 +439,7 @@ const locationOptions = computed(() => [{ value: '', label: 'Todas las sedes' },
       </div>
       <template #footer>
         <Button variant="outline" @click="cloudOpen = false">Cancelar</Button>
-        <Button v-if="cloudTab === 'signup'" @click="submitSignup"><Plug class="h-4 w-4" /> Conectar</Button>
+        <Button v-if="cloudTab === 'signup' && showFields" @click="submitSignup"><Plug class="h-4 w-4" /> Conectar</Button>
         <Button v-else @click="submitManual"><Plug class="h-4 w-4" /> Guardar configuración</Button>
       </template>
     </Dialog>
