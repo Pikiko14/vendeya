@@ -22,6 +22,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SearchService } from '../products/search.service';
 import { saleActive } from '../products/pricing';
 import { detectIntent, Intent, normalize } from './nlu';
+import { IntentClassifierService } from './intent-classifier.service';
 import { ExtractedItem, OrderExtractor } from './order-extractor';
 
 export type BotSettings = {
@@ -137,6 +138,7 @@ export class AssistantService implements BotHandler {
     private readonly plans: PlansService,
     @Inject(forwardRef(() => OrdersService)) private readonly orders: OrdersService,
     private readonly payments: PaymentsService,
+    private readonly classifier: IntentClassifierService,
     @Optional() @Inject(AI_BOT_FALLBACK) private readonly ai?: AiBotFallback,
   ) {}
 
@@ -248,8 +250,20 @@ export class AssistantService implements BotHandler {
 
     if (value === 'menu') return [...out, await this.menu(ctx, s, settings)];
 
-    // Comandos globales detectados en texto libre.
-    const intent = value ? null : detectIntent(text);
+    // Comandos globales detectados en texto libre: primero reglas (precisas); si no entienden,
+    // el clasificador NLP.js (frases más naturales). En el checkout solo reglas (nombres, direcciones).
+    const checkout = ['ASK_NAME', 'ASK_PHONE', 'ASK_NEIGHBORHOOD', 'ASK_ADDRESS', 'ASK_PAYMENT', 'CONFIRM'].includes(s.state);
+    let intent: Intent | null = value ? null : detectIntent(text);
+    let photoByNlp = false;
+    if (intent === 'UNKNOWN' && !checkout && s.state !== 'ASK_QTY') {
+      const c = await this.classifier.classify(text);
+      // Intenciones que cambian el rumbo (asesor, queja, cancelar) exigen más certeza.
+      const strict = c && ['HUMAN', 'COMPLAINT', 'CANCEL'].includes(c.intent) ? 0.85 : IntentClassifierService.THRESHOLD;
+      if (c && c.score >= strict) {
+        if (c.intent === 'PHOTO') photoByNlp = true;
+        else intent = c.intent as Intent;
+      }
+    }
     const custom = settings.handoffKeywords?.some((k) => k && normalize(text).includes(normalize(k)));
     if (intent === 'HUMAN' || intent === 'COMPLAINT' || custom || value === 'human') {
       s.state = 'IDLE';
@@ -268,8 +282,7 @@ export class AssistantService implements BotHandler {
     }
 
     // "Muéstrame la foto": responde con la imagen sin perder el paso en el que va el cliente.
-    const checkout = ['ASK_NAME', 'ASK_PHONE', 'ASK_NEIGHBORHOOD', 'ASK_ADDRESS', 'ASK_PAYMENT', 'CONFIRM'].includes(s.state);
-    if (!value && !checkout && isPhotoRequest(text)) return [...out, await this.photo(s, text)];
+    if (!value && !checkout && (photoByNlp || isPhotoRequest(text))) return [...out, await this.photo(s, text)];
 
     // Estado actual con prioridad (respuestas esperadas).
     const stateful = await this.handleState(ctx, s, settings, value, text, intent);
