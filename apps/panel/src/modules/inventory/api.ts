@@ -45,6 +45,10 @@ export interface Supplier {
   nit: string | null;
   phone: string | null;
   email: string | null;
+  /** Tercero contable enlazado (Compras y gastos → Proveedores). */
+  thirdPartyId?: string | null;
+  /** Tiene NIT y está listo para facturas de compra y retenciones. */
+  fiscalReady?: boolean;
 }
 
 export interface Entry {

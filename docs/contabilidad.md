@@ -311,6 +311,11 @@ Caja menor: una auxiliar por fondo bajo 110510 (el primero usa 11051001; los sig
   promedio ponderado del motor de stock, 6 decimales). La devolución al proveedor sale del inventario al
   costo promedio del kardex y el asiento lleva la diferencia con el precio de compra a «Diferencia en
   devoluciones a proveedores» (ver más abajo).
+- **Una sola lista de proveedores** (`src/suppliers/supplier-directory.service.ts`): Inventario → Proveedores
+  (`Supplier`) y Compras → Proveedores (`AccountingThirdParty` con rol SUPPLIER) son el mismo proveedor,
+  enlazados 1 a 1 por `AccountingThirdParty.supplierId`. Se reconcilian al listar en cualquiera de los dos
+  lados (une por NIT, crea lo que falta, idempotente, candado por comercio) y al crear o editar se copian
+  nombre, contacto y estado. Un proveedor de inventario sin NIT no tiene tercero ("Falta NIT").
 - Las entradas de inventario que crea una compra **no** se contabilizan aparte (`STOCK_ENTRY` → SKIPPED
   «Entrada creada por una factura de compra»).
 - **Entradas de la fase 1** (contra la cuenta por pagar genérica): `POST /api/purchases/invoices/from-entry/:entryId`

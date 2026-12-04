@@ -3,6 +3,8 @@ import { Pencil, Plus, Trash2, Truck } from 'lucide-vue-next';
 import { computed, onMounted, ref } from 'vue';
 import { z } from 'zod';
 import PageHeader from '@/components/PageHeader.vue';
+import Alert from '@/components/ui/Alert.vue';
+import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Card from '@/components/ui/Card.vue';
 import Dialog from '@/components/ui/Dialog.vue';
@@ -80,9 +82,14 @@ async function remove(s: Supplier) {
 
 <template>
   <div>
-    <PageHeader title="Proveedores" description="A quién le compras. Se usan en las entradas de mercancía.">
+    <PageHeader title="Proveedores" description="A quién le compras. Es la misma lista de Compras y gastos → Proveedores.">
       <template v-if="canEdit" #actions><Button @click="open()"><Plus class="h-4 w-4" /> Nuevo proveedor</Button></template>
     </PageHeader>
+    <Alert variant="info" class="mb-4">
+      Una sola lista de proveedores: lo que crees o cambies aquí también aparece en <b>Compras y gastos → Proveedores</b>, y al revés.
+      Allá se completan los datos para la contabilidad (régimen, retenciones).
+      <RouterLink v-if="auth.can('accounting')" :to="{ name: 'purchases-suppliers' }" class="font-medium text-primary hover:underline">Ir a Compras → Proveedores</RouterLink>
+    </Alert>
     <Card :padded="false">
       <div v-if="!items" class="space-y-2 p-4"><Skeleton v-for="i in 3" :key="i" class="h-10" /></div>
       <EmptyState v-else-if="!items.length" :icon="Truck" title="Sin proveedores" description="Registra a tus proveedores para saber a quién le compraste cada lote.">
@@ -101,7 +108,10 @@ async function remove(s: Supplier) {
         <tbody>
           <tr v-for="s in items" :key="s.id">
             <td class="font-medium">{{ s.name }}</td>
-            <td class="text-fg-muted">{{ s.nit ?? '—' }}</td>
+            <td class="text-fg-muted">
+              {{ s.nit ?? '—' }}
+              <Badge v-if="!s.fiscalReady" variant="warning" class="ml-1" title="Agrega el NIT para usarlo en facturas de compra y retenciones">Falta NIT</Badge>
+            </td>
             <td class="hidden text-fg-muted md:table-cell">{{ s.phone ?? '—' }}</td>
             <td class="hidden text-fg-muted md:table-cell">{{ s.email ?? '—' }}</td>
             <td class="whitespace-nowrap text-right">

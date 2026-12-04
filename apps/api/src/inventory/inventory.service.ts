@@ -8,6 +8,7 @@ import { pageArgs, paged } from '../common/pagination';
 import { RedisService } from '../common/redis.service';
 import { storeCachePrefix } from '../merchants/merchants.service';
 import { PlansService } from '../plans/plans.service';
+import { nitDigits, SupplierDirectoryService } from '../suppliers/supplier-directory.service';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import {
   AdjustmentDto,
@@ -33,6 +34,7 @@ export class InventoryService {
     private readonly plans: PlansService,
     private readonly redis: RedisService,
     private readonly events: EventBus,
+    private readonly directory: SupplierDirectoryService,
   ) {}
 
   private invalidate() {
@@ -147,23 +149,38 @@ export class InventoryService {
 
   // ───────────── Proveedores ─────────────
 
-  suppliers() {
-    return this.prisma.db.supplier.findMany({ where: { deletedAt: null }, orderBy: { name: 'asc' }, take: 500 });
+  // Una sola lista con Compras y gastos → Proveedores (ver SupplierDirectoryService).
+  async suppliers() {
+    await this.directory.sync();
+    const rows = await this.prisma.db.supplier.findMany({ where: { deletedAt: null }, orderBy: { name: 'asc' }, take: 500 });
+    const linked = await this.prisma.db.accountingThirdParty.findMany({ where: { supplierId: { in: rows.map((r) => r.id) } }, select: { id: true, supplierId: true, regime: true } });
+    const byId = new Map(linked.map((t) => [t.supplierId!, t]));
+    // fiscalReady: tiene tercero contable (NIT) para usarlo en facturas de compra y retenciones.
+    return rows.map((r) => ({ ...r, thirdPartyId: byId.get(r.id)?.id ?? null, fiscalReady: byId.has(r.id) }));
   }
 
-  createSupplier(dto: SupplierDto) {
-    return this.prisma.db.supplier.create({ data: dto as never });
+  async createSupplier(dto: SupplierDto) {
+    const nit = nitDigits(dto.nit);
+    if (nit.length >= 5) {
+      const dup = await this.prisma.db.accountingThirdParty.findFirst({ where: { docType: 'NIT', docNumber: nit, supplierId: { not: null } }, select: { name: true } });
+      if (dup) throw new BadRequestException(`Ya tienes a ${dup.name} con ese NIT en tus proveedores.`);
+    }
+    const s = await this.prisma.db.supplier.create({ data: dto as never });
+    await this.directory.fromSupplier(s.id);
+    return s;
   }
 
   async updateSupplier(id: string, dto: Partial<SupplierDto>) {
     const r = await this.prisma.db.supplier.updateMany({ where: { id, deletedAt: null }, data: dto });
     if (!r.count) throw new NotFoundException('Proveedor no encontrado');
+    await this.directory.fromSupplier(id);
     return this.prisma.db.supplier.findFirst({ where: { id } });
   }
 
   async deleteSupplier(id: string) {
     const r = await this.prisma.db.supplier.updateMany({ where: { id, deletedAt: null }, data: { deletedAt: new Date() } });
     if (!r.count) throw new NotFoundException('Proveedor no encontrado');
+    await this.directory.fromSupplier(id);
   }
 
   // ───────────── Entradas de mercancía ─────────────

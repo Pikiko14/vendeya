@@ -31,6 +31,7 @@ import { AuditService } from '../audit/audit.service';
 import { ctx, requireMerchantId } from '../common/context';
 import { FiscalProfileService } from '../fiscal/fiscal-profile.service';
 import { PrismaService, type Tx } from '../prisma/prisma.service';
+import { SupplierDirectoryService } from '../suppliers/supplier-directory.service';
 import { AccountingCoreService } from './accounting-core.service';
 import { accountingConflict, bogotaDay, dayStart } from './accounting.util';
 
@@ -46,6 +47,7 @@ export class AccountingSetupService {
     private readonly core: AccountingCoreService,
     private readonly audit: AuditService,
     private readonly fiscal: FiscalProfileService,
+    private readonly directory: SupplierDirectoryService,
   ) {}
 
   // ───────────── Configuración ─────────────
@@ -443,6 +445,8 @@ export class AccountingSetupService {
   }
 
   async thirdParties(q: { q?: string; role?: string; active?: string }) {
+    // Proveedores: una sola lista con Inventario → Proveedores.
+    if (!q.role || q.role === 'SUPPLIER') await this.directory.sync();
     const term = (q.q ?? '').trim().slice(0, 60);
     const digits = term.replace(/\D/g, '');
     const rows = await this.prisma.db.accountingThirdParty.findMany({
@@ -463,6 +467,7 @@ export class AccountingSetupService {
     try {
       const t = await this.prisma.db.accountingThirdParty.create({ data: { ...dto, docNumber, dv: thirdPartyDv(dto.docType, docNumber) } as never });
       await this.audit.log('accounting.third_party.create', 'AccountingThirdParty', t.id, null, { docType: t.docType, roles: t.roles });
+      if (t.roles.includes('SUPPLIER')) await this.directory.fromThirdParty(t.id);
       return this.thirdPartyView(t);
     } catch (e) {
       if (isUnique(e)) {
@@ -480,6 +485,7 @@ export class AccountingSetupService {
     if (!t) throw new NotFoundException({ message: 'Tercero no encontrado', code: 'THIRD_PARTY_NOT_FOUND' });
     const updated = await this.prisma.db.accountingThirdParty.update({ where: { id }, data: dto as never });
     await this.audit.log('accounting.third_party.update', 'AccountingThirdParty', id, null, { fields: Object.keys(dto) });
+    if (updated.roles.includes('SUPPLIER') || updated.supplierId) await this.directory.fromThirdParty(id);
     return this.thirdPartyView(updated);
   }
 
