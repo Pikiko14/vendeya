@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma, type Channel, type Conversation } from '@prisma/client';
 import { normalizeColombianPhone, renderTemplate, type BotAction } from '@vendeya/shared';
@@ -154,6 +155,7 @@ export class ChatService {
           return [{ text: 'Tuvimos un inconveniente. Un asesor te atenderá en breve.', handoff: true }] as BotReplyOut[];
         });
       for (const r of replies) {
+        if (r.imageKey) await this.sendImage(conv.id, r.imageKey).catch((e) => this.logger.warn(`Foto del bot no enviada: ${(e as Error).message}`));
         await this.reply(conv.id, { text: r.text, actions: r.actions }, 'BOT').catch((e) => this.logger.warn(`Respuesta del bot no enviada: ${(e as Error).message}`));
         if (r.handoff) await this.handoff(conv.id, 'El cliente pidió hablar con un asesor', false);
       }
@@ -172,14 +174,26 @@ export class ChatService {
     return this.send(conv, channel, { kind: 'text', text: content.text, actions: content.actions }, senderType);
   }
 
+  /** Foto de producto: se convierte a JPEG (WhatsApp no acepta WebP en imágenes) y se envía por el canal. */
+  async sendImage(conversationId: string, mediaKey: string, caption?: string) {
+    const conv = await this.prisma.db.conversation.findFirstOrThrow({ where: { id: conversationId } });
+    const channel = await this.prisma.db.channel.findFirstOrThrow({ where: { id: conv.channelId } });
+    if (channel.type === 'WEBCHAT') return null;
+    const raw = await this.storage.get(mediaKey);
+    if (!raw) return null;
+    const image = await sharp(raw, { limitInputPixels: 40_000_000 }).rotate().resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true }).flatten({ background: '#ffffff' }).jpeg({ quality: 80, mozjpeg: true }).toBuffer();
+    return this.send(conv, channel, { kind: 'image', image, mime: 'image/jpeg', caption, mediaKey }, 'BOT');
+  }
+
   private async send(conv: Conversation, channel: Channel, content: OutboundContent, senderType: 'BOT' | 'AGENT' | 'SYSTEM') {
-    const text = content.kind === 'text' ? content.text : `📄 Plantilla: ${content.template.name}`;
+    const text = content.kind === 'text' ? content.text : content.kind === 'image' ? content.caption || '[Imagen]' : `📄 Plantilla: ${content.template.name}`;
     const msg = await this.prisma.db.message.create({
       data: {
         conversationId: conv.id,
         direction: 'OUT',
-        type: content.kind === 'template' ? 'TEMPLATE' : content.kind === 'text' && content.actions?.length ? 'INTERACTIVE' : 'TEXT',
+        type: content.kind === 'template' ? 'TEMPLATE' : content.kind === 'image' ? 'IMAGE' : content.kind === 'text' && content.actions?.length ? 'INTERACTIVE' : 'TEXT',
         content: content.kind === 'text' ? ChannelSenderService.plain(content.text, content.actions).slice(0, 4096) : text,
+        mediaKey: content.kind === 'image' ? content.mediaKey : undefined,
         interactive: content.kind === 'text' && content.actions?.length ? (content.actions as unknown as Prisma.InputJsonValue) : undefined,
         senderType,
         senderUserId: senderType === 'AGENT' ? ctx().userId ?? null : null,

@@ -9,7 +9,7 @@ import { sign, verify, type SignedEnvelope } from './security';
 
 type Command =
   | { type: 'connect' | 'disconnect' | 'logout'; merchantId: string; channelId: string }
-  | { type: 'send'; merchantId: string; channelId: string; to: string; text: string; actions: Array<{ id: string; title: string; description?: string }>; messageId: string };
+  | { type: 'send'; merchantId: string; channelId: string; to: string; text: string; actions: Array<{ id: string; title: string; description?: string }>; image?: string; messageId: string };
 
 function connection() {
   const u = new URL(process.env.REDIS_URL ?? 'redis://127.0.0.1:6379');
@@ -60,7 +60,9 @@ class GatewayService implements OnModuleInit, OnApplicationShutdown {
         else if (cmd.type === 'logout') await this.provider.disconnect(cmd.channelId, true);
         else if (cmd.type === 'send') {
           // Las campañas y envíos masivos no existen en este gateway: solo respuestas 1 a 1.
-          await this.provider.send({ ...cmd, text: String(cmd.text).slice(0, 4096), actions: (cmd.actions ?? []).slice(0, 30) });
+          // Imagen en base64 (JPEG generado por el API), máximo ~3 MB.
+          const image = typeof cmd.image === 'string' && cmd.image.length <= 4_000_000 ? cmd.image : undefined;
+          await this.provider.send({ ...cmd, text: String(cmd.text).slice(0, 4096), actions: (cmd.actions ?? []).slice(0, 30), image });
         }
       },
       { connection: connection(), concurrency: 20 },

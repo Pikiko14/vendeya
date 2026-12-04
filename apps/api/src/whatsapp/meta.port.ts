@@ -11,6 +11,8 @@ export type SendResult = { messageId: string };
 export interface MetaPort {
   sendText(creds: CloudCreds, to: string, text: string): Promise<SendResult>;
   sendInteractive(creds: CloudCreds, to: string, text: string, actions: BotAction[], page?: number): Promise<SendResult>;
+  /** Imagen JPEG/PNG (se sube a Meta y se envía por id). */
+  sendImage(creds: CloudCreds, to: string, image: Buffer, mime: string, caption?: string): Promise<SendResult>;
   sendTemplate(creds: CloudCreds, to: string, template: { name: string; language: string; variables: string[]; buttonUrlSuffix?: string }): Promise<SendResult>;
   exchangeCode(code: string): Promise<{ accessToken: string }>;
   subscribeApp(creds: CloudCreds): Promise<void>;
@@ -75,6 +77,9 @@ export class SimulatedMeta implements MetaPort {
   async sendTemplate(_c: CloudCreds, to: string, t: { name: string; language: string; variables: string[] }) {
     return this.push(to, 'template', t);
   }
+  async sendImage(_c: CloudCreds, to: string, image: Buffer, mime: string, caption?: string) {
+    return this.push(to, 'image', { bytes: image.length, mime, caption });
+  }
   async exchangeCode(code: string) {
     if (!code || code === 'invalid') throw new Error('Código de Embedded Signup inválido');
     return { accessToken: `SIMULATED-TOKEN-${randomUUID()}` };
@@ -130,6 +135,17 @@ export class GraphMeta implements MetaPort {
   private async message(c: CloudCreds, payload: Record<string, unknown>) {
     const data = await this.call(`${c.phoneNumberId}/messages`, c.accessToken, { body: { messaging_product: 'whatsapp', ...payload } });
     return { messageId: String(data.messages?.[0]?.id ?? '') };
+  }
+
+  async sendImage(c: CloudCreds, to: string, image: Buffer, mime: string, caption?: string) {
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', mime);
+    form.append('file', new Blob([new Uint8Array(image)], { type: mime }), mime === 'image/png' ? 'foto.png' : 'foto.jpg');
+    const res = await safeFetch(`${this.base}/${c.phoneNumberId}/media`, { method: 'POST', headers: { Authorization: `Bearer ${c.accessToken}` }, body: form, timeoutMs: 30_000 });
+    const up = (await res.json().catch(() => ({}))) as Record<string, any>;
+    if (!res.ok || !up.id) throw new Error(`Meta ${res.status}: ${String(up?.error?.message ?? 'no se pudo subir la imagen').slice(0, 200)}`);
+    return this.message(c, { to, type: 'image', image: { id: String(up.id), ...(caption ? { caption: caption.slice(0, 1024) } : {}) } });
   }
 
   sendText(c: CloudCreds, to: string, text: string) {

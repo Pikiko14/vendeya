@@ -10,6 +10,7 @@ import { WaUsageService } from '../whatsapp/wa-usage.service';
 
 export type OutboundContent =
   | { kind: 'text'; text: string; actions?: BotAction[] }
+  | { kind: 'image'; image: Buffer; mime: string; caption?: string; mediaKey: string }
   | { kind: 'template'; template: { name: string; language: string; category: string; variables: string[]; buttonUrlSuffix?: string } };
 
 /**
@@ -58,7 +59,9 @@ export class ChannelSenderService {
       await this.queues.add(
         QUEUES.gatewayCommands,
         'send',
-        { type: 'send', merchantId: requireMerchantId(), channelId: channel.id, to: conv.contactPhone, text: content.text, actions: content.actions ?? [], messageId: meta.messageId },
+        content.kind === 'image'
+          ? { type: 'send', merchantId: requireMerchantId(), channelId: channel.id, to: conv.contactPhone, text: content.caption ?? '', actions: [], image: content.image.toString('base64'), messageId: meta.messageId }
+          : { type: 'send', merchantId: requireMerchantId(), channelId: channel.id, to: conv.contactPhone, text: content.text, actions: content.actions ?? [], messageId: meta.messageId },
         { attempts: 2 },
         true,
       );
@@ -74,6 +77,11 @@ export class ChannelSenderService {
     }
     if (!this.windowOpen(conv)) {
       throw new ForbiddenException({ message: 'La ventana de 24 horas está cerrada: usa una plantilla aprobada', code: 'WINDOW_CLOSED' });
+    }
+    if (content.kind === 'image') {
+      const ri = await this.meta.sendImage(creds, conv.contactPhone, content.image, content.mime, content.caption);
+      await this.usage.record(channel.id, 'service');
+      return { externalId: ri.messageId, status: 'SENT' };
     }
     const r = content.actions?.length
       ? await this.meta.sendInteractive(creds, conv.contactPhone, content.text, content.actions)

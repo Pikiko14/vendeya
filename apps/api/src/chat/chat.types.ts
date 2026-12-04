@@ -13,7 +13,8 @@ export type InboundMessage = {
   interactiveId?: string | null;
 };
 
-export type BotReplyOut = { text: string; actions?: BotAction[]; handoff?: boolean };
+/** imageKey: foto del producto (clave del almacenamiento) que se envía antes del texto. */
+export type BotReplyOut = { text: string; actions?: BotAction[]; handoff?: boolean; imageKey?: string };
 
 /** Contrato del bot (asistente básico + IA): implementado en el módulo assistant (fase 7). */
 export interface BotHandler {

@@ -58,7 +58,9 @@ export type Session = {
   state: State;
   options: Option[];
   cart: CartLine[];
-  pending?: { productId: string; productName: string; chosen: Record<string, string>; variantId?: string; saleUnitId?: string; quantity?: number; queue?: string[] };
+  pending?: { productId: string; productName: string; chosen: Record<string, string>; variantId?: string; saleUnitId?: string; quantity?: number; queue?: string[]; photoSent?: boolean };
+  /** Último producto que el cliente vio (para "muéstrame la foto"). */
+  lastProductId?: string;
   categoryId?: string;
   page?: number;
   customer?: { name?: string; phone?: string };
@@ -106,6 +108,22 @@ const SESSION_TTL = 24 * 3600;
  * pago → confirmación; además estado de pedido, repetir, horarios, ubicación, pagos y asesor.
  * El contenido del cliente es DATO: nunca se interpreta como instrucción.
  */
+const PHOTO_WORDS = /\b(muestrame|mostrame|muestra|enviame|mandame|manda|envia|pasame|quiero|ver|veo|una|un|1|la|el|las|los|de|del|me|por favor|porfa|fotos?|imagen(es)?|fotografias?|como es|como se ve)\b/g;
+
+/** "muéstrame una foto de la diadema", "foto?", "cómo se ve" → pedido de foto. */
+export function isPhotoRequest(text: string): boolean {
+  return /\b(fotos?|imagen(es)?|fotografias?|como se ve)\b/.test(normalize(text));
+}
+
+/** Cantidad solo si el mensaje ES una cantidad ("2", "quiero 3", "5 unidades"); no toma números de otras frases. */
+export function parseQuantity(text: string): number {
+  const t = normalize(text).trim();
+  const words: Record<string, number> = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, docena: 12 };
+  const m = /^(?:quiero|dame|son|serian|mandame|envia(?:me)?|pon(?:me)?)?\s*(\d{1,4}|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|docena)\s*(?:unidad(?:es)?|und|unds|u|uds|por favor|porfa)?$/.exec(t);
+  if (!m) return NaN;
+  return /^\d+$/.test(m[1]!) ? Number(m[1]) : words[m[1]!]!;
+}
+
 @Injectable()
 export class AssistantService implements BotHandler {
   private readonly logger = new Logger(AssistantService.name);
@@ -249,6 +267,10 @@ export class AssistantService implements BotHandler {
       ];
     }
 
+    // "Muéstrame la foto": responde con la imagen sin perder el paso en el que va el cliente.
+    const checkout = ['ASK_NAME', 'ASK_PHONE', 'ASK_NEIGHBORHOOD', 'ASK_ADDRESS', 'ASK_PAYMENT', 'CONFIRM'].includes(s.state);
+    if (!value && !checkout && isPhotoRequest(text)) return [...out, await this.photo(s, text)];
+
     // Estado actual con prioridad (respuestas esperadas).
     const stateful = await this.handleState(ctx, s, settings, value, text, intent);
     if (stateful) return [...out, ...stateful];
@@ -287,7 +309,7 @@ export class AssistantService implements BotHandler {
           s.pending.saleUnitId = value.slice(5) === 'base' ? undefined : value.slice(5);
           return [await this.continuePending(ctx, s, settings)];
         }
-        const q = value?.startsWith('qty:') ? Number(value.slice(4)) : Number((/\b(\d{1,4})\b/.exec(normalize(text)) ?? [])[1]);
+        const q = value?.startsWith('qty:') ? Number(value.slice(4)) : parseQuantity(text);
         if (Number.isInteger(q) && q > 0 && q <= 9999) {
           s.pending.quantity = q;
           return [await this.continuePending(ctx, s, settings)];
@@ -594,7 +616,20 @@ export class AssistantService implements BotHandler {
 
   /** Completa la variante (pregunta atributos con botones), la unidad y la cantidad. */
   private async continuePending(ctx: BotContext, s: Session, settings: BotSettings): Promise<BotReplyOut> {
+    const r = await this.continuePendingInner(ctx, s, settings);
+    // La primera vez que se elige un producto, se envía su foto junto con la pregunta.
+    const p = s.pending;
+    if (p && !p.photoSent && (s.state === 'PICK_VARIANT' || s.state === 'ASK_QTY')) {
+      p.photoSent = true;
+      const key = await this.productImageKey(p.productId);
+      if (key) r.imageKey = key;
+    }
+    return r;
+  }
+
+  private async continuePendingInner(ctx: BotContext, s: Session, settings: BotSettings): Promise<BotReplyOut> {
     const p = s.pending!;
+    s.lastProductId = p.productId;
     const item = await this.extractor.resolve({ qty: p.quantity ?? null, words: Object.values(p.chosen).join(' ') }, p.productId);
     if (!item) {
       s.pending = undefined;
@@ -616,6 +651,8 @@ export class AssistantService implements BotHandler {
       return this.reply(s, `No encontré esa combinación de ${p.productName}. ¿Quieres ver las opciones disponibles?`, [{ value: `prod:${p.productId}`, label: 'Ver opciones' }, { value: 'menu', label: 'Menú' }]);
     }
     if (!p.quantity) {
+      const stock = await this.availability.canSell({ variantId: p.variantId, quantity: 1, channel: 'BOT' });
+      if (!stock.sellable) return this.soldOut(s, p.productName, stock.reason);
       s.state = 'ASK_QTY';
       const units = await this.prisma.db.saleUnit.findMany({ where: { productId: p.productId, deletedAt: null, factor: { gt: 1 } }, select: { id: true, name: true } });
       const opts: Option[] = [1, 2, 3].map((q) => ({ value: `qty:${q}`, label: String(q) }));
@@ -624,8 +661,56 @@ export class AssistantService implements BotHandler {
       return this.reply(s, `${p.productName}${v && v.title !== 'Única' ? ` · ${v.title}` : ''}\n¿Cuántas ${p.saleUnitId ? 'unidades de esa presentación' : 'unidades'} quieres? (escribe el número)`, opts);
     }
     const line = await this.addLine(s, p.variantId, p.quantity, p.saleUnitId);
+    const name = p.productName;
     s.pending = undefined;
+    if (line.includes('⚠️')) {
+      const stock = await this.availability.canSell({ variantId: p.variantId, quantity: 1, channel: 'BOT' });
+      if (!stock.sellable) return this.soldOut(s, name, stock.reason);
+      return this.reply(s, `😕 No tenemos esa cantidad de ${name}. ${line.split('⚠️')[1]?.trim() ?? ''}\n¿Quieres pedir menos unidades?`, [{ value: `prod:${p.productId}`, label: 'Elegir otra cantidad' }, ...this.continueOptions(s)]);
+    }
     return this.cartSummary(s, settings, [line]);
+  }
+
+  /** Producto agotado: lo dice claro y ofrece seguir comprando (nunca un carrito vacío para "finalizar"). */
+  private soldOut(s: Session, name: string, reason?: string): BotReplyOut {
+    s.pending = undefined;
+    s.state = 'IDLE';
+    const why = reason && !/agotad/i.test(reason) ? ` (${reason})` : '';
+    return this.reply(s, `😕 ${name} está agotado por ahora${why}. Te muestro otras opciones 👇`, [
+      ...(s.categoryId ? [{ value: `cat:${s.categoryId}`, label: 'Ver otros productos' }] : [{ value: 'catalog', label: 'Ver catálogo' }]),
+      ...this.continueOptions(s),
+    ]);
+  }
+
+  private continueOptions(s: Session): Option[] {
+    const o: Option[] = [];
+    if (s.cart.length) o.push({ value: 'cart', label: `Mi carrito (${s.cart.length})` });
+    o.push({ value: 'human', label: 'Hablar con un asesor' });
+    return o;
+  }
+
+  private async productImageKey(productId: string): Promise<string | null> {
+    const img = await this.prisma.db.productImage.findFirst({ where: { productId }, orderBy: { sortOrder: 'asc' }, select: { key: true } });
+    return img?.key ?? null;
+  }
+
+  /** Foto de un producto: el que nombra el cliente, el que está eligiendo o el último que vio. */
+  private async photo(s: Session, text: string): Promise<BotReplyOut> {
+    const words = normalize(text).replace(PHOTO_WORDS, ' ').replace(/\s+/g, ' ').trim();
+    let productId: string | undefined;
+    if (words.length >= 3) {
+      const found = await this.search.search(words, 1, { channel: 'BOT' }).catch(() => []);
+      productId = found[0]?.id;
+    }
+    productId ??= s.pending?.productId ?? s.lastProductId;
+    const keep = s.options;
+    if (!productId) return this.reply(s, '¿De qué producto quieres ver la foto? Escríbeme el nombre 📷', keep);
+    const [prod, key] = await Promise.all([this.prisma.db.product.findFirst({ where: { id: productId, deletedAt: null }, select: { name: true } }), this.productImageKey(productId)]);
+    if (!prod) return this.reply(s, 'No encontré ese producto. ¿Me escribes el nombre?', keep);
+    s.lastProductId = productId;
+    const follow = s.state === 'ASK_QTY' ? '\n¿Cuántas unidades quieres? (escribe el número)' : keep.length ? '\nElige una opción 👇' : '';
+    if (!key) return this.reply(s, `🙈 ${prod.name} todavía no tiene foto. Si quieres, un asesor te la envía.${follow}`, keep.length ? keep : [{ value: 'human', label: 'Hablar con un asesor' }]);
+    return { ...this.reply(s, `📷 ${prod.name}${follow}`, keep), imageKey: key };
   }
 
   private async addLine(s: Session, variantId: string, quantity: number, saleUnitId?: string): Promise<string> {
