@@ -4,6 +4,22 @@ import { randomUUID } from 'node:crypto';
 import { safeFetch } from '../common/http';
 import { env } from '../config/env';
 
+/** Error de la Graph API con su estado HTTP y código de Meta. */
+export class MetaApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: number,
+  ) {
+    super(message);
+  }
+
+  /** Límites de velocidad, saturación o fallas temporales de Meta: vale la pena reintentar. */
+  get retryable() {
+    return this.status === 429 || this.status >= 500 || [1, 2, 4, 17, 341, 613, 80007, 130429, 131016, 131048, 131056].includes(this.code ?? -1);
+  }
+}
+
 export type CloudCreds = { phoneNumberId: string; accessToken: string; wabaId?: string };
 export type SendResult = { messageId: string };
 
@@ -116,7 +132,7 @@ export class GraphMeta implements MetaPort {
       timeoutMs: 15_000,
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-    if (!res.ok) throw new Error(`Meta ${res.status}: ${String(data?.error?.message ?? 'error').slice(0, 200)}`);
+    if (!res.ok) throw new MetaApiError(`Meta ${res.status}: ${String(data?.error?.message ?? 'error').slice(0, 200)}`, res.status, typeof data?.error?.code === 'number' ? data.error.code : undefined);
     return data;
   }
 

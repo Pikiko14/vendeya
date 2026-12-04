@@ -57,6 +57,14 @@ export class WorkerJobs implements OnModuleInit, OnApplicationShutdown {
         { connection, concurrency: env().GATEWAY_EVENTS_CONCURRENCY },
       ),
       new Worker(QUEUES.metaWebhooks, async (job) => this.metaHooks.process(job.data), { connection, concurrency: env().META_WEBHOOK_CONCURRENCY }),
+      new Worker(
+        QUEUES.chatOutbound,
+        async (job) => {
+          const { merchantId, messageId } = job.data as { merchantId: string; messageId: string };
+          await runAsMerchant(merchantId, () => this.chat.processOutbound(messageId, job.attemptsMade, job.opts.attempts ?? 1));
+        },
+        { connection, concurrency: env().CHAT_OUTBOUND_CONCURRENCY },
+      ),
     );
     for (const ext of this.extensions()) this.workers.push(...ext.workers(connection));
     for (const w of this.workers) w.on('failed', (job, err) => this.logger.warn(`Trabajo ${job?.queueName}/${job?.name} falló: ${err.message}`));

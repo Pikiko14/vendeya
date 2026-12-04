@@ -7,6 +7,8 @@ export const QUEUES = {
   gatewayCommands: 'wa-gateway-commands',
   gatewayEvents: 'wa-gateway-events',
   metaWebhooks: 'meta-webhooks',
+  /** Mensajes de asesores por WhatsApp Cloud API (con reintentos si Meta frena). */
+  chatOutbound: 'chat-outbound',
   campaigns: 'campaigns',
   maintenance: 'maintenance',
   aiBatch: 'ai-batch',

@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, HttpException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma, type Channel, type Conversation } from '@prisma/client';
 import { normalizeColombianPhone, renderTemplate, type BotAction } from '@vendeya/shared';
 import { AuditService } from '../audit/audit.service';
@@ -16,6 +16,9 @@ import { randomUUID } from 'node:crypto';
 import { ChannelSenderService, OutboundContent } from './channel-sender.service';
 import { BOT_HANDLER, BotHandler, BotReplyOut, InboundMessage } from './chat.types';
 import { WaUsageService } from '../whatsapp/wa-usage.service';
+import { QUEUES, QueueService } from '../common/queues';
+import { MetaApiError } from '../whatsapp/meta.port';
+import { env } from '../config/env';
 
 export type ConversationFilters = {
   channelId?: string;
@@ -45,6 +48,7 @@ export class ChatService {
     private readonly plans: PlansService,
     private readonly redis: RedisService,
     private readonly usage: WaUsageService,
+    private readonly queues: QueueService,
     @Optional() @Inject(BOT_HANDLER) private readonly bot?: BotHandler,
   ) {}
 
@@ -195,6 +199,14 @@ export class ChatService {
   }
 
   private async send(conv: Conversation, channel: Channel, content: OutboundContent, senderType: 'BOT' | 'AGENT' | 'SYSTEM') {
+    // Asesores por Cloud API: el mensaje aparece al instante y se entrega por cola con reintentos
+    // (si Meta frena por velocidad, se reintenta solo). Las validaciones se hacen antes de encolar.
+    const queued = senderType === 'AGENT' && content.kind === 'text' && channel.type === 'WHATSAPP' && channel.provider === 'CLOUD' && env().NODE_ENV !== 'test';
+    if (queued) {
+      if (!conv.contactPhone) throw new BadRequestException('La conversación no tiene número de contacto');
+      if (!this.sender.windowOpen(conv)) throw new ForbiddenException({ message: 'La ventana de 24 horas está cerrada: usa una plantilla aprobada', code: 'WINDOW_CLOSED' });
+      this.sender.cloudCreds(channel); // lanza si el canal no tiene credenciales
+    }
     const text = content.kind === 'text' ? content.text : content.kind === 'image' ? content.caption || '[Imagen]' : `📄 Plantilla: ${content.template.name}`;
     const msg = await this.prisma.db.message.create({
       data: {
@@ -209,6 +221,12 @@ export class ChatService {
         deliveryStatus: 'QUEUED',
       } as never,
     });
+    if (queued) {
+      await this.queues.add(QUEUES.chatOutbound, 'send', { merchantId: requireMerchantId(), messageId: msg.id }, { jobId: msg.id, attempts: 6, backoff: { type: 'exponential', delay: 1500 } });
+      await this.touchAfterSend(conv, senderType);
+      this.notify(conv, msg.id, 'OUT');
+      return this.prisma.db.message.findFirstOrThrow({ where: { id: msg.id } });
+    }
     try {
       const r = await this.sender.deliver(channel, conv, content, { messageId: msg.id });
       await this.prisma.db.message.update({ where: { id: msg.id }, data: { deliveryStatus: r.status, metaMessageId: r.externalId } });
@@ -216,13 +234,41 @@ export class ChatService {
       await this.prisma.db.message.update({ where: { id: msg.id }, data: { deliveryStatus: 'FAILED', error: (e as Error).message.slice(0, 300) } });
       throw e;
     }
+    await this.touchAfterSend(conv, senderType);
+    this.notify(conv, msg.id, 'OUT');
+    return this.prisma.db.message.findFirstOrThrow({ where: { id: msg.id } });
+  }
+
+  private async touchAfterSend(conv: Conversation, senderType: 'BOT' | 'AGENT' | 'SYSTEM') {
     const now = new Date();
     await this.prisma.db.conversation.update({
       where: { id: conv.id },
       data: { lastMessageAt: now, ...(senderType === 'AGENT' && !conv.firstResponseAt ? { firstResponseAt: now } : {}), ...(senderType === 'BOT' && !conv.firstResponseAt ? { firstResponseAt: now } : {}) },
     });
+  }
+
+  /**
+   * Trabajo de la cola chat-outbound (dentro del contexto del comercio). Entrega el mensaje del asesor
+   * por Cloud API; si Meta frena o falla temporalmente, relanza para que BullMQ reintente con espera
+   * creciente. En el último intento, o con un error definitivo, lo marca como fallido.
+   */
+  async processOutbound(messageId: string, attempt: number, maxAttempts: number) {
+    const msg = await this.prisma.db.message.findFirst({ where: { id: messageId } });
+    if (!msg || msg.deliveryStatus !== 'QUEUED') return; // ya enviado o cancelado
+    const conv = await this.prisma.db.conversation.findFirstOrThrow({ where: { id: msg.conversationId } });
+    const channel = await this.prisma.db.channel.findFirstOrThrow({ where: { id: conv.channelId } });
+    try {
+      const r = await this.sender.deliver(channel, conv, { kind: 'text', text: msg.content }, { messageId: msg.id });
+      await this.prisma.db.message.update({ where: { id: msg.id }, data: { deliveryStatus: r.status, metaMessageId: r.externalId, error: null } });
+    } catch (e) {
+      const retry = (e instanceof MetaApiError ? e.retryable : !(e instanceof HttpException)) && attempt + 1 < maxAttempts;
+      if (retry) {
+        this.logger.warn(`Envío ${msg.id} se reintentará (${attempt + 1}/${maxAttempts}): ${(e as Error).message}`);
+        throw e;
+      }
+      await this.prisma.db.message.update({ where: { id: msg.id }, data: { deliveryStatus: 'FAILED', error: (e as Error).message.slice(0, 300) } });
+    }
     this.notify(conv, msg.id, 'OUT');
-    return this.prisma.db.message.findFirstOrThrow({ where: { id: msg.id } });
   }
 
   async sendAgentMessage(conversationId: string, text: string) {

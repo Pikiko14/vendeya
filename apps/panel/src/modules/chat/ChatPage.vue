@@ -459,7 +459,7 @@ const bubbleClass = (m: ChatMessage) =>
               </div>
               <span class="mt-0.5 px-1 text-[10px] text-fg-muted">
                 {{ formatDateTime(m.createdAt).slice(11) }}
-                <template v-if="m.direction === 'OUT' && m.senderType !== 'SYSTEM'"> · {{ m.error ? 'Error al enviar' : m.deliveryStatus === 'READ' ? 'Leído' : m.deliveryStatus === 'DELIVERED' ? 'Entregado' : 'Enviado' }}</template>
+                <template v-if="m.direction === 'OUT' && m.senderType !== 'SYSTEM'"> · {{ m.deliveryStatus === 'FAILED' ? 'Error al enviar' : m.deliveryStatus === 'QUEUED' ? 'Enviando…' : m.deliveryStatus === 'READ' ? 'Leído' : m.deliveryStatus === 'DELIVERED' ? 'Entregado' : 'Enviado' }}</template>
               </span>
             </div>
           </template>
