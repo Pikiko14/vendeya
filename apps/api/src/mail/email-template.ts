@@ -22,7 +22,40 @@ export type EmailContent = {
   note?: string;
   /** Comercio que envía el correo a su cliente ("Enviado por Tienda X a través de VendeYa"). */
   sender?: string;
+  /** Marca del comercio: reemplaza el encabezado de VendeYa por su logo, nombre, color y datos. */
+  brand?: EmailBrand;
 };
+
+export type EmailBrand = {
+  name: string;
+  /** Logo PNG (se adjunta en línea con cid; no depende de URLs que vencen). */
+  logo?: Buffer;
+  /** Color principal (#rrggbb). Si no contrasta con blanco, se oscurece. */
+  color?: string;
+  /** Datos de contacto en líneas cortas (NIT, ciudad, teléfono, correo). */
+  lines?: string[];
+  /** Enlace a la tienda. */
+  link?: { url: string; label: string };
+};
+
+/** cid del logo adjunto en línea. */
+export const BRAND_LOGO_CID = 'logo-negocio@vendeya';
+
+/** Color de marca seguro para texto blanco encima (contraste mínimo ~4.5:1). */
+export function brandColor(hex: string | undefined): string {
+  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return BRAND;
+  const ch = (i: number) => parseInt(hex.slice(i, i + 2), 16);
+  let [r, g, b] = [ch(1), ch(3), ch(5)];
+  const lum = (x: number, y: number, z: number) => {
+    const f = (v: number) => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * f(x) + 0.7152 * f(y) + 0.0722 * f(z);
+  };
+  for (let i = 0; i < 12 && 1.05 / (lum(r, g, b) + 0.05) < 4.5; i++) [r, g, b] = [r * 0.85, g * 0.85, b * 0.85].map(Math.round) as [number, number, number];
+  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
 
 const BRAND = '#4f46e5';
 const BRAND_DARK = '#3730a3';
@@ -53,6 +86,12 @@ export function renderEmailText(c: EmailContent): string {
   const url = c.action ? safeUrl(c.action.url) : '';
   if (url) lines.push(`${c.action!.label}: ${url}`, '');
   if (c.note) lines.push(c.note, '');
+  if (c.brand) {
+    lines.push(c.brand.name, ...(c.brand.lines ?? []));
+    const link = c.brand.link ? safeUrl(c.brand.link.url) : '';
+    if (link) lines.push(`${c.brand.link!.label}: ${link}`);
+    lines.push('');
+  }
   lines.push(c.sender ? `Enviado por ${c.sender} a través de VendeYa.` : 'Equipo VendeYa');
   return lines.join('\n').trim();
 }
@@ -62,11 +101,30 @@ export function renderEmailHtml(c: EmailContent, opts: { year?: number; siteUrl?
   const year = opts.year ?? new Date().getFullYear();
   const site = opts.siteUrl ? safeUrl(opts.siteUrl) : '';
   const url = c.action ? safeUrl(c.action.url) : '';
+  const brand = c.brand;
+  const color = brandColor(brand?.color);
+  const brandLink = brand?.link ? safeUrl(brand.link.url) : '';
+
+  const header = brand
+    ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr>
+        ${
+          brand.logo
+            ? `<td style="vertical-align:middle"><img src="cid:${BRAND_LOGO_CID}" alt="${e(brand.name)}" height="48" style="display:block;height:48px;max-width:180px;width:auto;border:0;border-radius:10px"></td>`
+            : `<td style="width:44px;height:44px;background:${color};border-radius:11px;text-align:center;vertical-align:middle;font-size:20px;font-weight:800;color:#ffffff;line-height:44px">${e((brand.name.trim()[0] ?? 'V').toUpperCase())}</td>`
+        }
+        <td style="padding-left:12px;vertical-align:middle"><div style="font-size:18px;font-weight:700;color:${INK};line-height:1.2">${e(brand.name)}</div>${
+          brand.lines?.length ? `<div style="font-size:12px;color:${MUTED};line-height:1.5;margin-top:2px">${brand.lines.map(e).join(' · ')}</div>` : ''
+        }</td>
+      </tr></table>`
+    : `<table role="presentation" cellpadding="0" cellspacing="0"><tr>
+        <td style="width:34px;height:34px;background:${BRAND};border-radius:9px;text-align:center;vertical-align:middle;font-size:18px;font-weight:800;color:#ffffff;line-height:34px">V</td>
+        <td style="padding-left:10px;font-size:18px;font-weight:700;color:${INK};letter-spacing:-0.2px">VendeYa</td>
+      </tr></table>`;
 
   const paragraphs = c.paragraphs.map((p) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:${INK}">${e(p)}</p>`).join('');
 
   const callout = c.callout
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 18px"><tr><td style="background:${c.callout.tone === 'warning' ? '#fffbeb' : '#eef2ff'};border-left:4px solid ${c.callout.tone === 'warning' ? '#f59e0b' : BRAND};border-radius:8px;padding:12px 14px;font-size:14px;line-height:1.5;color:${INK}">${e(c.callout.text)}</td></tr></table>`
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 18px"><tr><td style="background:${c.callout.tone === 'warning' ? '#fffbeb' : '#eef2ff'};border-left:4px solid ${c.callout.tone === 'warning' ? '#f59e0b' : color};border-radius:8px;padding:12px 14px;font-size:14px;line-height:1.5;color:${INK}">${e(c.callout.text)}</td></tr></table>`
     : '';
 
   const details = c.details?.length
@@ -79,10 +137,13 @@ export function renderEmailHtml(c: EmailContent, opts: { year?: number; siteUrl?
     : '';
 
   const button = url
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 18px"><tr><td style="border-radius:10px;background:${BRAND}"><a href="${e(url)}" target="_blank" rel="noopener" style="display:inline-block;padding:14px 26px;font-family:${FONT};font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:10px">${e(c.action!.label)}</a></td></tr></table>
-       <p style="margin:0 0 16px;font-size:12px;line-height:1.5;color:${MUTED}">¿El botón no funciona? Copia y pega este enlace en tu navegador:<br><a href="${e(url)}" style="color:${BRAND};word-break:break-all">${e(url)}</a></p>`
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 18px"><tr><td style="border-radius:10px;background:${color}"><a href="${e(url)}" target="_blank" rel="noopener" style="display:inline-block;padding:14px 26px;font-family:${FONT};font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:10px">${e(c.action!.label)}</a></td></tr></table>
+       <p style="margin:0 0 16px;font-size:12px;line-height:1.5;color:${MUTED}">¿El botón no funciona? Copia y pega este enlace en tu navegador:<br><a href="${e(url)}" style="color:${color};word-break:break-all">${e(url)}</a></p>`
     : '';
 
+  const storeButton = brandLink
+    ? `<p style="margin:14px 0 0;font-size:14px"><a href="${e(brandLink)}" target="_blank" rel="noopener" style="color:${color};font-weight:600;text-decoration:none">${e(brand!.link!.label)} →</a></p>`
+    : '';
   const note = c.note ? `<p style="margin:6px 0 0;font-size:13px;line-height:1.5;color:${MUTED}">${e(c.note)}</p>` : '';
   const senderLine = c.sender
     ? `Enviado por <strong style="color:${INK}">${e(c.sender)}</strong> a través de VendeYa.`
@@ -94,18 +155,13 @@ export function renderEmailHtml(c: EmailContent, opts: { year?: number; siteUrl?
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:${BG}">${e(c.preheader ?? c.paragraphs[0] ?? c.title)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${BG};font-family:${FONT}"><tr><td align="center" style="padding:28px 12px">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px">
-    <tr><td style="padding:0 4px 16px">
-      <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-        <td style="width:34px;height:34px;background:${BRAND};border-radius:9px;text-align:center;vertical-align:middle;font-size:18px;font-weight:800;color:#ffffff;line-height:34px">V</td>
-        <td style="padding-left:10px;font-size:18px;font-weight:700;color:${INK};letter-spacing:-0.2px">VendeYa</td>
-      </tr></table>
-    </td></tr>
+    <tr><td style="padding:0 4px 16px">${header}</td></tr>
     <tr><td style="background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 1px 3px rgba(17,24,39,.06);border:1px solid ${LINE}">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="height:6px;background:${BRAND};background-image:linear-gradient(90deg,${BRAND},${BRAND_DARK},#7c3aed);font-size:0;line-height:0">&nbsp;</td></tr></table>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="height:6px;background:${brand ? color : BRAND};background-image:${brand ? `linear-gradient(90deg,${color},${color})` : `linear-gradient(90deg,${BRAND},${BRAND_DARK},#7c3aed)`};font-size:0;line-height:0">&nbsp;</td></tr></table>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:30px 30px 26px">
         <h1 style="margin:0 0 18px;font-size:22px;line-height:1.3;font-weight:700;color:${INK}">${e(c.title)}</h1>
         ${c.greeting ? `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:${INK}">${e(c.greeting)}</p>` : ''}
-        ${paragraphs}${callout}${details}${button}${note}
+        ${paragraphs}${callout}${details}${button}${note}${storeButton}
       </td></tr></table>
     </td></tr>
     <tr><td style="padding:18px 8px 0;text-align:center;font-size:12px;line-height:1.6;color:${MUTED}">

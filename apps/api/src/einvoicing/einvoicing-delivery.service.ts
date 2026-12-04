@@ -7,6 +7,7 @@ import { requireMerchantId } from '../common/context';
 import { CryptoService } from '../common/crypto.service';
 import { ChatService } from '../chat/chat.service';
 import { env } from '../config/env';
+import { MerchantBrandService } from '../mail/merchant-brand.service';
 import { MailService } from '../mail/mail.service';
 import { PdfService } from '../orders/pdf.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -42,6 +43,7 @@ export class EInvoicingDeliveryService {
     private readonly storage: StorageService,
     private readonly pdf: PdfService,
     private readonly mail: MailService,
+    private readonly brand: MerchantBrandService,
     private readonly chat: ChatService,
     private readonly crypto: CryptoService,
     private readonly audit: AuditService,
@@ -218,6 +220,7 @@ ${d.notes ? `<p><b>Observaciones:</b> ${esc(d.notes)}</p>` : ''}
           ],
           note: 'Adjuntamos la representación gráfica (PDF) y el archivo XML. Consérvalos para tu contabilidad.',
           sender: sellerName,
+          brand: await this.brand.current({ name: sellerName, legalId: seller.idNumber ? `${seller.idType} ${seller.idNumber}${seller.dv !== undefined && seller.dv !== null ? `-${seller.dv}` : ''}` : null }),
         };
         try {
           await this.mail.sendWithAttachments(to, `${type} ${d.fullNumber} de ${sellerName}`, content, attachments);

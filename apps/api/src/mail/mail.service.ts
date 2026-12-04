@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import nodemailer, { Transporter } from 'nodemailer';
 import { env } from '../config/env';
-import { renderEmailHtml, renderEmailText, type EmailContent } from './email-template';
+import { BRAND_LOGO_CID, renderEmailHtml, renderEmailText, type EmailContent } from './email-template';
 
 export type { EmailContent } from './email-template';
 
@@ -28,6 +28,11 @@ export class MailService {
     return { text: renderEmailText(content), html: renderEmailHtml(content, { siteUrl: e.PUBLIC_DOMAIN ? `https://${e.PUBLIC_DOMAIN}` : undefined }) };
   }
 
+  /** Logo del comercio adjunto en línea (cid), para que se vea aunque pasen meses. */
+  private inline(content: EmailContent) {
+    return content.brand?.logo ? [{ filename: 'logo.png', content: content.brand.logo, contentType: 'image/png', cid: BRAND_LOGO_CID, contentDisposition: 'inline' as const }] : [];
+  }
+
   /** Correo con la plantilla de VendeYa. No lanza: si el SMTP falla, solo registra el aviso. */
   async send(to: string, subject: string, content: EmailContent) {
     const { text, html } = this.render(content);
@@ -36,7 +41,7 @@ export class MailService {
       return;
     }
     try {
-      await this.transporter.sendMail({ from: env().MAIL_FROM, to, subject, text, html });
+      await this.transporter.sendMail({ from: env().MAIL_FROM, to, subject, text, html, attachments: this.inline(content) });
     } catch (e) {
       this.logger.warn(`No se pudo enviar correo: ${(e as Error).message}`);
     }
@@ -49,6 +54,6 @@ export class MailService {
       this.outbox.push({ to, subject, text, html, attachments: attachments.map((a) => a.filename) });
       return;
     }
-    await this.transporter.sendMail({ from: env().MAIL_FROM, to, subject, text, html, attachments });
+    await this.transporter.sendMail({ from: env().MAIL_FROM, to, subject, text, html, attachments: [...this.inline(content), ...attachments] });
   }
 }

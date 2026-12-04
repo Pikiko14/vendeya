@@ -9,6 +9,7 @@ import { ctx, requireMerchantId, runAsMerchant } from '../common/context';
 import { CryptoService } from '../common/crypto.service';
 import { RedisService } from '../common/redis.service';
 import { env } from '../config/env';
+import { MerchantBrandService } from '../mail/merchant-brand.service';
 import { MailService } from '../mail/mail.service';
 import { PlansService } from '../plans/plans.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -44,6 +45,7 @@ export class UsersService {
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
     private readonly mail: MailService,
+    private readonly brand: MerchantBrandService,
     private readonly plans: PlansService,
     private readonly redis: RedisService,
     private readonly auth: AuthService,
@@ -114,6 +116,7 @@ export class UsersService {
       ],
       action: { url: `${env().PANEL_URL}/invitacion?token=${token}`, label: 'Aceptar invitación' },
       note: 'Si no esperabas esta invitación, ignora este correo.',
+      brand: await this.brand.current(),
     });
     await this.audit.log('user.invite', 'Invitation', inv.id, null, { email: dto.email, role: dto.role, locationIds });
     return { id: inv.id, email: inv.email, role: inv.role, expiresAt: inv.expiresAt, merchantId };

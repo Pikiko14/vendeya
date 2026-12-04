@@ -22,6 +22,7 @@ import {
 import { bogotaDay, dayStart } from '../accounting/accounting.util';
 import { AuditService } from '../audit/audit.service';
 import { ctx, requireMerchantId } from '../common/context';
+import { MerchantBrandService } from '../mail/merchant-brand.service';
 import { MailService } from '../mail/mail.service';
 import { PdfService } from '../orders/pdf.service';
 import { PrismaService, type Tx } from '../prisma/prisma.service';
@@ -48,6 +49,7 @@ export class TaxWithholdingService {
     private readonly profile: TaxProfileService,
     private readonly pdf: PdfService,
     private readonly mail: MailService,
+    private readonly brand: MerchantBrandService,
     private readonly audit: AuditService,
   ) {}
 
@@ -318,6 +320,7 @@ export class TaxWithholdingService {
           { label: 'NIT', value: `${c.agent.nit ?? ''}${c.agent.dv !== null ? `-${c.agent.dv}` : ''}` },
         ],
         sender: c.agent.name,
+        brand: await this.brand.current({ name: c.agent.name, legalId: c.agent.nit ? `NIT ${c.agent.nit}${c.agent.dv !== null ? `-${c.agent.dv}` : ''}` : null }),
       },
       [{ filename: `${file.name}.pdf`, content: file.buffer, contentType: 'application/pdf' }],
     );
