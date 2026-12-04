@@ -22,7 +22,7 @@ import { SessionCipher } from './security';
 
 export type GatewayEvent =
   | { type: 'status'; merchantId: string; channelId: string; status: 'CONNECTED' | 'QR' | 'CONNECTING' | 'DISCONNECTED'; phone?: string; error?: string }
-  | { type: 'inbound'; merchantId: string; channelId: string; from: string; name?: string; text: string; externalId: string; kind?: string; media?: { data: string } }
+  | { type: 'inbound'; merchantId: string; channelId: string; from: string; name?: string; text: string; externalId: string; kind?: string; media?: { data: string; kind?: string; mime?: string; filename?: string } }
   | { type: 'ack'; merchantId: string; channelId: string; messageId: string; status: 'SENT' | 'FAILED'; externalId?: string; error?: string };
 
 export interface Hooks {
@@ -213,9 +213,9 @@ export class BaileysSessions extends AntiBanSender implements SessionProvider {
     if (msg.key.fromMe || !jid || !(jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid'))) return;
     const text = this.extractText(msg);
     if (!text) return;
-    // Imágenes y PDF (comprobantes) se envían de inmediato con el archivo, sin agrupar.
+    // Fotos, stickers, audios, videos y documentos se envían de inmediato con el archivo, sin agrupar.
     const content = normalizeMessageContent(msg.message);
-    if (content?.imageMessage || content?.documentMessage?.mimetype === 'application/pdf') {
+    if (content?.imageMessage || content?.documentMessage || content?.audioMessage || content?.videoMessage || content?.stickerMessage) {
       void this.flushMedia(channelId, msg, text);
       return;
     }
@@ -230,25 +230,29 @@ export class BaileysSessions extends AntiBanSender implements SessionProvider {
     this.inboundTimers.set(key, pending);
   }
 
-  /** Descarga el adjunto (máx. 8 MB) y lo envía en base64 dentro del sobre firmado hacia el API. */
+  /** Descarga el adjunto (máx. 16 MB) y lo envía en base64 dentro del sobre firmado hacia el API. */
   private async flushMedia(channelId: string, msg: WAMessage, text: string) {
     const s = this.sessions.get(channelId);
     if (!s?.sock) return;
     let data: string | undefined;
+    const content = normalizeMessageContent(msg.message);
     try {
-      const content = normalizeMessageContent(msg.message);
-      const size = Number(content?.imageMessage?.fileLength ?? content?.documentMessage?.fileLength ?? 0);
-      if (size <= 8 * 1024 * 1024) {
+      const m = content?.imageMessage ?? content?.documentMessage ?? content?.audioMessage ?? content?.videoMessage ?? content?.stickerMessage;
+      const size = Number(m?.fileLength ?? 0);
+      if (size <= 16 * 1024 * 1024) {
         const buf = (await downloadMediaMessage(msg, 'buffer', {}, { logger: this.logger, reuploadRequest: s.sock.updateMediaMessage })) as Buffer;
-        if (buf.length <= 8 * 1024 * 1024) data = buf.toString('base64');
+        if (buf.length <= 16 * 1024 * 1024) data = buf.toString('base64');
       }
     } catch {
       data = undefined; // se registra el mensaje sin adjunto
     }
-    await this.flushInbound(channelId, msg, [text], data ? { data } : undefined);
+    const kind = content?.stickerMessage ? 'STICKER' : content?.imageMessage ? 'IMAGE' : content?.audioMessage ? 'AUDIO' : content?.videoMessage ? 'VIDEO' : 'DOCUMENT';
+    const mime = (content?.imageMessage ?? content?.documentMessage ?? content?.audioMessage ?? content?.videoMessage ?? content?.stickerMessage)?.mimetype ?? undefined;
+    const filename = content?.documentMessage?.fileName ?? undefined;
+    await this.flushInbound(channelId, msg, [text], data ? { data, kind, mime: mime ?? undefined, filename } : undefined);
   }
 
-  private async flushInbound(channelId: string, msg: WAMessage, texts: string[], media?: { data: string }) {
+  private async flushInbound(channelId: string, msg: WAMessage, texts: string[], media?: { data: string; kind?: string; mime?: string; filename?: string }) {
     const s = this.sessions.get(channelId);
     if (!s) return;
     const jid = msg.key.remoteJid!;
@@ -279,9 +283,21 @@ export class BaileysSessions extends AntiBanSender implements SessionProvider {
       m.conversation ||
       m.extendedTextMessage?.text ||
       m.imageMessage?.caption ||
+      m.videoMessage?.caption ||
+      m.documentMessage?.caption ||
       m.buttonsResponseMessage?.selectedButtonId ||
       m.listResponseMessage?.singleSelectReply?.selectedRowId ||
-      (m.imageMessage ? '[Imagen]' : m.audioMessage ? '[Audio]' : m.documentMessage ? '[Documento]' : null);
+      (m.imageMessage
+        ? '[Imagen]'
+        : m.audioMessage
+          ? m.audioMessage.ptt ? '[Nota de voz]' : '[Audio]'
+          : m.videoMessage
+            ? '[Video]'
+            : m.stickerMessage
+              ? '[Sticker]'
+              : m.documentMessage
+                ? `[Documento${m.documentMessage.fileName ? ` ${String(m.documentMessage.fileName).slice(0, 120)}` : ''}]`
+                : null);
     return t ? resolveInteractiveInput(t) : null;
   }
 

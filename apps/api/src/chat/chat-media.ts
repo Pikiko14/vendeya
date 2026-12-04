@@ -78,3 +78,58 @@ export async function prepareAgentMedia(file: Buffer): Promise<PreparedMedia> {
     throw new BadRequestException('No pudimos procesar ese audio. Intenta grabarlo de nuevo o envía un MP3.');
   }
 }
+
+/** Adjuntos que envían los clientes (fotos, stickers, audios, videos y documentos). */
+export const MAX_INBOUND_BYTES = 16 * 1024 * 1024;
+export type InboundKind = 'IMAGE' | 'STICKER' | 'AUDIO' | 'VIDEO' | 'DOCUMENT';
+export type InboundHint = { kind?: InboundKind; mime?: string | null; filename?: string | null };
+export type PreparedInbound = { type: InboundKind; data: Buffer; mime: string; ext: string; filename?: string };
+
+const DOC_TYPES: Record<string, { mime: string; ext: string }> = {
+  pdf: { mime: 'application/pdf', ext: 'pdf' },
+  docx: { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', ext: 'docx' },
+  xlsx: { mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: 'xlsx' },
+  pptx: { mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', ext: 'pptx' },
+  doc: { mime: 'application/msword', ext: 'doc' },
+  xls: { mime: 'application/vnd.ms-excel', ext: 'xls' },
+  txt: { mime: 'text/plain', ext: 'txt' },
+  csv: { mime: 'text/csv', ext: 'csv' },
+};
+
+/** Nombre de archivo seguro para mostrar (sin rutas ni caracteres de control). */
+export function safeFilename(name?: string | null): string | undefined {
+  const n = (name ?? '').split(/[\\/]/).pop()!.replace(/[\u0000-\u001f<>:"|?*]/g, '').trim().slice(0, 120);
+  return n || undefined;
+}
+
+/** Tipo de documento por su firma (y la extensión solo para distinguir formatos de Office o texto). */
+function detectDocument(buf: Buffer, filename?: string): keyof typeof DOC_TYPES | null {
+  const ext = (filename ?? '').toLowerCase().split('.').pop() ?? '';
+  if (buf.toString('ascii', 0, 5) === '%PDF-') return 'pdf';
+  if (buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04) return ext === 'xlsx' ? 'xlsx' : ext === 'pptx' ? 'pptx' : 'docx';
+  if (buf.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))) return ext === 'xls' ? 'xls' : 'doc';
+  if ((ext === 'txt' || ext === 'csv') && !buf.subarray(0, 4096).includes(0)) return ext;
+  return null;
+}
+
+/**
+ * Valida un adjunto entrante por su firma (nunca por lo que diga el remitente): fotos y stickers pasan a
+ * WebP; audios y videos se guardan tal cual; documentos solo PDF, Office, TXT y CSV. Lo demás se descarta
+ * (el mensaje queda registrado con su texto).
+ */
+export function classifyInbound(buf: Buffer, hint: InboundHint = {}): Omit<PreparedInbound, 'data'> & { needsImage?: boolean } | null {
+  if (!buf?.length || buf.length > MAX_INBOUND_BYTES) return null;
+  const img = detectType(buf);
+  if (img === 'jpeg' || img === 'png' || img === 'webp' || img === 'gif') return { type: hint.kind === 'STICKER' ? 'STICKER' : 'IMAGE', mime: 'image/webp', ext: 'webp', needsImage: true };
+  const audio = detectAudio(buf);
+  const hintVideo = hint.kind === 'VIDEO' || (hint.mime ?? '').startsWith('video/');
+  if (audio === 'mp4' && hintVideo) return { type: 'VIDEO', mime: 'video/mp4', ext: 'mp4' };
+  if (audio && audio !== 'webm' && audio !== 'wav') {
+    const ext = audio === 'mp4' ? 'm4a' : audio;
+    return { type: 'AUDIO', mime: audio === 'mp4' ? 'audio/mp4' : audio === 'mp3' ? 'audio/mpeg' : `audio/${audio}`, ext };
+  }
+  if (audio === 'webm' && hintVideo) return { type: 'VIDEO', mime: 'video/webm', ext: 'webm' };
+  const doc = detectDocument(buf, hint.filename ?? undefined);
+  if (doc) return { type: 'DOCUMENT', ...DOC_TYPES[doc], filename: safeFilename(hint.filename) };
+  return null;
+}

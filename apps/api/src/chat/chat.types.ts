@@ -6,7 +6,7 @@ export type InboundMessage = {
   from: string; // celular normalizado o id de sesión web
   name?: string | null;
   text: string;
-  type?: 'TEXT' | 'IMAGE' | 'AUDIO' | 'DOCUMENT' | 'INTERACTIVE';
+  type?: 'TEXT' | 'IMAGE' | 'STICKER' | 'AUDIO' | 'VIDEO' | 'DOCUMENT' | 'INTERACTIVE';
   mediaKey?: string | null;
   externalId?: string | null;
   referral?: Record<string, unknown> | null;
@@ -25,6 +25,7 @@ export interface BotHandler {
     provider: string;
     text: string;
     mediaKey?: string | null;
+    mediaType?: string | null;
     contactName?: string | null;
     contactPhone?: string | null;
   }): Promise<BotReplyOut[]>;

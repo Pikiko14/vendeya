@@ -18,7 +18,7 @@ import { BOT_HANDLER, BotHandler, BotReplyOut, InboundMessage } from './chat.typ
 import { WaUsageService } from '../whatsapp/wa-usage.service';
 import { QUEUES, QueueService } from '../common/queues';
 import { MetaApiError } from '../whatsapp/meta.port';
-import { prepareAgentMedia } from './chat-media';
+import { classifyInbound, prepareAgentMedia, type InboundHint, type InboundKind } from './chat-media';
 import { env } from '../config/env';
 
 export type ConversationFilters = {
@@ -161,6 +161,7 @@ export class ChatService {
           provider: channel.provider,
           text: msg.interactiveId ?? msg.text,
           mediaKey: msg.mediaKey,
+          mediaType: msg.type,
           contactName: conv.contactName,
           contactPhone: conv.contactPhone,
         })
@@ -483,27 +484,23 @@ export class ChatService {
    * re-procesan con sharp (sin metadatos, a WebP) y los PDF se validan por magic bytes; cualquier otro
    * tipo se descarta. Se guarda en almacenamiento privado; el panel lo ve con URL firmada.
    */
-  async storeInboundMedia(buf: Buffer): Promise<{ key: string; type: 'IMAGE' | 'DOCUMENT' } | null> {
-    if (!buf?.length || buf.length > 8 * 1024 * 1024) return null;
+  /**
+   * Adjunto que envía un cliente (foto, sticker, audio, video o documento), validado por su firma.
+   * Fotos y stickers se guardan en WebP; el resto tal cual (máx. 16 MB). null si no se acepta.
+   */
+  async storeInboundMedia(buf: Buffer, hint: InboundHint = {}): Promise<{ key: string; type: InboundKind; filename?: string } | null> {
     const merchantId = requireMerchantId();
-    const kind = detectType(buf);
     try {
-      if (kind === 'pdf') {
-        if (buf.length > 5 * 1024 * 1024) return null;
-        const key = `m/${merchantId}/chat/${randomUUID()}.pdf`;
-        await this.storage.put(key, buf, 'application/pdf');
-        return { key, type: 'DOCUMENT' };
-      }
-      if (kind && ['jpeg', 'png', 'webp', 'gif'].includes(kind)) {
-        const img = await processImage(buf, 1600);
-        const key = `m/${merchantId}/chat/${randomUUID()}.webp`;
-        await this.storage.put(key, img.main, 'image/webp');
-        return { key, type: 'IMAGE' };
-      }
+      const c = classifyInbound(buf, hint);
+      if (!c) return null;
+      const data = c.needsImage ? (await processImage(buf, c.type === 'STICKER' ? 512 : 1600)).main : buf;
+      const key = `m/${merchantId}/chat/${randomUUID()}.${c.ext}`;
+      await this.storage.put(key, data, c.mime);
+      return { key, type: c.type, filename: c.filename };
     } catch (e) {
       this.logger.warn(`Adjunto entrante descartado: ${(e as Error).message}`);
+      return null;
     }
-    return null;
   }
 
   /** Adjuntos con URL firmada de corta duración. */

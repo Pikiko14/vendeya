@@ -17,7 +17,7 @@ export const BAILEYS_RISK_TEXT =
 /** Eventos que publica wa-gateway (firmados) hacia el API/worker. */
 export type GatewayEvent =
   | { type: 'status'; merchantId: string; channelId: string; status: 'CONNECTED' | 'QR' | 'CONNECTING' | 'DISCONNECTED'; phone?: string; error?: string }
-  | { type: 'inbound'; merchantId: string; channelId: string; from: string; name?: string; text: string; externalId: string; kind?: string; media?: { data: string } }
+  | { type: 'inbound'; merchantId: string; channelId: string; from: string; name?: string; text: string; externalId: string; kind?: string; media?: { data: string; kind?: string; mime?: string; filename?: string } }
   | { type: 'ack'; merchantId: string; channelId: string; messageId: string; status: 'SENT' | 'FAILED'; externalId?: string; error?: string };
 
 @Injectable()
@@ -116,14 +116,15 @@ export class WhatsappService {
         });
         this.events.emit('channel.status', { merchantId: evt.merchantId, channelId: channel.id, status: evt.status });
       } else if (evt.type === 'inbound') {
-        // Adjunto (comprobante, foto o PDF) en base64 dentro del sobre firmado; tope de 8 MB.
-        let stored: { key: string; type: 'IMAGE' | 'DOCUMENT' } | null = null;
-        if (evt.media?.data && evt.media.data.length <= 11 * 1024 * 1024) {
-          stored = await this.chat.storeInboundMedia(Buffer.from(evt.media.data, 'base64'));
+        // Adjunto (foto, sticker, audio, video o documento) en base64 dentro del sobre firmado; tope de 16 MB.
+        let stored: { key: string; type: string } | null = null;
+        if (evt.media?.data && evt.media.data.length <= 22 * 1024 * 1024) {
+          const kind = ['IMAGE', 'STICKER', 'AUDIO', 'VIDEO', 'DOCUMENT'].includes(evt.media.kind ?? '') ? (evt.media.kind as 'IMAGE') : undefined;
+          stored = await this.chat.storeInboundMedia(Buffer.from(evt.media.data, 'base64'), { kind, mime: evt.media.mime?.slice(0, 100), filename: evt.media.filename?.slice(0, 200) });
         }
         await this.chat.ingest(
           { ...channel, status: 'CONNECTED' },
-          { from: evt.from, name: evt.name, text: evt.text, externalId: evt.externalId, mediaKey: stored?.key, type: stored?.type },
+          { from: evt.from, name: evt.name, text: evt.text, externalId: evt.externalId, mediaKey: stored?.key, type: stored?.type as 'IMAGE' | undefined },
         );
       } else if (evt.type === 'ack') {
         await this.prisma.db.message.updateMany({ where: { id: evt.messageId }, data: { deliveryStatus: evt.status, metaMessageId: evt.externalId ?? null, error: evt.error?.slice(0, 200) ?? null } });

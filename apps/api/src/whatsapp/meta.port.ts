@@ -145,12 +145,12 @@ export class GraphMeta implements MetaPort {
     if (!/^[0-9]{5,30}$/.test(mediaId)) return null;
     const info = await this.call(mediaId, c.accessToken, { method: 'GET' });
     const url = String(info.url ?? '');
-    if (!url.startsWith('https://') || Number(info.file_size ?? 0) > 8 * 1024 * 1024) return null;
+    if (!url.startsWith('https://') || Number(info.file_size ?? 0) > 16 * 1024 * 1024) return null;
     // La URL del medio (lookaside.fbsbx.com) exige el mismo token; dominio en lista blanca de salida.
     const res = await safeFetch(url, { headers: { Authorization: `Bearer ${c.accessToken}` }, timeoutMs: 20_000 });
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
-    return buf.length > 8 * 1024 * 1024 ? null : buf;
+    return buf.length > 16 * 1024 * 1024 ? null : buf;
   }
 
   private async message(c: CloudCreds, payload: Record<string, unknown>) {

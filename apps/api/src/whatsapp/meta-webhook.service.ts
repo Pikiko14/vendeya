@@ -13,9 +13,11 @@ type MetaMessage = {
   text?: { body?: string };
   interactive?: { button_reply?: { id?: string; title?: string }; list_reply?: { id?: string; title?: string } };
   button?: { payload?: string; text?: string };
-  image?: { id?: string; caption?: string };
-  audio?: { id?: string };
-  document?: { id?: string; filename?: string };
+  image?: { id?: string; caption?: string; mime_type?: string };
+  audio?: { id?: string; mime_type?: string; voice?: boolean };
+  document?: { id?: string; filename?: string; caption?: string; mime_type?: string };
+  video?: { id?: string; caption?: string; mime_type?: string };
+  sticker?: { id?: string; mime_type?: string; animated?: boolean };
   referral?: Record<string, unknown>;
 };
 
@@ -104,13 +106,29 @@ export class MetaWebhookService {
               m.interactive?.list_reply?.title ??
               m.button?.text ??
               m.image?.caption ??
-              (m.type === 'image' ? '[Imagen]' : m.type === 'audio' ? '[Audio]' : m.type === 'document' ? `[Documento ${m.document?.filename ?? ''}]` : `[${m.type}]`);
+              m.video?.caption ??
+              m.document?.caption ??
+              (m.type === 'image'
+                ? '[Imagen]'
+                : m.type === 'audio'
+                  ? m.audio?.voice ? '[Nota de voz]' : '[Audio]'
+                  : m.type === 'video'
+                    ? '[Video]'
+                    : m.type === 'sticker'
+                      ? '[Sticker]'
+                      : m.type === 'document'
+                        ? `[Documento${m.document?.filename ? ` ${m.document.filename.slice(0, 120)}` : ''}]`
+                        : `[${m.type}]`);
             let mediaKey: string | undefined;
-            const mediaId = m.type === 'image' ? m.image?.id : m.type === 'document' ? m.document?.id : undefined;
-            if (mediaId) {
+            let mediaType: string | undefined;
+            const media = m.type === 'image' ? m.image : m.type === 'audio' ? m.audio : m.type === 'video' ? m.video : m.type === 'sticker' ? m.sticker : m.type === 'document' ? m.document : undefined;
+            if (media?.id) {
               try {
-                const buf = await this.sender.meta.downloadMedia(this.sender.cloudCreds(channel), mediaId);
-                if (buf) mediaKey = (await this.chat.storeInboundMedia(buf))?.key;
+                const buf = await this.sender.meta.downloadMedia(this.sender.cloudCreds(channel), media.id);
+                const kind = ({ image: 'IMAGE', audio: 'AUDIO', video: 'VIDEO', sticker: 'STICKER', document: 'DOCUMENT' } as const)[m.type as 'image'];
+                const stored = buf ? await this.chat.storeInboundMedia(buf, { kind, mime: media.mime_type, filename: m.document?.filename }) : null;
+                mediaKey = stored?.key;
+                mediaType = stored?.type;
               } catch (e) {
                 this.logger.warn(`No se pudo descargar el adjunto de Meta: ${(e as Error).message}`);
               }
@@ -120,7 +138,7 @@ export class MetaWebhookService {
               name,
               text,
               mediaKey,
-              type: m.type === 'image' ? 'IMAGE' : m.type === 'audio' ? 'AUDIO' : m.type === 'document' ? 'DOCUMENT' : interactiveId ? 'INTERACTIVE' : 'TEXT',
+              type: (mediaType as 'IMAGE') ?? (m.type === 'image' ? 'IMAGE' : m.type === 'audio' ? 'AUDIO' : m.type === 'video' ? 'VIDEO' : m.type === 'sticker' ? 'STICKER' : m.type === 'document' ? 'DOCUMENT' : interactiveId ? 'INTERACTIVE' : 'TEXT'),
               externalId: m.id,
               referral: m.referral ?? null,
               interactiveId,

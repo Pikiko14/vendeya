@@ -26,3 +26,31 @@ describe('fotos y audios del asesor', () => {
     expect(r).toMatchObject({ kind: 'audio', mime: 'audio/ogg' });
   });
 });
+
+import { classifyInbound, safeFilename } from './chat-media';
+
+describe('adjuntos que envía el cliente', () => {
+  const ogg = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(40)]);
+  const mp4 = Buffer.concat([Buffer.alloc(4), Buffer.from('ftypisom'), Buffer.alloc(40)]);
+  const pdf = Buffer.from('%PDF-1.7 contenido de prueba con varios bytes');
+  const docx = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(40)]);
+
+  it('nota de voz, video, documentos y stickers', () => {
+    expect(classifyInbound(ogg, { kind: 'AUDIO' })).toMatchObject({ type: 'AUDIO', ext: 'ogg' });
+    expect(classifyInbound(mp4, { kind: 'VIDEO', mime: 'video/mp4' })).toMatchObject({ type: 'VIDEO', ext: 'mp4' });
+    expect(classifyInbound(mp4, { mime: 'audio/mp4' })).toMatchObject({ type: 'AUDIO', ext: 'm4a' });
+    expect(classifyInbound(pdf, { filename: 'factura.pdf' })).toMatchObject({ type: 'DOCUMENT', ext: 'pdf', filename: 'factura.pdf' });
+    expect(classifyInbound(docx, { filename: 'lista.xlsx' })).toMatchObject({ type: 'DOCUMENT', ext: 'xlsx' });
+  });
+
+  it('rechaza lo que no reconoce o pesa demasiado, aunque diga ser otra cosa', () => {
+    expect(classifyInbound(Buffer.from('<html><script>alert(1)</script></html>'), { kind: 'DOCUMENT', mime: 'application/pdf', filename: 'x.pdf' })).toBeNull();
+    expect(classifyInbound(Buffer.from('MZ\x90\x00 ejecutable de windows....'), { filename: 'programa.exe' })).toBeNull();
+    expect(classifyInbound(Buffer.alloc(17 * 1024 * 1024), {})).toBeNull();
+  });
+
+  it('nombres de archivo seguros', () => {
+    expect(safeFilename('../../etc/passwd')).toBe('passwd');
+    expect(safeFilename(String.raw`C:\Users\a\cotización <final>.pdf`)).toBe('cotización final.pdf');
+  });
+});

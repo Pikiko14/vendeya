@@ -21,7 +21,7 @@ import { PlansService } from '../plans/plans.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SearchService } from '../products/search.service';
 import { saleActive } from '../products/pricing';
-import { detectIntent, Intent, normalize } from './nlu';
+import { detectIntent, Intent, namesProduct, normalize } from './nlu';
 import { IntentClassifierService } from './intent-classifier.service';
 import { ExtractedItem, OrderExtractor } from './order-extractor';
 
@@ -80,6 +80,8 @@ export type BotContext = {
   provider: string;
   text: string;
   mediaKey?: string | null;
+  /** IMAGE | STICKER | AUDIO | VIDEO | DOCUMENT cuando el cliente envía un adjunto. */
+  mediaType?: string | null;
   contactName?: string | null;
   contactPhone?: string | null;
 };
@@ -284,6 +286,12 @@ export class AssistantService implements BotHandler {
     // "Muéstrame la foto": responde con la imagen sin perder el paso en el que va el cliente.
     if (!value && !checkout && (photoByNlp || isPhotoRequest(text))) return [...out, await this.photo(s, text)];
 
+    // Notas de voz, videos y stickers: respuesta amable (no se interpretan como texto).
+    if (!value) {
+      const media = this.mediaReply(s, ctx, text);
+      if (media) return [...out, ...media];
+    }
+
     // Estado actual con prioridad (respuestas esperadas).
     const stateful = await this.handleState(ctx, s, settings, value, text, intent);
     if (stateful) return [...out, ...stateful];
@@ -406,14 +414,53 @@ export class AssistantService implements BotHandler {
           s.state = 'IDLE';
           return [this.reply(s, 'Entendido, no te enviaremos promociones. ¡Gracias por tu compra!')];
         }
-        if (ctx.mediaKey || /^\[(imagen|documento)/i.test(text)) return [await this.receiveProof(ctx, s)];
+        if (this.isProof(ctx) || /^\[(imagen|documento)/i.test(text)) return [await this.receiveProof(ctx, s)];
         break;
       }
       default:
         break;
     }
-    if (s.state !== 'IDLE' && ctx.mediaKey) return [await this.receiveProof(ctx, s)];
+    if (s.state !== 'IDLE' && this.isProof(ctx)) return [await this.receiveProof(ctx, s)];
     return null;
+  }
+
+  /** Solo fotos y documentos sirven como comprobante de pago. */
+  private isProof(ctx: BotContext) {
+    return !!ctx.mediaKey && (!ctx.mediaType || ctx.mediaType === 'IMAGE' || ctx.mediaType === 'DOCUMENT');
+  }
+
+  /** Respuesta a notas de voz, videos y stickers (el bot no los entiende; el asesor sí los ve). */
+  private mediaReply(s: Session, ctx: BotContext, text: string): BotReplyOut[] | null {
+    const kind = ctx.mediaType ?? (/^\[(nota de voz|audio)\]$/i.test(text) ? 'AUDIO' : /^\[video\]$/i.test(text) ? 'VIDEO' : /^\[sticker\]$/i.test(text) ? 'STICKER' : null);
+    if (kind === 'STICKER') return []; // un sticker no necesita respuesta del bot
+    if (kind !== 'AUDIO' && kind !== 'VIDEO') return null;
+    const what = kind === 'AUDIO' ? '🎧 Recibí tu nota de voz' : '🎬 Recibí tu video';
+    return [
+      this.reply(s, `${what}. Por ahora no puedo escucharla ni verla: escríbeme lo que necesitas (ej. "audífonos") o te paso con un asesor.`, [
+        { value: 'human', label: 'Hablar con un asesor' },
+        { value: 'catalog', label: 'Ver catálogo' },
+      ]),
+    ];
+  }
+
+  /** Categoría que el cliente nombró ("teclados", "mouse"): se muestran sus productos. */
+  private async categoryNamed(text: string) {
+    const words = normalize(text).split(' ').filter(Boolean);
+    if (!words.length || words.length > 4 || /\d/.test(text)) return null;
+    const cats = await this.prisma.db.category.findMany({
+      where: { deletedAt: null, products: { some: { deletedAt: null, status: { not: 'HIDDEN' }, channels: { has: 'BOT' } } } },
+      select: { id: true, name: true },
+      take: 100,
+    });
+    // Solo si no pide algo más específico ("mouse gamer" busca productos; "teclados" muestra la categoría).
+    return (
+      cats.find(
+        (c) =>
+          namesProduct(text, c.name) &&
+          normalize(c.name).split(' ').every((w) => w.length < 3 || namesProduct(w, text)) &&
+          !words.some((w) => namesProduct(w, w) && !namesProduct(w, c.name)),
+      ) ?? null
+    );
   }
 
   // ───────────── Opciones de botones / listas ─────────────
@@ -499,13 +546,36 @@ export class AssistantService implements BotHandler {
       case 'NO': {
         const faq = intent === 'UNKNOWN' || intent === 'AVAILABILITY' ? await this.faq(text) : null;
         if (faq) return [this.reply(s, faq)];
+        // "teclados", "mouse": si nombra una categoría, se muestra su lista de productos.
+        const cat = intent === 'PRICE' ? null : await this.categoryNamed(text);
+        if (cat) {
+          s.misses = 0;
+          s.categoryId = cat.id;
+          s.page = 1;
+          return [await this.products(s)];
+        }
         const found = await this.extractor.extract(text);
         // Solo se toma como pedido lo que el cliente nombró; un parecido débil se ofrece como sugerencia.
         const items = found.filter((i) => i.confident);
         if (items.length) {
           s.misses = 0;
           if (intent === 'PRICE' || (intent === 'AVAILABILITY' && !items.some((i) => i.quantity))) return [await this.priceAnswer(s, items)];
+          // Búsqueda general sin cantidad ("audífonos inalámbricos") con varios resultados: se muestra la lista.
+          const one = items[0]!;
+          if (items.length === 1 && !one.quantity && !one.variantId && one.alternatives.length) {
+            const opts = [{ value: `prod:${one.productId}`, label: one.productName }, ...one.alternatives.slice(0, 9).map((a) => ({ value: `prod:${a.id}`, label: a.name }))];
+            s.state = 'BROWSE_PRODUCTS';
+            return [this.reply(s, '🔎 Encontré estos productos. Elige uno:', opts)];
+          }
           return this.startItems(ctx, s, settings, items);
+        }
+        // "La quiero comprar", "me la llevo", "agrégala": se refiere al último producto que vio (foto, lista).
+        if (s.lastProductId && (intent === 'ORDER' || intent === 'YES') && /\b(la|lo|las|los|esa|ese|esta|este|eso|esto)\b|\bcomprar(la|lo)?\b|agrega(la|lo)\b|llevo\b/.test(normalize(text))) {
+          const item = await this.extractor.resolve({ qty: null, words: text }, s.lastProductId);
+          if (item) {
+            s.misses = 0;
+            return [await this.startItem(ctx, s, settings, { ...item, quantity: item.quantity ?? null })];
+          }
         }
         if (found.length && (intent === 'ORDER' || intent === 'PRICE' || intent === 'AVAILABILITY')) {
           const guess = found[0]!;
