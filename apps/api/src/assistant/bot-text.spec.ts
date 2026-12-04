@@ -14,3 +14,26 @@ describe('textos del bot', () => {
     expect(parseQuantity('la de 20 mil')).toBeNaN();
   });
 });
+
+import { detectIntent, namesProduct } from './nlu';
+
+describe('charla y productos (prueba real del comercio)', () => {
+  it('"que tal??" y "cómo estás" son saludo, no catálogo', () => {
+    for (const t of ['que tal??', 'qué tal', 'como estas?', 'y tú cómo vas', 'todo bien?', 'bien y tu??']) expect(detectIntent(t)).toBe('GREETING');
+  });
+
+  it('una palabra parecida no es nombrar el producto ("usas" ≠ "USB")', () => {
+    const mouse = 'Mouse Alámbrico USB Óptico Genius Mouse Color Blanco Negro';
+    expect(namesProduct('usas pln??', mouse)).toBe(false);
+    expect(namesProduct('usas plan', mouse)).toBe(false);
+    expect(namesProduct('quiero un mouse', mouse)).toBe(true);
+    expect(namesProduct('mouse usb', mouse)).toBe(true);
+  });
+
+  it('tolera errores de tipeo y plurales reales', () => {
+    expect(namesProduct('camisata negra', 'Camiseta básica Negro')).toBe(true);
+    expect(namesProduct('audifonos', 'Audífonos Sony WH-1000XM5')).toBe(true);
+    expect(namesProduct('diademas', 'Diadema Gamer HyperX Cloud')).toBe(true);
+    expect(namesProduct('teclad', 'Teclado Mecánico Redragon')).toBe(true);
+  });
+});

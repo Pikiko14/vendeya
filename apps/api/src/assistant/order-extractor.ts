@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SearchService } from '../products/search.service';
-import { ItemChunk, matchAttributes, normalize, splitItems, stem, stripAttributeWords } from './nlu';
+import { ItemChunk, matchAttributes, namesProduct, normalize, splitItems, stem, stripAttributeWords } from './nlu';
 
 export type ExtractedItem = {
   chunk: ItemChunk;
@@ -16,6 +16,8 @@ export type ExtractedItem = {
   saleUnit: { id: string; name: string; factor: number } | null;
   quantity: number | null;
   alternatives: Array<{ id: string; name: string }>;
+  /** El cliente nombró el producto (no es una coincidencia débil por parecido de letras). */
+  confident: boolean;
 };
 
 const UNIT_WORDS = ['paca', 'caja', 'six', 'pack', 'fardo', 'bulto', 'docena', 'jarra', 'personal', 'canasta', 'bolsa', 'display'];
@@ -50,6 +52,9 @@ export class OrderExtractor {
       select: {
         id: true,
         name: true,
+        brand: true,
+        tags: true,
+        category: { select: { name: true } },
         attributes: true,
         saleUnits: { where: { deletedAt: null }, select: { id: true, name: true, factor: true } },
         variants: { where: { deletedAt: null, active: true }, select: { id: true, title: true, attributes: true } },
@@ -94,6 +99,7 @@ export class OrderExtractor {
       saleUnit,
       quantity: chunk.qty,
       alternatives,
+      confident: !chunk.words || namesProduct(chunk.words, [p.name, p.brand ?? '', ...(p.tags ?? []), p.category?.name ?? '', ...attributes.flatMap((a) => a.values)].join(' ')),
     };
   }
 }

@@ -178,7 +178,11 @@ const P = {
   checkout: [/\b(finalizar|terminar (el )?pedido|confirmar (el )?pedido|eso es todo|seria todo|seria todo|listo eso|nada mas|ya (es )?todo|pagar ya|cerrar (el )?pedido)\b/],
   cancel: [/\b(cancelar|cancela|ya no (lo )?quiero|olvidalo|borra(r)? (el )?carrito|vaciar)\b/],
   thanks: [/^(gracias|muchas gracias|mil gracias|listo gracias|ok gracias|dale gracias|bueno gracias|perfecto gracias)( .*)?$/],
-  greeting: [/^(hola|buenas|buenos dias|buenas tardes|buenas noches|buen dia|hey|saludos|que mas|q mas|quiubo|epa|alo)( .{0,25})?$/],
+  greeting: [
+    /^(hola|buenas|buenos dias|buenas tardes|buenas noches|buen dia|hey|saludos|que mas|q mas|quiubo|epa|alo)( .{0,25})?$/,
+    // Charla corta: "que tal", "como estas", "todo bien?" (no es una búsqueda de productos).
+    /^(y )?(tu |usted |ustedes )?(que tal|como esta(s|n)?|como (vas|va|te va|les va|anda(s|n)?)|todo bien|que cuenta(s|n)?|que hubo|que hay de nuevo|bien y (tu|usted|ustedes))( .{0,15})?$/,
+  ],
   menu: [/^(menu|inicio|empezar|comenzar|opciones|volver|0)$/],
   yes: [/^(si|sii|claro|dale|de una|ok|okay|listo|confirmo|confirmar|correcto|perfecto|va|hagale|bueno|asi es|exacto|sip)( .{0,15})?$/],
   no: [/^(no|nop|nel|para nada|todavia no|aun no|mejor no)( .{0,15})?$/],
@@ -288,4 +292,32 @@ export function stripAttributeWords(words: string, attributes: Array<{ name: str
     .split(' ')
     .filter((w) => !values.has(stem(w)) && !['talla', 'color', 'tamano', 'sabor'].includes(w))
     .join(' ');
+}
+
+function lev(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)] as number[]);
+  for (let j = 1; j <= b.length; j++) d[0]![j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length]![b.length]!;
+}
+
+/**
+ * ¿El texto del cliente nombra de verdad este producto? Al menos una palabra (3+ letras, que no sea de
+ * relleno) debe coincidir con una palabra del producto: igual, misma raíz (negra/negro), prefijo de 4+
+ * letras (camis → camiseta) o un error de tipeo pequeño (camisata → camiseta). Evita que palabras sueltas
+ * como "usas" se confundan con "USB".
+ */
+export function namesProduct(text: string, productText: string): boolean {
+  const q = normalize(text).split(' ').filter((w) => w.length >= 3 && !FILLER.has(w) && !/^\d+$/.test(w));
+  const p = normalize(productText).split(' ').filter((w) => w.length >= 3);
+  return q.some((a) =>
+    p.some((b) => {
+      if (a === b || stem(a) === stem(b)) return true;
+      if (a.length >= 4 && b.length >= 4 && (b.startsWith(a) || a.startsWith(b))) return true;
+      if (a.length >= 5 && b.length >= 5) return lev(a, b) <= (Math.min(a.length, b.length) >= 8 ? 2 : 1);
+      return false;
+    }),
+  );
 }

@@ -457,9 +457,14 @@ export class AssistantService implements BotHandler {
 
   private async handleIntent(ctx: BotContext, s: Session, settings: BotSettings, intent: Intent, text: string): Promise<BotReplyOut[]> {
     switch (intent) {
-      case 'GREETING':
+      case 'GREETING': {
         s.misses = 0;
+        // "¿Qué tal?", "¿cómo estás?": se responde como persona, sin repetir el saludo completo.
+        if (/\b(que tal|como esta|como vas|como va|te va|todo bien|que cuenta|que hubo|bien y)\b/.test(normalize(text))) {
+          return [this.reply(s, this.formal(settings) ? 'Muy bien, gracias por preguntar. ¿En qué le puedo ayudar hoy?' : '¡Muy bien, gracias por preguntar! 😊 ¿En qué te ayudo hoy?', this.menuOptions(s))];
+        }
         return [await this.menu(ctx, s, settings, true)];
+      }
       case 'MENU':
         return [await this.menu(ctx, s, settings)];
       case 'THANKS':
@@ -494,11 +499,23 @@ export class AssistantService implements BotHandler {
       case 'NO': {
         const faq = intent === 'UNKNOWN' || intent === 'AVAILABILITY' ? await this.faq(text) : null;
         if (faq) return [this.reply(s, faq)];
-        const items = await this.extractor.extract(text);
+        const found = await this.extractor.extract(text);
+        // Solo se toma como pedido lo que el cliente nombró; un parecido débil se ofrece como sugerencia.
+        const items = found.filter((i) => i.confident);
         if (items.length) {
           s.misses = 0;
           if (intent === 'PRICE' || (intent === 'AVAILABILITY' && !items.some((i) => i.quantity))) return [await this.priceAnswer(s, items)];
           return this.startItems(ctx, s, settings, items);
+        }
+        if (found.length && (intent === 'ORDER' || intent === 'PRICE' || intent === 'AVAILABILITY')) {
+          const guess = found[0]!;
+          return [
+            this.reply(s, `No estoy seguro de qué producto buscas 🤔. ¿Te refieres a ${guess.productName}?`, [
+              { value: `prod:${guess.productId}`, label: 'Sí, ese' },
+              { value: 'catalog', label: 'Ver catálogo' },
+              { value: 'human', label: 'Hablar con un asesor' },
+            ]),
+          ];
         }
         return this.notUnderstood(ctx, s, settings, text);
       }
@@ -525,7 +542,7 @@ export class AssistantService implements BotHandler {
       return [{ text: 'Creo que no te estoy entendiendo bien 🙈. Te paso con un asesor para ayudarte mejor.', handoff: true }];
     }
     return [
-      this.reply(s, `No encontré "${text.slice(0, 40)}" 🤔. Puedes escribirlo de otra forma o elegir del menú:`, [
+      this.reply(s, ['ORDER', 'PRICE', 'AVAILABILITY'].includes(detectIntent(text)) ? `No encontré "${text.slice(0, 40)}" en el catálogo 🤔. Puedes escribirlo de otra forma o elegir una opción:` : 'No te entendí bien 🤔. Escríbeme el producto que buscas (ej. "audífonos") o elige una opción:', [
         { value: 'catalog', label: 'Ver catálogo' },
         { value: 'search', label: 'Buscar producto' },
         { value: 'human', label: 'Hablar con un asesor' },

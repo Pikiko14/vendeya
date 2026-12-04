@@ -7,6 +7,7 @@ export const INTENT_CORPUS: Record<string, string[]> = {
   GREETING: [
     'hola', 'buenas', 'buenos días', 'buenas tardes', 'buenas noches', 'hola buen día', 'qué más pues', 'quiubo',
     'hola cómo están', 'holi', 'saludos', 'hola vecino', 'buenas buenas', 'hola, buenas tardes', 'epa', 'aló',
+    'qué tal', 'cómo estás', 'cómo vas', 'todo bien', 'bien y tú', 'qué cuentas', 'qué hubo', 'cómo les va',
   ],
   CATALOG: [
     'qué venden', 'qué tienen', 'muéstrame el catálogo', 'quiero ver los productos', 'qué productos manejan',
