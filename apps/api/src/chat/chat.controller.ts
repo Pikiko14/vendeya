@@ -12,6 +12,7 @@ import { PageQueryDto } from '../common/pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { PublicCatalogService } from '../store/public-catalog.service';
 import { ChatService } from './chat.service';
+import { ChatOrderDraftService } from '../assistant/chat-order-draft.service';
 
 const AGENTS = ['OWNER', 'ADMIN', 'CHAT_AGENT', 'SELLER'] as const;
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -71,7 +72,10 @@ class TagDto {
 @ApiTags('chat')
 @Controller('chat')
 export class ChatController {
-  constructor(private readonly chat: ChatService) {}
+  constructor(
+    private readonly chat: ChatService,
+    private readonly orderDraftSvc: ChatOrderDraftService,
+  ) {}
 
   @Roles(...AGENTS, 'READONLY')
   @Get('conversations')
@@ -106,6 +110,18 @@ export class ChatController {
   sendMedia(@Param('id', ParseUUIDPipe) id: string, @UploadedFile() file?: Express.Multer.File, @Body('caption') caption?: string) {
     if (!file?.buffer?.length) throw new BadRequestException('Adjunta una foto o un audio');
     return this.chat.sendAgentMedia(id, file.buffer, typeof caption === 'string' ? caption : undefined);
+  }
+
+  /**
+   * Arma un borrador de pedido leyendo la conversación: "auto" (carrito del bot o productos que el
+   * cliente nombró; todos los planes) o "ai" (la IA lee el chat; plan Distribuidor). No crea el pedido.
+   */
+  @Roles(...AGENTS)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Post('conversations/:id/order-draft')
+  async orderDraft(@Param('id', ParseUUIDPipe) id: string, @Body('mode') mode?: string) {
+    const conv = await this.chat.getVisible(id);
+    return this.orderDraftSvc.build(conv, mode === 'ai' ? 'ai' : 'auto');
   }
 
   /** Reenvía un mensaje que quedó con error. */

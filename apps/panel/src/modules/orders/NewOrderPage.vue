@@ -22,6 +22,7 @@ import { productsApi, type SaleUnit } from '@/modules/products/api';
 import { merchantApi, zonesApi } from '@/modules/settings/api';
 import { useLocationsStore } from '@/stores/locations';
 import { useDraftsStore } from '@/stores/drafts';
+import { chatApi } from '@/modules/chat/api';
 import { toast } from '@/stores/toast';
 import { CHANNEL_LABELS, ordersApi, type Quote } from './api';
 
@@ -81,6 +82,7 @@ onMounted(async () => {
   if (m.status === 'fulfilled') methods.value = m.value.paymentMethods.filter((x) => x.enabled);
   paymentMethod.value = methods.value.find((x) => x.code === 'CASH_ON_DELIVERY')?.code ?? methods.value[0]?.code ?? '';
   await applyOrderDraft();
+  if (await applyChatDraft()) return;
   if (typeof route.query.customerId === 'string') {
     try {
       const c = await customersApi.get(route.query.customerId);
@@ -118,6 +120,58 @@ async function applyOrderDraft() {
   }
   if (d.items.some((i) => i.note)) notes.value = d.items.filter((i) => i.note).map((i) => i.note).join(' · ').slice(0, 300);
 }
+
+/** Pedido armado desde el chat: carrito del bot / productos que nombró el cliente (auto) o IA. */
+const chatDraft = ref<{ mode: 'auto' | 'ai'; source: string; count: number; warnings: string[] } | null>(null);
+const chatDraftLoading = ref(false);
+async function applyChatDraft(): Promise<boolean> {
+  const mode = route.query.draft === 'ai' ? 'ai' : route.query.draft === 'auto' ? 'auto' : null;
+  if (!mode || !conversationId) return false;
+  chatDraftLoading.value = true;
+  try {
+    const d = await chatApi.orderDraft(conversationId, mode);
+    for (const it of d.items) {
+      const p = await productsApi.get(it.productId).catch(() => null);
+      const v = p?.variants.find((x) => x.id === it.variantId);
+      if (!p || !v) continue;
+      unitCache.set(p.id, p.saleUnits);
+      lines.value.push({
+        key: `${v.id}-${Date.now()}-${Math.random()}`,
+        variantId: v.id,
+        productId: p.id,
+        label: it.label,
+        sku: v.sku,
+        quantity: it.quantity,
+        saleUnitId: it.saleUnitId ?? p.saleUnits.find((u) => u.isDefault)?.id ?? '',
+        units: p.saleUnits,
+      });
+    }
+    if (d.customer.customerId) customer.value = { id: d.customer.customerId, name: d.customer.name, phone: d.customer.phone };
+    else if (d.customer.name || d.customer.phone) {
+      customer.value = { name: d.customer.name, phone: d.customer.phone };
+      newCustomer.value = true;
+    }
+    if (d.delivery.type) delivery.type = d.delivery.type;
+    if (d.delivery.address) delivery.address = d.delivery.address;
+    if (d.delivery.neighborhood) delivery.neighborhood = d.delivery.neighborhood;
+    if (d.paymentMethod && methods.value.some((m) => m.code === d.paymentMethod)) paymentMethod.value = d.paymentMethod as PaymentMethodCode;
+    if (d.notes) notes.value = d.notes;
+    chatDraft.value = { mode: d.mode, source: d.source, count: lines.value.length, warnings: d.warnings };
+    return true;
+  } catch (e) {
+    notifyError(e, mode === 'ai' ? 'No se pudo armar el pedido con IA' : 'No se pudo armar el pedido desde el chat');
+    return false;
+  } finally {
+    chatDraftLoading.value = false;
+  }
+}
+const CHAT_SOURCE: Record<string, string> = {
+  BOT_CART: 'con el carrito que el cliente armó con el bot',
+  MESSAGES: 'con los productos que el cliente nombró en el chat',
+  LAST_PRODUCT: 'con el último producto que el cliente vio y confirmó',
+  AI: 'con IA leyendo la conversación',
+  NONE: '',
+};
 
 const unitCache = new Map<string, SaleUnit[]>();
 async function add(v: PickedVariant) {
@@ -209,6 +263,13 @@ const lineQuote = (l: Line) => quote.value?.lines.find((q) => q.variantId === l.
 <template>
   <div class="page-container max-w-6xl">
     <PageHeader title="Nuevo pedido" description="Venta de mostrador, por chat, WhatsApp o preventa. Los precios y totales siempre los calcula el servidor." :back="{ name: 'orders' }" back-label="Pedidos" />
+    <Alert v-if="chatDraftLoading" variant="info" class="mb-4">{{ route.query.draft === 'ai' ? 'La IA está leyendo la conversación…' : 'Armando el pedido con la conversación…' }}</Alert>
+    <Alert v-else-if="chatDraft" :variant="chatDraft.count ? 'success' : 'warning'" class="mb-4" :title="chatDraft.count ? `Pedido armado ${CHAT_SOURCE[chatDraft.source] ?? ''}` : 'No encontré productos en el chat'">
+      <template v-if="chatDraft.count">Revisa productos, cantidades, cliente y entrega antes de crearlo.</template>
+      <ul v-if="chatDraft.warnings.length" class="mt-1 list-disc pl-5">
+        <li v-for="w in chatDraft.warnings" :key="w">{{ w }}</li>
+      </ul>
+    </Alert>
     <div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
       <div class="min-w-0 space-y-6">
         <Alert v-if="aiDraft" variant="warning" title="Borrador generado por IA">Revisa productos, variantes y cantidades antes de crear el pedido.</Alert>

@@ -26,6 +26,7 @@ import {
   Search,
   Send,
   ShoppingBag,
+  Sparkles,
   Square,
   StickyNote,
   User,
@@ -59,6 +60,7 @@ import { templateVarCount, whatsappApi, type Channel, type WaTemplate } from '@/
 import { useAuthStore } from '@/stores/auth';
 import { useRealtime, useRealtimeStore } from '@/stores/realtime';
 import { toast } from '@/stores/toast';
+import { useUiStore } from '@/stores/ui';
 import { chatApi, playPing, SLA_STYLES, STATUS_LABELS, type ChatMessage, type Conversation, type ConversationStatus, type QuickReply, type Tag } from './api';
 
 const route = useRoute();
@@ -67,6 +69,7 @@ const auth = useAuthStore();
 const activeId = computed(() => (route.params.id as string | undefined) ?? null);
 const canAct = computed(() => auth.hasRole('OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT'));
 const realtime = useRealtimeStore();
+const ui = useUiStore();
 
 // ── Lista ──
 const list = usePaged(chatApi.list, { status: 'OPEN', assigned: '', mode: '', channelId: '', tag: '', unread: '' }, { pageSize: 30, errorTitle: 'No pudimos cargar las conversaciones' });
@@ -429,13 +432,16 @@ async function openAttachment(m: ChatMessage) {
   }
 }
 
-function createOrder() {
+/** Abre el pedido nuevo armado desde el chat: "auto" (bot y mensajes, gratis) o "ai" (IA, Distribuidor). */
+function createOrder(draft: 'auto' | 'ai' = 'auto') {
   const c = conv.value!;
+  if (draft === 'ai' && !auth.can('ai')) return ui.showUpgrade({ feature: 'ai' });
   void router.push({
     name: 'order-new',
     query: {
       channel: 'CHAT',
       conversationId: c.id,
+      draft,
       ...(c.customerId ? { customerId: c.customerId } : { name: c.contactName ?? '', phone: c.contactPhone ?? '' }),
     },
   });
@@ -676,7 +682,8 @@ const bubbleClass = (m: ChatMessage) =>
           <p class="mt-2 font-semibold text-fg">{{ conv.contactName ?? 'Visitante' }}</p>
           <p v-if="conv.contactPhone" class="flex items-center justify-center gap-1 text-sm text-fg-muted"><Phone class="h-3.5 w-3.5" aria-hidden="true" />{{ conv.contactPhone }}</p>
         </div>
-        <Button v-if="canAct" block @click="createOrder"><ShoppingBag class="h-4 w-4" /> Crear pedido desde el chat</Button>
+        <Button v-if="canAct" block title="Arma el pedido con el carrito del bot o los productos que el cliente nombró" @click="createOrder('auto')"><ShoppingBag class="h-4 w-4" /> Crear pedido desde el chat</Button>
+        <Button v-if="canAct" block variant="outline" class="mt-2" :title="auth.can('ai') ? 'La IA lee la conversación y arma el pedido' : 'Disponible en el plan Distribuidor'" @click="createOrder('ai')"><Sparkles class="h-4 w-4 text-amber-500" /> Armar pedido con IA</Button>
         <div v-if="canAct" class="space-y-2">
           <p class="text-xs font-medium uppercase tracking-wide text-fg-muted">Asignación</p>
           <Select v-if="members.length" :model-value="conv.assignedToId ?? ''" :options="assignOptions" aria-label="Asignar a" @update:model-value="assignTo(($event as string) || null)" />
@@ -719,7 +726,8 @@ const bubbleClass = (m: ChatMessage) =>
     <Sheet v-model:open="infoOpen" :title="conv?.contactName ?? 'Contacto'">
       <div v-if="conv" class="space-y-4 text-sm">
         <p v-if="conv.contactPhone" class="flex items-center gap-2"><Phone class="h-4 w-4 text-fg-muted" aria-hidden="true" />{{ conv.contactPhone }}</p>
-        <Button v-if="canAct" block @click="(infoOpen = false), createOrder()"><ShoppingBag class="h-4 w-4" /> Crear pedido desde el chat</Button>
+        <Button v-if="canAct" block @click="(infoOpen = false), createOrder('auto')"><ShoppingBag class="h-4 w-4" /> Crear pedido desde el chat</Button>
+        <Button v-if="canAct" block variant="outline" class="mt-2" @click="(infoOpen = false), createOrder('ai')"><Sparkles class="h-4 w-4 text-amber-500" /> Armar pedido con IA</Button>
         <Button v-if="canAct && conv.assignedToId !== auth.user?.id" variant="outline" block @click="assignTo(auth.user!.id)"><UserCheck class="h-4 w-4" /> Tomar conversación</Button>
         <div>
           <p class="mb-1 text-xs font-medium uppercase tracking-wide text-fg-muted">Etiquetas</p>

@@ -74,6 +74,18 @@ export const chatApi = {
   send: (id: string, text: string, replyToId?: string) => http.post<ChatMessage>(`/chat/conversations/${id}/messages`, { text, replyToId }, { silent: true }),
   /** Foto o audio del asesor (solo WhatsApp). */
   sendMedia: (id: string, file: File, caption?: string) => uploadFile<ChatMessage>(`/chat/conversations/${id}/media`, file, 'file', caption ? { caption } : undefined),
+  /** Borrador de pedido leyendo la conversación: "auto" (bot y mensajes) o "ai" (IA, plan Distribuidor). */
+  orderDraft: (id: string, mode: 'auto' | 'ai') =>
+    http.post<{
+      mode: 'auto' | 'ai';
+      source: 'BOT_CART' | 'MESSAGES' | 'LAST_PRODUCT' | 'AI' | 'NONE';
+      items: Array<{ productId: string; variantId: string; saleUnitId: string | null; quantity: number; label: string }>;
+      customer: { customerId: string | null; name: string; phone: string };
+      delivery: { type: 'DELIVERY' | 'PICKUP' | null; address: string | null; neighborhood: string | null };
+      paymentMethod: string | null;
+      notes: string | null;
+      warnings: string[];
+    }>(`/chat/conversations/${id}/order-draft`, { mode }),
   /** Reenvía un mensaje que quedó con error. */
   retry: (id: string, messageId: string) => http.post<ChatMessage>(`/chat/conversations/${id}/messages/${messageId}/retry`),
   template: (id: string, templateId: string, variables: string[]) => http.post(`/chat/conversations/${id}/template`, { templateId, variables }),
