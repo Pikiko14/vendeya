@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { ROLES, type Role } from '@vendeya/shared';
+import { ROLE_LABELS, ROLES, type Role } from '@vendeya/shared';
 import * as argon2 from 'argon2';
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
@@ -102,13 +102,19 @@ export class UsersService {
       } as never,
     });
     const merchant = await this.prisma.db.merchant.findFirstOrThrow({ select: { name: true } });
-    await this.mail.send(
-      dto.email,
-      `Te invitaron a ${merchant.name} en VendeYa`,
-      `Únete al equipo de ${merchant.name}. La invitación vence en 7 días.`,
-      `${env().PANEL_URL}/invitacion?token=${token}`,
-      'Aceptar invitación',
-    );
+    await this.mail.send(dto.email, `Te invitaron a ${merchant.name} en VendeYa`, {
+      title: `Te invitaron a ${merchant.name}`,
+      preheader: `Únete al equipo de ${merchant.name} en VendeYa.`,
+      greeting: 'Hola,',
+      paragraphs: [`${merchant.name} te invitó a su equipo en VendeYa, donde manejan pedidos, inventario y ventas por WhatsApp. Acepta la invitación y crea tu contraseña para empezar.`],
+      details: [
+        { label: 'Negocio', value: merchant.name },
+        { label: 'Tu rol', value: ROLE_LABELS[dto.role as Role] ?? String(dto.role) },
+        { label: 'Vence', value: 'En 7 días' },
+      ],
+      action: { url: `${env().PANEL_URL}/invitacion?token=${token}`, label: 'Aceptar invitación' },
+      note: 'Si no esperabas esta invitación, ignora este correo.',
+    });
     await this.audit.log('user.invite', 'Invitation', inv.id, null, { email: dto.email, role: dto.role, locationIds });
     return { id: inv.id, email: inv.email, role: inv.role, expiresAt: inv.expiresAt, merchantId };
   }

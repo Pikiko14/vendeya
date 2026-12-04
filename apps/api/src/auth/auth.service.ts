@@ -403,13 +403,13 @@ export class AuthService {
     await this.prisma.system.emailToken.create({
       data: { userId, type: 'VERIFY', tokenHash: this.crypto.sha256(token), expiresAt: new Date(Date.now() + 48 * 3600_000) },
     });
-    await this.mail.send(
-      email,
-      'Verifica tu correo en VendeYa',
-      'Confirma tu correo para activar todas las funciones de tu tienda.',
-      `${env().PANEL_URL}/verificar-correo?token=${token}`,
-      'Verificar correo',
-    );
+    await this.mail.send(email, 'Verifica tu correo en VendeYa', {
+      title: '¡Bienvenido a VendeYa! Confirma tu correo',
+      preheader: 'Un clic y tu tienda queda lista para vender.',
+      paragraphs: ['Gracias por crear tu cuenta. Confirma tu correo para activar todas las funciones de tu tienda: pedidos, WhatsApp, facturación y más.'],
+      action: { url: `${env().PANEL_URL}/verificar-correo?token=${token}`, label: 'Confirmar mi correo' },
+      note: 'El enlace vence en 48 horas. Si no creaste una cuenta en VendeYa, ignora este correo.',
+    });
   }
 
   async resendVerification(userId: string) {
@@ -436,13 +436,15 @@ export class AuthService {
     await this.prisma.system.emailToken.create({
       data: { userId: user.id, type: 'RESET', tokenHash: this.crypto.sha256(token), expiresAt: new Date(Date.now() + 30 * 60_000) },
     });
-    await this.mail.send(
-      user.email,
-      'Recupera tu contraseña de VendeYa',
-      'Recibimos una solicitud para cambiar tu contraseña. El enlace vence en 30 minutos y solo sirve una vez.',
-      `${env().PANEL_URL}/restablecer?token=${token}`,
-      'Cambiar contraseña',
-    );
+    await this.mail.send(user.email, 'Recupera tu contraseña de VendeYa', {
+      title: 'Cambia tu contraseña',
+      preheader: 'El enlace vence en 30 minutos.',
+      greeting: user.name ? `Hola ${user.name.split(' ')[0]},` : 'Hola,',
+      paragraphs: ['Recibimos una solicitud para cambiar la contraseña de tu cuenta de VendeYa. Toca el botón para crear una nueva.'],
+      callout: { tone: 'warning', text: 'Por seguridad, el enlace vence en 30 minutos y solo sirve una vez.' },
+      action: { url: `${env().PANEL_URL}/restablecer?token=${token}`, label: 'Crear nueva contraseña' },
+      note: 'Si no pediste este cambio, ignora este correo: tu contraseña sigue igual y nadie puede entrar sin ella.',
+    });
   }
 
   async resetPassword(token: string, password: string) {

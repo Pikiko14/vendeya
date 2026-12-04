@@ -342,7 +342,20 @@ export class TaxCalendarService implements OnModuleInit {
         });
         if (!created.count) continue;
         const to = await this.recipients(merchantId, profile.notifyEmails);
-        for (const email of to) await this.mail.send(email, `Impuestos: ${what} ${o.dueText}`, `${message}\n${TAX_DISCLAIMER_SHORT}`, `${env().PANEL_URL}/impuestos`, 'Ver mis impuestos');
+        const content = {
+          title: o.status === 'FILED' ? `Falta pagar ${what}` : `Se acerca: ${what}`,
+          preheader: `${what} ${o.dueText}.`,
+          paragraphs: [
+            o.status === 'FILED'
+              ? 'Ya presentaste la declaración, pero el pago sigue pendiente. Págalo a tiempo para evitar intereses y sanciones.'
+              : 'Te recordamos esta obligación para que la presentes y pagues a tiempo y evites intereses y sanciones.',
+          ],
+          callout: { tone: 'warning' as const, text: `Vence ${o.dueText} (${o.dueDate}).` },
+          details: [{ label: 'Obligación', value: what }, { label: 'Fecha límite', value: o.dueDate }, ...(estimated ? [{ label: 'Valor estimado', value: formatCOP(estimated) }] : [])],
+          action: { url: `${env().PANEL_URL}/impuestos`, label: 'Ver mis impuestos' },
+          note: TAX_DISCLAIMER_SHORT,
+        };
+        for (const email of to) await this.mail.send(email, `Impuestos: ${what} ${o.dueText}`, content);
         await this.prisma.db.taxDeadlineAlert.updateMany({ where: { obligation: o.obligation, period: o.period, jurisdiction, threshold }, data: { emailedTo: to } });
         sent++;
       }

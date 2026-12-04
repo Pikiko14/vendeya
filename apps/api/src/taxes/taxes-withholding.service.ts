@@ -306,7 +306,19 @@ export class TaxWithholdingService {
     await this.mail.sendWithAttachments(
       to,
       `Certificado de ${kindLabel} ${c.periodLabel} — ${c.agent.name}`,
-      `Hola ${c.withheld.name}:\nTe enviamos el certificado de ${kindLabel} de ${c.periodLabel} por ${formatCOP(c.total)}.\n${c.agent.name} · NIT ${c.agent.nit ?? ''}${c.agent.dv !== null ? `-${c.agent.dv}` : ''}`,
+      {
+        title: `Certificado de ${kindLabel}`,
+        preheader: `${c.periodLabel} · ${formatCOP(c.total)}`,
+        greeting: `Hola ${c.withheld.name},`,
+        paragraphs: [`Te enviamos el certificado de ${kindLabel} de ${c.periodLabel}. Lo encuentras adjunto en PDF; consérvalo para tu declaración.`],
+        details: [
+          { label: 'Periodo', value: c.periodLabel },
+          { label: 'Valor retenido', value: formatCOP(c.total) },
+          { label: 'Agente retenedor', value: c.agent.name },
+          { label: 'NIT', value: `${c.agent.nit ?? ''}${c.agent.dv !== null ? `-${c.agent.dv}` : ''}` },
+        ],
+        sender: c.agent.name,
+      },
       [{ filename: `${file.name}.pdf`, content: file.buffer, contentType: 'application/pdf' }],
     );
     if (!opts.dedupeKey) await this.prisma.db.taxCertificateLog.create({ data: { thirdPartyId: c.withheld.id, kind: c.kind, period: c.period, action: 'EMAIL', sentTo: to, total: c.total, userId: ctx().userId ?? null } as never });

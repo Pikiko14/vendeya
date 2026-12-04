@@ -205,14 +205,22 @@ ${d.notes ? `<p><b>Observaciones:</b> ${esc(d.notes)}</p>` : ''}
         if (!pdf) throw new ConflictException('No se encontró el PDF del documento');
         const attachments = [{ filename: `${d.fullNumber}.pdf`, content: pdf, contentType: 'application/pdf' }];
         if (xml) attachments.push({ filename: `${d.fullNumber}.xml`, content: xml, contentType: 'application/xml' });
-        const text = [
-          `Hola ${customer.name},`,
-          `${seller.tradeName ?? seller.name} te envía la ${type.toLowerCase()} No. ${d.fullNumber} por ${cop(d.payable)}.`,
-          `${d.type === 'INVOICE' ? 'CUFE' : 'CUDE'}: ${d.cufe ?? ''}`,
-          'Adjuntamos la representación gráfica (PDF) y el archivo XML. Consérvalos para tu contabilidad.',
-        ].join('\n');
+        const sellerName = seller.tradeName ?? seller.name;
+        const content = {
+          title: `${type} ${d.fullNumber}`,
+          preheader: `${sellerName} te envía la ${type.toLowerCase()} por ${cop(d.payable)}.`,
+          greeting: `Hola ${customer.name},`,
+          paragraphs: [`${sellerName} te envía tu ${type.toLowerCase()}. ¡Gracias por tu compra!`],
+          details: [
+            { label: 'Documento', value: `${type} ${d.fullNumber}` },
+            { label: 'Valor total', value: cop(d.payable) },
+            { label: d.type === 'INVOICE' ? 'CUFE' : 'CUDE', value: d.cufe ?? '' },
+          ],
+          note: 'Adjuntamos la representación gráfica (PDF) y el archivo XML. Consérvalos para tu contabilidad.',
+          sender: sellerName,
+        };
         try {
-          await this.mail.sendWithAttachments(to, `${type} ${d.fullNumber} de ${seller.tradeName ?? seller.name}`, text, attachments);
+          await this.mail.sendWithAttachments(to, `${type} ${d.fullNumber} de ${sellerName}`, content, attachments);
           result.email = { sent: true, to };
         } catch (e) {
           this.logger.warn(`Correo de ${d.fullNumber} falló: ${(e as Error).message}`);
