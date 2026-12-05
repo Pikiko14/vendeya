@@ -116,7 +116,7 @@ export interface CreateOrderInput {
 export const ordersApi = {
   list: (params: Record<string, unknown>) => http.get<Paged<OrderListItem>>('/orders', { params }),
   get: (id: string) => http.get<Order>(`/orders/${id}`),
-  quote: (body: { items: OrderItemInput[]; delivery?: DeliveryInput }) => http.post<Quote>('/orders/quote', body, { silent: true }),
+  quote: (body: { items: OrderItemInput[]; delivery?: DeliveryInput; customerId?: string }) => http.post<Quote>('/orders/quote', body, { silent: true }),
   create: (body: CreateOrderInput, key: string) => http.post<Order>('/orders', body, { headers: { 'Idempotency-Key': key } }),
   transition: (id: string, status: OrderStatus, note?: string) => http.post<Order>(`/orders/${id}/status`, { status, note }),
   repeat: (id: string) => http.post<Order>(`/orders/${id}/repeat`),

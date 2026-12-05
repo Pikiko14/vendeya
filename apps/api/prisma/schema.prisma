@@ -104,6 +104,8 @@ model Merchant {
 model MerchantCounter {
   merchantId String @id @db.Uuid
   orderSeq   Int    @default(0)
+  /// Consecutivo de cotizaciones (independiente del de pedidos).
+  quoteSeq   Int    @default(0)
 }
 
 model Location {
@@ -737,6 +739,69 @@ model Order {
   @@index([merchantId, status, createdAt])
   @@index([merchantId, customerId])
   @@index([merchantId, createdAt])
+}
+
+/// Cotización a un cliente: precios e IVA calculados por el servidor; se puede convertir en pedido una sola vez.
+model SalesQuote {
+  id               String           @id @default(uuid()) @db.Uuid
+  merchantId       String           @db.Uuid
+  number           Int
+  /// DRAFT | SENT | ACCEPTED | REJECTED | EXPIRED | CONVERTED | VOIDED
+  status           String           @default("DRAFT")
+  customerId       String           @db.Uuid
+  priceListId      String?          @db.Uuid
+  locationId       String?          @db.Uuid
+  sellerId         String?          @db.Uuid
+  conversationId   String?          @db.Uuid
+  deliveryType     String           @default("PICKUP")
+  zoneId           String?          @db.Uuid
+  address          String?
+  neighborhood     String?
+  subtotal         Int              @default(0)
+  taxTotal         Int              @default(0)
+  deliveryCost     Int              @default(0)
+  total            Int              @default(0)
+  validUntil       DateTime
+  notes            String?
+  terms            String?
+  /// Pedido creado al convertir (una sola vez).
+  orderId          String?          @db.Uuid
+  duplicatedFromId String?          @db.Uuid
+  sentAt           DateTime?
+  sentVia          String?
+  acceptedAt       DateTime?
+  rejectedAt       DateTime?
+  convertedAt      DateTime?
+  voidedAt         DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  items            SalesQuoteItem[]
+
+  @@unique([merchantId, number])
+  @@unique([merchantId, orderId])
+  @@index([merchantId, status, createdAt])
+  @@index([merchantId, customerId])
+  @@index([merchantId, validUntil])
+}
+
+model SalesQuoteItem {
+  id           String     @id @default(uuid()) @db.Uuid
+  merchantId   String     @db.Uuid
+  quoteId      String     @db.Uuid
+  position     Int        @default(0)
+  variantId    String     @db.Uuid
+  productName  String
+  variantTitle String
+  saleUnitId   String?    @db.Uuid
+  saleUnitName String     @default("Unidad")
+  factor       Int        @default(1)
+  quantity     Int
+  unitPrice    Int
+  taxRate      Int        @default(0)
+  total        Int
+  quote        SalesQuote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, quoteId])
 }
 
 model OrderItem {

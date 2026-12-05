@@ -214,6 +214,36 @@ export class ChatService {
     return this.send(conv, channel, { kind: 'image', image, mime: 'image/jpeg', caption, mediaKey }, 'BOT');
   }
 
+  /** Texto guardado en el historial para un documento: "📄 archivo.pdf" y, debajo, el pie. */
+  static documentContent(filename: string, caption?: string) {
+    return `📄 ${filename}${caption ? `\n${caption}` : ''}`.slice(0, 4096);
+  }
+
+  static parseDocumentContent(content: string): { filename: string; caption?: string } {
+    const [first, ...rest] = content.split('\n');
+    const filename = first.replace(/^📄\s*/u, '').trim() || 'documento.pdf';
+    const caption = rest.join('\n').trim();
+    return { filename, caption: caption || undefined };
+  }
+
+  /**
+   * Documento PDF que genera VendeYa (cotización, recibo) y un asesor envía al cliente por WhatsApp.
+   * Queda en el historial como DOCUMENT con su archivo privado. Respeta la ventana de 24 h de Cloud API
+   * y la regla del QR (solo a quien escribió primero): los errores se devuelven tal cual (WINDOW_CLOSED).
+   */
+  async sendDocument(conversationId: string, pdf: Buffer, filename: string, caption?: string) {
+    const conv = await this.getVisible(conversationId);
+    const channel = await this.channelFor(conv);
+    if (channel.type !== 'WHATSAPP') throw new BadRequestException('Los documentos se envían solo por WhatsApp.');
+    if (pdf.subarray(0, 5).toString('latin1') !== '%PDF-') throw new BadRequestException('El archivo no es un PDF válido');
+    if (pdf.length > 10 * 1024 * 1024) throw new BadRequestException('El PDF es muy grande para WhatsApp (máx. 10 MB)');
+    const safeName = filename.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9._ -]/g, '').slice(0, 80) || 'documento.pdf';
+    const key = `m/${requireMerchantId()}/chat/out/${randomUUID()}.pdf`;
+    await this.storage.put(key, pdf, 'application/pdf');
+    const cap = caption?.trim().slice(0, 1024) || undefined;
+    return this.send(conv, channel, { kind: 'document', document: pdf, mime: 'application/pdf', filename: safeName, caption: cap, mediaKey: key }, 'AGENT');
+  }
+
   private async send(conv: Conversation, channel: Channel, content: OutboundContent, senderType: 'BOT' | 'AGENT' | 'SYSTEM', replyToId?: string) {
     // Asesores por Cloud API: el mensaje aparece al instante y se entrega por cola con reintentos
     // (si Meta frena por velocidad, se reintenta solo). Las validaciones se hacen antes de encolar.
@@ -223,14 +253,15 @@ export class ChatService {
       if (!this.sender.windowOpen(conv)) throw new ForbiddenException({ message: 'La ventana de 24 horas está cerrada: usa una plantilla aprobada', code: 'WINDOW_CLOSED' });
       this.sender.cloudCreds(channel); // lanza si el canal no tiene credenciales
     }
-    const text = content.kind === 'text' ? content.text : content.kind === 'image' ? content.caption || '[Imagen]' : content.kind === 'audio' ? '[Audio]' : `📄 Plantilla: ${content.template.name}`;
+    // Documento: el contenido guardado es el nombre del archivo (y el pie, si lo hay) para poder reenviarlo.
+    const text = content.kind === 'text' ? content.text : content.kind === 'image' ? content.caption || '[Imagen]' : content.kind === 'audio' ? '[Audio]' : content.kind === 'document' ? ChatService.documentContent(content.filename, content.caption) : `📄 Plantilla: ${content.template.name}`;
     const msg = await this.prisma.db.message.create({
       data: {
         conversationId: conv.id,
         direction: 'OUT',
-        type: content.kind === 'template' ? 'TEMPLATE' : content.kind === 'image' ? 'IMAGE' : content.kind === 'audio' ? 'AUDIO' : content.kind === 'text' && content.actions?.length ? 'INTERACTIVE' : 'TEXT',
+        type: content.kind === 'template' ? 'TEMPLATE' : content.kind === 'image' ? 'IMAGE' : content.kind === 'audio' ? 'AUDIO' : content.kind === 'document' ? 'DOCUMENT' : content.kind === 'text' && content.actions?.length ? 'INTERACTIVE' : 'TEXT',
         content: content.kind === 'text' ? ChannelSenderService.plain(content.text, content.actions).slice(0, 4096) : text,
-        mediaKey: content.kind === 'image' || content.kind === 'audio' ? content.mediaKey : undefined,
+        mediaKey: content.kind === 'image' || content.kind === 'audio' || content.kind === 'document' ? content.mediaKey : undefined,
         interactive: content.kind === 'text' && content.actions?.length ? (content.actions as unknown as Prisma.InputJsonValue) : undefined,
         replyToId: replyToId ?? undefined,
         senderType,
@@ -301,6 +332,12 @@ export class ChatService {
   }
 
   private async contentOf(msg: { type: string; content: string; mediaKey: string | null; interactive: unknown; replyToId?: string | null }): Promise<OutboundContent> {
+    if (msg.type === 'DOCUMENT' && msg.mediaKey) {
+      const data = await this.storage.get(msg.mediaKey);
+      if (!data) throw new BadRequestException('El archivo de este mensaje ya no está disponible');
+      const { filename, caption } = ChatService.parseDocumentContent(msg.content);
+      return { kind: 'document', document: data, mime: 'application/pdf', filename, caption, mediaKey: msg.mediaKey };
+    }
     if ((msg.type === 'IMAGE' || msg.type === 'AUDIO') && msg.mediaKey) {
       const data = await this.storage.get(msg.mediaKey);
       if (!data) throw new BadRequestException('El archivo de este mensaje ya no está disponible');
@@ -347,7 +384,7 @@ export class ChatService {
     const msg = await this.prisma.db.message.findFirst({ where: { id: messageId, conversationId: conv.id } });
     if (!msg || msg.direction !== 'OUT') throw new NotFoundException('Mensaje no encontrado');
     if (msg.deliveryStatus !== 'FAILED') throw new BadRequestException('Este mensaje no tiene error: no hace falta reenviarlo.');
-    if (!['TEXT', 'INTERACTIVE', 'IMAGE', 'AUDIO'].includes(msg.type)) throw new BadRequestException('Este tipo de mensaje no se puede reenviar. Escríbelo de nuevo.');
+    if (!['TEXT', 'INTERACTIVE', 'IMAGE', 'AUDIO', 'DOCUMENT'].includes(msg.type)) throw new BadRequestException('Este tipo de mensaje no se puede reenviar. Escríbelo de nuevo.');
     const channel = await this.channelFor(conv);
     if (channel.type === 'WHATSAPP' && channel.provider === 'CLOUD') {
       if (!this.sender.windowOpen(conv)) throw new ForbiddenException({ message: 'Pasaron más de 24 horas desde el último mensaje del cliente: usa una plantilla aprobada', code: 'WINDOW_CLOSED' });

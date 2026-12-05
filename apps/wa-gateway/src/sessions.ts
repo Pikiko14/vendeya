@@ -36,7 +36,7 @@ export interface Hooks {
 export interface SessionProvider {
   connect(merchantId: string, channelId: string): Promise<void>;
   disconnect(channelId: string, logout: boolean): Promise<void>;
-  send(p: { merchantId: string; channelId: string; to: string; text: string; actions: BotAction[]; image?: string; audio?: string; audioMime?: string; voice?: boolean; quoted?: { externalId: string; fromMe: boolean; text: string }; messageId: string }): Promise<void>;
+  send(p: { merchantId: string; channelId: string; to: string; text: string; actions: BotAction[]; image?: string; audio?: string; audioMime?: string; voice?: boolean; quoted?: { externalId: string; fromMe: boolean; text: string }; document?: string; documentMime?: string; fileName?: string; messageId: string }): Promise<void>;
   restore(): Promise<void>;
   shutdown(): Promise<void>;
 }
@@ -51,7 +51,7 @@ abstract class AntiBanSender {
 
   constructor(protected readonly hooks: Hooks) {}
 
-  async send(p: { merchantId: string; channelId: string; to: string; text: string; actions: BotAction[]; image?: string; audio?: string; audioMime?: string; voice?: boolean; quoted?: { externalId: string; fromMe: boolean; text: string }; messageId: string }) {
+  async send(p: { merchantId: string; channelId: string; to: string; text: string; actions: BotAction[]; image?: string; audio?: string; audioMime?: string; voice?: boolean; quoted?: { externalId: string; fromMe: boolean; text: string }; document?: string; documentMime?: string; fileName?: string; messageId: string }) {
     const phone = p.to.replace(/\D/g, '');
     // Barrera en el gateway: Baileys nunca inicia conversaciones (prohibido en código).
     if (!(await this.hooks.hasWrittenFirst(p.channelId, phone))) {
@@ -66,7 +66,7 @@ abstract class AntiBanSender {
       const wait = anti.minGapMs - (Date.now() - (this.lastOutbound.get(p.merchantId) ?? 0));
       if (wait > 0) await sleep(wait + jitter(0, 400));
       try {
-        const externalId = await this.deliver(p.channelId, phone, p.text, p.actions, p.image ? Buffer.from(p.image, 'base64') : undefined, p.audio ? { data: Buffer.from(p.audio, 'base64'), mime: p.audioMime ?? 'audio/ogg', voice: p.voice === true } : undefined, p.quoted);
+        const externalId = await this.deliver(p.channelId, phone, p.text, p.actions, p.image ? Buffer.from(p.image, 'base64') : undefined, p.audio ? { data: Buffer.from(p.audio, 'base64'), mime: p.audioMime ?? 'audio/ogg', voice: p.voice === true } : undefined, p.quoted, p.document ? { data: Buffer.from(p.document, 'base64'), mime: p.documentMime ?? 'application/pdf', fileName: p.fileName ?? 'documento.pdf' } : undefined);
         await this.hooks.emit({ type: 'ack', merchantId: p.merchantId, channelId: p.channelId, messageId: p.messageId, status: 'SENT', externalId });
       } catch (e) {
         await this.hooks.emit({ type: 'ack', merchantId: p.merchantId, channelId: p.channelId, messageId: p.messageId, status: 'FAILED', error: (e as Error).message.slice(0, 200) });
@@ -78,7 +78,7 @@ abstract class AntiBanSender {
     });
   }
 
-  protected abstract deliver(channelId: string, phone: string, text: string, actions: BotAction[], image?: Buffer, audio?: { data: Buffer; mime: string; voice: boolean }, quoted?: { externalId: string; fromMe: boolean; text: string }): Promise<string>;
+  protected abstract deliver(channelId: string, phone: string, text: string, actions: BotAction[], image?: Buffer, audio?: { data: Buffer; mime: string; voice: boolean }, quoted?: { externalId: string; fromMe: boolean; text: string }, document?: { data: Buffer; mime: string; fileName: string }): Promise<string>;
 }
 
 /** Modo simulado: sin conexión real a WhatsApp (desarrollo, demos y CI). */
@@ -99,9 +99,9 @@ export class SimulatedSessions extends AntiBanSender implements SessionProvider 
     this.connected.delete(channelId);
     if (merchantId) await this.hooks.emit({ type: 'status', merchantId, channelId, status: 'DISCONNECTED' });
   }
-  protected async deliver(channelId: string, phone: string, text: string, _actions: BotAction[] = [], image?: Buffer, audio?: { data: Buffer; mime: string; voice: boolean }) {
+  protected async deliver(channelId: string, phone: string, text: string, _actions: BotAction[] = [], image?: Buffer, audio?: { data: Buffer; mime: string; voice: boolean }, _quoted?: unknown, document?: { data: Buffer; mime: string; fileName: string }) {
     await sleep(typingDelayMs(text, anti));
-    console.log(`[simulado] ${channelId} → ***${phone.slice(-4)} (${image ? `imagen ${image.length} bytes, ` : ''}${audio ? `audio ${audio.data.length} bytes, ` : ''}${text.length} caracteres)`);
+    console.log(`[simulado] ${channelId} → ***${phone.slice(-4)} (${image ? `imagen ${image.length} bytes, ` : ''}${audio ? `audio ${audio.data.length} bytes, ` : ''}${document ? `documento ${document.data.length} bytes, ` : ''}${text.length} caracteres)`);
     return `SIM-${Date.now()}`;
   }
   async restore() {}
@@ -301,7 +301,7 @@ export class BaileysSessions extends AntiBanSender implements SessionProvider {
     return t ? resolveInteractiveInput(t) : null;
   }
 
-  protected async deliver(channelId: string, phone: string, text: string, actions: BotAction[], image?: Buffer, audio?: { data: Buffer; mime: string; voice: boolean }, quoted?: { externalId: string; fromMe: boolean; text: string }) {
+  protected async deliver(channelId: string, phone: string, text: string, actions: BotAction[], image?: Buffer, audio?: { data: Buffer; mime: string; voice: boolean }, quoted?: { externalId: string; fromMe: boolean; text: string }, document?: { data: Buffer; mime: string; fileName: string }) {
     const s = this.sessions.get(channelId);
     if (!s?.sock || s.status !== 'CONNECTED') throw new Error('WhatsApp (QR) no está conectado');
     const jid = `${phone}@s.whatsapp.net`;
@@ -316,6 +316,8 @@ export class BaileysSessions extends AntiBanSender implements SessionProvider {
     let sent: WAMessage | undefined;
     if (image) sent = await s.sock.sendMessage(jid, { image, caption: text || undefined, mimetype: 'image/jpeg' });
     if (audio) sent = await s.sock.sendMessage(jid, { audio: audio.data, mimetype: audio.voice ? 'audio/ogg; codecs=opus' : audio.mime, ptt: audio.voice });
+    // Documento (PDF de cotización, etc.) con nombre de archivo y texto como pie.
+    if (document) sent = await s.sock.sendMessage(jid, { document: document.data, mimetype: document.mime, fileName: document.fileName, caption: text || undefined });
     if (!sent && actions.length && process.env.WA_INTERACTIVE_BUTTONS === 'true') {
       try {
         sent = await this.sendInteractive(s.sock, jid, body, actions);

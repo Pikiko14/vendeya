@@ -61,3 +61,10 @@ Solo contactos con opt-in de marketing vigente; antes de enviar se muestran dest
 
 ## 4. Plan Gratis
 Sin bot ni WhatsApp conectado: el catálogo ofrece el botón **wa.me** con el pedido prellenado (el pedido se registra igual en VendeYa).
+
+## 5. Documentos PDF (cotizaciones)
+El Chat Center envía documentos PDF que genera VendeYa (hoy: **cotizaciones**, Pedidos → Cotizaciones → "Por WhatsApp"):
+* **Cloud API**: se sube a `/{phone-number-id}/media` y se envía `type: document` con `filename` y pie (`caption`). Solo con la ventana de 24 h abierta; si está cerrada, el panel explica que se envíe por correo o se escriba primero con una plantilla aprobada.
+* **QR (Baileys)**: el API encola `document` (base64, solo `application/pdf`, máx. ~10 MB) con `fileName`; el gateway lo envía como `{ document, mimetype, fileName, caption }`. Solo a contactos que escribieron primero.
+* Queda en el historial como mensaje `DOCUMENT` con el PDF en almacenamiento privado (`mediaKey`), se puede abrir desde el chat y reenviar si falló.
+* Sin conversación con el cliente, el panel ofrece copiar el texto con un enlace firmado al PDF (`/api/public/quotes/<token>`, vence 7 días después de la vigencia, máximo 30 días) o abrir `wa.me` con el mensaje listo.
