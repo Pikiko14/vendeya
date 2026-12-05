@@ -11,10 +11,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AiOwnKeyService, ownKeyErrorMessage } from './ai-own-key.service';
 import { AiRequest, AiResponse, AIProviderPort, AnthropicProvider, MODEL_PRICING, SimulatedProvider } from './ai.port';
 
-export type AiFeature = 'bot' | 'extraction' | 'vision' | 'marketing' | 'image';
+export type AiFeature = 'bot' | 'extraction' | 'vision' | 'marketing' | 'image' | 'storeTemplate';
 
 /** Créditos por función si la configuración de la plataforma aún no la trae (planes existentes). */
-const DEFAULT_CREDIT_COST: Partial<Record<AiFeature, number>> = { image: 5 };
+const DEFAULT_CREDIT_COST: Partial<Record<AiFeature, number>> = { image: 5, storeTemplate: 3 };
 
 /** Funciones que no usan Claude (fotos con OpenAI): siguen con créditos aunque haya llave propia. */
 const OWN_KEY_EXCLUDED: ReadonlySet<AiFeature> = new Set<AiFeature>(['image']);
@@ -65,7 +65,7 @@ export class AiGatewayService {
     const plan = await this.plans.planFor(merchantId);
     if (!plan.features.includes('ai')) throw new AiNotAllowedError();
     const [models, costs] = await Promise.all([this.plans.platformSetting('aiModels'), this.plans.platformSetting('aiCreditCost')]);
-    const cost = costs[feature] ?? DEFAULT_CREDIT_COST[feature] ?? 1;
+    const cost = (costs as Partial<Record<AiFeature, number>>)[feature] ?? DEFAULT_CREDIT_COST[feature] ?? 1;
     // Llave propia de Claude: Anthropic le cobra directo al comercio, no se descuentan créditos.
     const own = OWN_KEY_EXCLUDED.has(feature) ? null : await this.ownKeys.providerFor(merchantId);
     if (!own && (await this.balance(merchantId)) < cost) throw new AiNotAllowedError('No tienes créditos de IA suficientes. Compra un paquete adicional.');

@@ -10,6 +10,8 @@ import {
   type PreviewDevice,
   type PreviewSelection,
   type SectionType,
+  type StoreCopy,
+  type StoreDesign,
   type StoreTemplate,
   type ThemeTokens,
 } from '@vendeya/shared';
@@ -26,6 +28,7 @@ import {
   Pencil,
   Redo2,
   RotateCcw,
+  Sparkles,
   Smartphone,
   Tablet,
   Trash2,
@@ -47,7 +50,10 @@ import { cn } from '@/lib/utils';
 import { productsApi } from '@/modules/products/api';
 import { useAuthStore } from '@/stores/auth';
 import { toast } from '@/stores/toast';
+import { useUiStore } from '@/stores/ui';
 import {
+  AI_TEMPLATE_CREDITS,
+  asStoreTemplate,
   colorsCustomized,
   contentCustomized,
   loadFont,
@@ -60,7 +66,10 @@ import {
   type CustomCss,
   type EditableDesign,
   type EditableSection,
+  type SavedTemplate,
 } from './api';
+import AiTemplateDialog from './AiTemplateDialog.vue';
+import MyTemplates from './MyTemplates.vue';
 import {
   buildPreviewMedia,
   customCssAccess,
@@ -95,6 +104,7 @@ import { usePreviewBridge } from './usePreviewBridge';
 const CustomCssPanel = defineAsyncComponent(() => import('./CustomCssPanel.vue'));
 
 const auth = useAuthStore();
+const ui = useUiStore();
 const loading = ref(true);
 const loadError = ref(false);
 const publishing = ref(false);
@@ -384,10 +394,37 @@ const applyOpen = computed({
     if (!v) pending.value = null;
   },
 });
+/** Extra de plantillas propias o de la IA: textos globales y CSS (las del catálogo no traen). */
+const pendingExtra = ref<{ source: 'ai' | 'mine'; copy?: StoreCopy; customCss?: CustomCss } | null>(null);
+const pendingLabel = computed(() => (!pending.value ? '' : pendingExtra.value?.source === 'ai' ? 'Creada con IA' : pendingExtra.value ? 'Mis plantillas' : TEMPLATE_CATEGORIES[pending.value.category]));
 function chooseTemplate(t: StoreTemplate) {
   keepColors.value = colorsCustomized(tokens);
   keepContent.value = contentCustomized(tokens, sections.value);
+  pendingExtra.value = null;
   pending.value = t;
+}
+
+// ── Plantillas con IA y "Mis plantillas" ──
+const aiOpen = ref(false);
+function openAi() {
+  if (!auth.can('ai')) return ui.showUpgrade({ feature: 'ai' });
+  aiOpen.value = true;
+}
+/** Diseño actual (para guardarlo como plantilla propia). */
+const currentDesign = (): StoreDesign => payload.value;
+function useAiTemplate(p: { name: string; design: StoreDesign }) {
+  aiOpen.value = false;
+  // Lo que pidió el comercio es el estilo de la IA: por defecto no se mezclan sus colores ni textos.
+  keepColors.value = false;
+  keepContent.value = false;
+  pendingExtra.value = { source: 'ai', copy: p.design.copy };
+  pending.value = asStoreTemplate(p, { ai: true });
+}
+function useSavedTemplate(t: SavedTemplate) {
+  keepColors.value = false;
+  keepContent.value = false;
+  pendingExtra.value = { source: 'mine', copy: t.design.copy, customCss: t.design.customCss };
+  pending.value = asStoreTemplate(t);
 }
 function confirmTemplate() {
   const t = pending.value;
@@ -396,8 +433,12 @@ function confirmTemplate() {
   const next = applyTemplate(t, { tokens: { ...tokens }, sections: sections.value }, { keepColors: keepColors.value, keepContent: keepContent.value });
   Object.assign(tokens, next.tokens);
   sections.value = next.sections;
+  const extra = pendingExtra.value;
+  if (extra?.copy && !keepContent.value) copy.value = { ...copy.value, ...(extra.copy as Record<string, string>) };
+  if (extra?.customCss && cssAccess.value === 'ok') customCss.value = { ...extra.customCss };
   commit();
   pending.value = null;
+  pendingExtra.value = null;
   galleryOpen.value = false;
   view.value = { kind: 'global' };
   toast.success(`Plantilla «${t.name}» aplicada`, 'Se guarda como borrador. Publica cuando estés listo; puedes deshacer con Ctrl+Z.');
@@ -616,6 +657,7 @@ const DEVICES = [
           <Button variant="outline" size="icon-sm" aria-label="Más acciones"><MoreHorizontal class="h-4 w-4" /></Button>
         </template>
         <DropdownItem :icon="LayoutTemplate" @select="galleryOpen = true">Cambiar plantilla</DropdownItem>
+        <DropdownItem :icon="Sparkles" @select="openAi">Crear plantilla con IA</DropdownItem>
         <DropdownItem :icon="RotateCcw" :disabled="!currentTemplate" @select="resetTemplate">Restablecer plantilla</DropdownItem>
         <DropdownItem :icon="Trash2" :disabled="!hasDraft" danger @select="discard">Descartar cambios</DropdownItem>
       </DropdownMenu>
@@ -764,13 +806,19 @@ const DEVICES = [
 
     <!-- Galería de plantillas -->
     <Dialog v-model:open="galleryOpen" title="Plantillas" description="Elige un punto de partida; luego personalizas todo." size="xl">
-      <TemplateGallery :current="tokens.preset" @select="chooseTemplate" />
+      <TemplateGallery :current="tokens.preset" show-ai :ai-locked="!auth.can('ai')" :ai-credits="AI_TEMPLATE_CREDITS" @select="chooseTemplate" @ai="openAi">
+        <template #mine>
+          <MyTemplates :current-design="currentDesign" :store-name="storeName" @use="useSavedTemplate" />
+        </template>
+      </TemplateGallery>
     </Dialog>
 
-    <Dialog v-model:open="applyOpen" :title="pending ? `Usar la plantilla «${pending.name}»` : ''" :description="pending ? TEMPLATE_CATEGORIES[pending.category] : ''" size="md">
+    <AiTemplateDialog v-model:open="aiOpen" @apply="useAiTemplate" />
+    <Dialog v-model:open="applyOpen" :title="pending ? `Usar la plantilla «${pending.name}»` : ''" :description="pendingLabel" size="md">
       <div v-if="pending" class="space-y-4">
         <div class="overflow-hidden rounded-xl border border-border"><TemplateThumb :template="pending" /></div>
         <p class="text-sm text-fg-muted">{{ pending.description }}</p>
+        <p v-if="pendingExtra" class="text-xs text-fg-muted">Trae sus propios colores, letras, secciones y textos de ejemplo. Después cambias lo que quieras.</p>
         <div class="space-y-2.5 rounded-lg bg-muted/50 p-3">
           <Checkbox v-model="keepColors">
             Conservar mis colores

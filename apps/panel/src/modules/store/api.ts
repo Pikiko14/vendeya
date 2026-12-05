@@ -103,7 +103,78 @@ export const storeApi = {
   domain: () => http.get<DomainStatus>('/store/domain', { silent: true }),
   setDomain: (domain: string | null) => http.put<DomainStatus>('/store/domain', { domain }),
   verifyDomain: () => http.post<DomainStatus>('/store/domain/verify'),
+  /** "Mis plantillas" (guardadas por el comercio). */
+  savedTemplates: () => http.get<SavedTemplate[]>('/store/templates', { silent: true }),
+  saveTemplate: (b: { name: string; source: 'AI' | 'EDITOR'; prompt?: string; design: StoreDesign }) => http.post<SavedTemplate>('/store/templates', b),
+  renameTemplate: (id: string, name: string) => http.patch<{ id: string; name: string }>(`/store/templates/${id}`, { name }),
+  deleteTemplate: (id: string) => http.delete<{ ok: true }>(`/store/templates/${id}`),
+  /** "Crear plantilla con IA" (usa créditos de IA; errores manejados con `aiTemplateError`). */
+  generateTemplate: (description: string, attempt = 0) => http.post<AiTemplateProposal>('/store/templates/ai', { description, attempt }, { silent: true }),
 };
+
+// ───────────── Mis plantillas y plantillas con IA ─────────────
+
+export interface SavedTemplate {
+  id: string;
+  name: string;
+  /** AI = creada con IA; EDITOR = guardada desde el diseño de la tienda. */
+  source: 'AI' | 'EDITOR';
+  prompt: string | null;
+  design: EditableDesign;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiTemplateProposal {
+  name: string;
+  design: StoreDesign;
+  /** true = salió de la caché (misma descripción): no usó créditos. */
+  cached: boolean;
+  /** Créditos de IA que quedan después de generar. */
+  balance: number;
+}
+
+/** Créditos que usa cada plantilla con IA (valor por defecto del API; el superadmin puede cambiarlo). */
+export const AI_TEMPLATE_CREDITS = 3;
+
+/** Ejemplos para inspirar al comercio (se pueden tocar para usarlos). */
+export const AI_TEMPLATE_EXAMPLES = [
+  'Tienda de tecnología gamer, oscura y moderna, con banner de ofertas',
+  'Panadería de barrio, cálida y familiar, con domicilios',
+  'Ropa para mujer, elegante y minimalista, tonos tierra',
+  'Tienda de mascotas alegre y colorida, con preguntas frecuentes',
+  'Distribuidor mayorista de abarrotes, serio y ordenado',
+];
+
+/**
+ * Convierte una plantilla propia o de la IA al formato de la galería, para reutilizar la miniatura
+ * y `applyTemplate`. El `id` queda en los tokens como `preset` (informativo): no es del catálogo.
+ */
+export function asStoreTemplate(t: { name: string; design: { tokens: ThemeTokens; sections: StoreSection[] } }, opts: { ai?: boolean } = {}): StoreTemplate {
+  const { preset: _p, showWhatsappButton: _w, ...tokens } = t.design.tokens;
+  return {
+    id: opts.ai ? 'ia' : 'mi-plantilla',
+    name: t.name,
+    category: 'general',
+    description: opts.ai ? 'Creada con IA a partir de la descripción de tu negocio.' : 'Una de tus plantillas guardadas.',
+    tokens,
+    sections: t.design.sections,
+  };
+}
+
+/** Mensaje humano para los errores al crear una plantilla con IA (y si conviene ofrecer el plan). */
+export function aiTemplateError(err: { status: number; code: string; messages: string[] }): { message: string; upgrade?: boolean; buyCredits?: boolean } {
+  const first = err.messages[0] ?? '';
+  if (err.code === 'PLAN_FEATURE_REQUIRED') return { message: 'Crear plantillas con IA está incluido en el plan Distribuidor.', upgrade: true };
+  if (err.code === 'AI_NOT_ALLOWED' && /cr[eé]ditos/i.test(first)) return { message: 'Te quedaste sin créditos de IA. Compra un paquete en «Inteligencia artificial» y vuelve a intentarlo.', buyCredits: true };
+  if (err.code === 'AI_NOT_ALLOWED' && /por minuto/i.test(first)) return { message: 'Hiciste muchas solicitudes seguidas. Espera un minuto y vuelve a intentarlo.' };
+  if (err.code === 'AI_NOT_ALLOWED') return { message: 'Crear plantillas con IA está incluido en el plan Distribuidor.', upgrade: true };
+  if (err.code === 'AI_INVALID_OUTPUT') return { message: 'La IA no logró armar una plantilla válida y no se descontaron créditos. Prueba describiendo tu negocio con otras palabras.' };
+  if (err.code === 'AI_UNAVAILABLE') return { message: 'La IA no está disponible en este momento. Intenta en unos minutos o elige una plantilla de la galería.' };
+  if (err.status === 429 || err.code === 'RATE_LIMITED') return { message: 'Hiciste muchas solicitudes seguidas. Espera un minuto y vuelve a intentarlo.' };
+  if (err.code === 'NETWORK_ERROR') return { message: first || 'No hay conexión con el servidor. Revisa tu internet.' };
+  return { message: first || 'No pudimos crear la plantilla. Intenta de nuevo en un momento.' };
+}
 
 /**
  * URL base del catálogo público. Por defecto, el mismo origen del panel: Caddy sirve /t/* desde el
