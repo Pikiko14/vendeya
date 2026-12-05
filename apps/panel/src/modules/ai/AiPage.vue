@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { formatCOP, formatDateTime } from '@vendeya/shared';
-import { Camera, Coins, Copy, FileText, Lock, Megaphone, MessageSquareText, Sparkles, Wand2 } from 'lucide-vue-next';
+import { formatCOP, formatDate, formatDateTime } from '@vendeya/shared';
+import { Camera, Coins, Copy, FileText, KeyRound, Lock, Megaphone, MessageSquareText, Sparkles, Wand2 } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import PageHeader from '@/components/PageHeader.vue';
@@ -18,6 +18,7 @@ import Tabs from '@/components/ui/Tabs.vue';
 import Textarea from '@/components/ui/Textarea.vue';
 import { confirm } from '@/composables/useConfirm';
 import { usePaged } from '@/composables/usePaged';
+import { toApiError } from '@/lib/errors';
 import { notifyError } from '@/lib/notify';
 import { productsApi, type ProductListItem } from '@/modules/products/api';
 import { useAuthStore } from '@/stores/auth';
@@ -193,6 +194,61 @@ async function buy(p: AiStatus['packs'][number]) {
   }
 }
 
+// ── Llave propia de Claude ──
+const ownKey = computed(() => status.value?.ownKey ?? null);
+const usingOwnKey = computed(() => !!ownKey.value?.configured);
+const keyInput = ref('');
+const keyFormOpen = ref(false);
+const keyBusy = ref(false);
+const keyError = ref<string | null>(null);
+const fmtTokens = (n: number) => n.toLocaleString('es-CO');
+const fmtUsd = (n: number) => `US$ ${n.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: n > 0 && n < 0.01 ? 4 : 2 })}`;
+function closeKeyForm() {
+  keyFormOpen.value = false;
+  keyInput.value = '';
+  keyError.value = null;
+}
+async function saveKey() {
+  const k = keyInput.value.trim();
+  keyError.value = null;
+  if (!k.startsWith('sk-ant-')) {
+    keyError.value = 'La llave de Claude empieza por "sk-ant-". Cópiala completa desde console.anthropic.com → API Keys.';
+    return;
+  }
+  keyBusy.value = true;
+  try {
+    const r = await aiApi.saveOwnKey(k);
+    if (status.value) status.value.ownKey = r;
+    closeKeyForm();
+    toast.success('¡Llave guardada!', 'Desde ahora la IA usa tu cuenta de Claude y no gasta tus créditos.');
+  } catch (e) {
+    keyError.value = toApiError(e).messages[0] ?? 'No pudimos probar la llave. Intenta de nuevo.';
+  } finally {
+    keyBusy.value = false;
+  }
+}
+async function removeKey() {
+  if (
+    !(await confirm({
+      title: '¿Quitar tu llave de Claude?',
+      description: 'La IA volverá a usar los créditos de VendeYa. Tu llave sigue activa en Anthropic: si ya no la vas a usar, bórrala también en console.anthropic.com.',
+      confirmLabel: 'Quitar llave',
+      danger: true,
+    }))
+  )
+    return;
+  keyBusy.value = true;
+  try {
+    const r = await aiApi.removeOwnKey();
+    if (status.value) status.value.ownKey = r;
+    toast.success('Llave quitada', 'La IA vuelve a usar tus créditos de VendeYa.');
+  } catch (e) {
+    notifyError(e, 'No se pudo quitar la llave');
+  } finally {
+    keyBusy.value = false;
+  }
+}
+
 const TOOLS = [
   { icon: Camera, title: 'Productos desde una foto', text: 'Toma una foto y la IA propone nombre, marca, descripción y variantes.' },
   { icon: FileText, title: 'Importar listas de precios', text: 'Sube el PDF o la foto de la lista de tu proveedor y obtén la tabla.' },
@@ -209,6 +265,9 @@ const TOOLS = [
       <template v-if="allowed && status" #actions>
         <span class="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">
           <Coins class="h-4 w-4" aria-hidden="true" /> {{ status.balance.toLocaleString('es-CO') }} créditos
+        </span>
+        <span v-if="usingOwnKey" class="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-sm font-medium text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-200">
+          <KeyRound class="h-4 w-4" aria-hidden="true" /> Usando tu llave de Claude
         </span>
       </template>
     </PageHeader>
@@ -357,6 +416,64 @@ const TOOLS = [
             </ul>
           </Card>
         </div>
+        <Card v-if="ownKey" title="Tu propia llave de Claude (opcional)">
+          <div class="space-y-4 text-sm">
+            <div class="flex flex-wrap items-center gap-2">
+              <Badge :variant="usingOwnKey ? 'success' : 'default'" dot>{{ usingOwnKey ? 'Usando tu llave' : 'Usando créditos de VendeYa' }}</Badge>
+              <span v-if="usingOwnKey" class="font-mono text-xs text-fg-muted">{{ ownKey.masked }}</span>
+              <span v-if="usingOwnKey && ownKey.setAt" class="text-xs text-fg-muted">· guardada el {{ formatDate(ownKey.setAt) }}</span>
+            </div>
+            <p class="text-fg-muted">
+              La IA de VendeYa funciona con Claude, de la empresa Anthropic. Si tienes tu propia cuenta en Anthropic, pega aquí tu llave: la IA usará tu cuenta,
+              <strong class="text-fg">Anthropic te cobra directo</strong> (en dólares, a tu tarjeta) y <strong class="text-fg">no se gastan tus créditos de VendeYa</strong>.
+              Si no la pones, todo sigue igual con tus créditos.
+            </p>
+            <details class="rounded-lg bg-muted/40 px-3 py-2">
+              <summary class="cursor-pointer font-medium">¿Cómo saco mi llave?</summary>
+              <ol class="mt-2 list-decimal space-y-1 pl-5 text-fg-muted">
+                <li>Entra a <span class="font-medium text-fg">console.anthropic.com</span> y crea tu cuenta o inicia sesión.</li>
+                <li>En <span class="font-medium text-fg">Billing</span> agrega una tarjeta y recarga saldo (por ejemplo US$ 5).</li>
+                <li>Ve a <span class="font-medium text-fg">API Keys</span> → <span class="font-medium text-fg">Create Key</span>, ponle un nombre (por ejemplo "VendeYa") y cópiala. Empieza por <span class="font-mono">sk-ant-</span>.</li>
+                <li>Pégala aquí y toca <span class="font-medium text-fg">Probar y guardar</span>.</li>
+              </ol>
+            </details>
+            <p class="text-xs text-fg-muted">Guardamos tu llave cifrada y nunca la volvemos a mostrar completa: solo los últimos 4 caracteres. Las fotos de producto con IA siguen usando créditos.</p>
+
+            <div v-if="usingOwnKey" class="grid gap-2 sm:grid-cols-3">
+              <div class="rounded-lg bg-muted/40 px-3 py-2">
+                <p class="text-xs text-fg-muted">Usos este mes</p>
+                <p class="text-lg font-semibold tabular-nums">{{ fmtTokens(ownKey.month.calls) }}</p>
+              </div>
+              <div class="rounded-lg bg-muted/40 px-3 py-2">
+                <p class="text-xs text-fg-muted">Tokens (texto procesado)</p>
+                <p class="text-lg font-semibold tabular-nums">{{ fmtTokens(ownKey.month.inputTokens + ownKey.month.outputTokens) }}</p>
+                <p class="text-xs text-fg-muted">{{ fmtTokens(ownKey.month.inputTokens) }} de entrada · {{ fmtTokens(ownKey.month.outputTokens) }} de salida</p>
+              </div>
+              <div class="rounded-lg bg-muted/40 px-3 py-2">
+                <p class="text-xs text-fg-muted">Costo estimado en Anthropic</p>
+                <p class="text-lg font-semibold tabular-nums">{{ fmtUsd(ownKey.month.costUsd) }}</p>
+                <p class="text-xs text-fg-muted">Aproximado; el valor exacto está en tu cuenta de Anthropic.</p>
+              </div>
+            </div>
+
+            <template v-if="ownKey.canManage">
+              <form v-if="!usingOwnKey || keyFormOpen" class="space-y-3" @submit.prevent="saveKey">
+                <FormField label="Tu llave de Claude" for="ai-own-key" :error="keyError ?? undefined" hint="Empieza por sk-ant-. Primero la probamos con Anthropic y solo se guarda si funciona.">
+                  <Input id="ai-own-key" v-model="keyInput" type="password" autocomplete="off" spellcheck="false" maxlength="260" placeholder="sk-ant-…" :invalid="!!keyError" />
+                </FormField>
+                <div class="flex flex-wrap gap-2">
+                  <Button type="submit" :loading="keyBusy" :disabled="!keyInput.trim()"><KeyRound class="h-4 w-4" /> Probar y guardar</Button>
+                  <Button v-if="keyFormOpen" type="button" variant="outline" @click="closeKeyForm">Cancelar</Button>
+                </div>
+              </form>
+              <div v-else class="flex flex-wrap gap-2">
+                <Button variant="outline" @click="keyFormOpen = true">Cambiar llave</Button>
+                <Button variant="outline" :loading="keyBusy" class="text-danger" @click="removeKey">Quitar llave</Button>
+              </div>
+            </template>
+            <p v-else class="text-xs text-fg-muted">Solo el propietario del negocio puede poner, cambiar o quitar la llave.</p>
+          </div>
+        </Card>
         <Card v-if="status.packs.length" title="Comprar créditos adicionales">
           <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div v-for="p in status.packs" :key="p.code" class="rounded-xl border border-border p-4">
@@ -378,7 +495,7 @@ const TOOLS = [
                   <td class="whitespace-nowrap tabular-nums text-fg-muted">{{ formatDateTime(u.createdAt) }}</td>
                   <td>{{ AI_FEATURE_LABELS[u.feature] ?? u.feature }}</td>
                   <td class="hidden font-mono text-xs text-fg-muted md:table-cell">{{ u.model }}</td>
-                  <td class="text-right tabular-nums">{{ u.credits }}</td>
+                  <td class="text-right tabular-nums">{{ u.ownKey ? 'Tu llave' : u.credits }}</td>
                   <td><Badge :variant="u.success ? 'success' : 'danger'">{{ u.success ? (u.cacheHit ? `Caché (${u.cacheHit.toLowerCase()})` : 'OK') : 'Error' }}</Badge></td>
                 </tr>
               </tbody>
