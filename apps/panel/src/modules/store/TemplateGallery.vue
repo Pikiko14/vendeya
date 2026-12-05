@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { STORE_TEMPLATES, TEMPLATE_CATEGORIES, type StoreTemplate } from '@vendeya/shared';
-import { Check, Search, SearchX, Sparkles } from 'lucide-vue-next';
+import { Check, Lock, Search, SearchX, Sparkles } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import Input from '@/components/ui/Input.vue';
@@ -10,8 +10,9 @@ import { paletteOf } from './look';
 import TemplateThumb from './TemplateThumb.vue';
 
 /** Galería de plantillas: filtros por categoría, búsqueda y miniaturas generadas con los tokens. */
-defineProps<{ current?: string }>();
-const emit = defineEmits<{ select: [template: StoreTemplate] }>();
+/** `showAi` muestra la invitación «Crear plantilla con IA» (con candado si el plan no tiene IA). */
+defineProps<{ current?: string; showAi?: boolean; aiLocked?: boolean; aiCredits?: number }>();
+const emit = defineEmits<{ select: [template: StoreTemplate]; ai: [] }>();
 
 const q = ref('');
 const category = ref<TemplateFilter>('all');
@@ -26,6 +27,28 @@ const swatches = (t: StoreTemplate) => {
 
 <template>
   <div class="space-y-4">
+    <div v-if="showAi" class="flex flex-col gap-3 rounded-xl border border-primary/30 bg-gradient-to-r from-primary/10 via-primary/5 to-transparent p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p class="flex items-center gap-1.5 text-sm font-semibold text-fg"><Sparkles class="h-4 w-4 text-primary" aria-hidden="true" /> ¿No encuentras tu estilo?</p>
+        <p class="text-xs text-fg-muted">
+          Describe tu negocio y la IA crea una plantilla a tu medida.
+          <template v-if="aiLocked">Incluido en el plan Distribuidor.</template>
+          <template v-else-if="aiCredits">Usa {{ aiCredits }} créditos de IA.</template>
+        </p>
+      </div>
+      <button
+        type="button"
+        data-testid="crear-plantilla-ia"
+        class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        @click="emit('ai')"
+      >
+        <Lock v-if="aiLocked" class="h-4 w-4" aria-hidden="true" />
+        ✨ Crear plantilla con IA
+      </button>
+    </div>
+
+    <slot name="mine" />
+
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
         <h2 class="text-[15px] font-semibold text-fg">Elige una plantilla</h2>

@@ -10,10 +10,10 @@ import { PlansService } from '../plans/plans.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AiRequest, AiResponse, AIProviderPort, AnthropicProvider, MODEL_PRICING, SimulatedProvider } from './ai.port';
 
-export type AiFeature = 'bot' | 'extraction' | 'vision' | 'marketing' | 'image';
+export type AiFeature = 'bot' | 'extraction' | 'vision' | 'marketing' | 'image' | 'storeTemplate';
 
 /** Créditos por función si la configuración de la plataforma aún no la trae (planes existentes). */
-const DEFAULT_CREDIT_COST: Partial<Record<AiFeature, number>> = { image: 5 };
+const DEFAULT_CREDIT_COST: Partial<Record<AiFeature, number>> = { image: 5, storeTemplate: 3 };
 
 export class AiNotAllowedError extends ForbiddenException {
   constructor(message = 'La IA generativa solo está disponible en el plan Distribuidor') {
@@ -60,7 +60,7 @@ export class AiGatewayService {
     const plan = await this.plans.planFor(merchantId);
     if (!plan.features.includes('ai')) throw new AiNotAllowedError();
     const [models, costs] = await Promise.all([this.plans.platformSetting('aiModels'), this.plans.platformSetting('aiCreditCost')]);
-    const cost = costs[feature] ?? DEFAULT_CREDIT_COST[feature] ?? 1;
+    const cost = (costs as Partial<Record<AiFeature, number>>)[feature] ?? DEFAULT_CREDIT_COST[feature] ?? 1;
     if ((await this.balance(merchantId)) < cost) throw new AiNotAllowedError('No tienes créditos de IA suficientes. Compra un paquete adicional.');
     // Rate limit por comercio: 30 llamadas/min.
     const n = await this.redis.hit(`ai-rate:${merchantId}`, 60);

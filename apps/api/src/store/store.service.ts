@@ -90,7 +90,7 @@ export class StoreService {
   }
 
   /** Solo imágenes subidas por este comercio (evita referenciar archivos de otro tenant). */
-  private assertOwnMedia(sections: StoreSection[]) {
+  assertOwnMedia(sections: StoreSection[]) {
     const merchantId = requireMerchantId();
     const own = (k?: string) => !k || k.startsWith(`m/${merchantId}/store/`);
     for (const s of sections) {

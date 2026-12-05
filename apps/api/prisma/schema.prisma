@@ -818,6 +818,24 @@ model StorePage {
   updatedAt      DateTime  @updatedAt
 }
 
+/// "Mis plantillas": diseños de tienda guardados por el comercio (generados con IA o copiados del editor).
+model StoreSavedTemplate {
+  id         String    @id @default(uuid()) @db.Uuid
+  merchantId String    @db.Uuid
+  name       String
+  /// AI (generada con IA) | EDITOR (guardada desde el diseño actual)
+  source     String    @default("EDITOR")
+  /// Descripción que escribió el comercio para la IA (solo informativa).
+  prompt     String?
+  /// Diseño {tokens, sections, copy, customCss?} validado con storeDesignSchema.
+  design     Json
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  @@index([merchantId, deletedAt, createdAt])
+}
+
 model FunnelDaily {
   id         String @id @default(uuid()) @db.Uuid
   merchantId String @db.Uuid
