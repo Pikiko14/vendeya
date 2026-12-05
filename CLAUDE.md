@@ -86,7 +86,8 @@ Hecho: catálogo y editor visual con plantillas, banners y CSS seguro, "Crear pl
 salida saneada con listas blancas) y "Mis plantillas"; pedidos; inventario y kardex; POS con
 caja, arqueo, ventas del turno y control de stock; Chat Center en tiempo real y bot (básico sin IA; IA solo
 plan Distribuidor); facturación DIAN (proveedor simulado); Wompi para planes y tiendas; R2 para archivos;
-contabilidad fases 1–3 (núcleo, compras y gastos, impuestos A y B); datos fiscales unificados; página promocional.
+contabilidad fases 1–3 (núcleo, compras y gastos, impuestos A y B); datos fiscales unificados; página promocional;
+cotizaciones (PDF, correo y WhatsApp, convertir en pedido); llave propia de Claude por comercio (sin créditos).
 
 Pendiente:
 - Contabilidad fase 4 (bancos y conciliación, cartera por edades, anticipos, flujo de caja), fase 5 (libros

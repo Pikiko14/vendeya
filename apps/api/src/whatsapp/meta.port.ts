@@ -32,6 +32,8 @@ export interface MetaPort {
   sendImage(creds: CloudCreds, to: string, image: Buffer, mime: string, caption?: string): Promise<SendResult>;
   /** Audio (OGG/Opus se muestra como nota de voz). */
   sendAudio(creds: CloudCreds, to: string, audio: Buffer, mime: string): Promise<SendResult>;
+  /** Documento (PDF) con nombre de archivo visible para el cliente y pie de texto opcional. */
+  sendDocument(creds: CloudCreds, to: string, data: Buffer, mime: string, filename: string, caption?: string): Promise<SendResult>;
   sendTemplate(creds: CloudCreds, to: string, template: { name: string; language: string; variables: string[]; buttonUrlSuffix?: string }): Promise<SendResult>;
   exchangeCode(code: string): Promise<{ accessToken: string }>;
   subscribeApp(creds: CloudCreds): Promise<void>;
@@ -101,6 +103,9 @@ export class SimulatedMeta implements MetaPort {
   }
   async sendAudio(_c: CloudCreds, to: string, audio: Buffer, mime: string) {
     return this.push(to, 'audio', { bytes: audio.length, mime });
+  }
+  async sendDocument(_c: CloudCreds, to: string, data: Buffer, mime: string, filename: string, caption?: string) {
+    return this.push(to, 'document', { bytes: data.length, mime, filename, caption });
   }
   async exchangeCode(code: string) {
     if (!code || code === 'invalid') throw new Error('Código de Embedded Signup inválido');
@@ -179,6 +184,11 @@ export class GraphMeta implements MetaPort {
   async sendAudio(c: CloudCreds, to: string, audio: Buffer, mime: string) {
     const id = await this.upload(c, audio, mime, mime === 'audio/ogg' ? 'nota.ogg' : mime === 'audio/mpeg' ? 'audio.mp3' : 'audio.m4a');
     return this.message(c, { to, type: 'audio', audio: { id } });
+  }
+
+  async sendDocument(c: CloudCreds, to: string, data: Buffer, mime: string, filename: string, caption?: string) {
+    const id = await this.upload(c, data, mime, filename);
+    return this.message(c, { to, type: 'document', document: { id, filename: filename.slice(0, 240), ...(caption ? { caption: caption.slice(0, 1024) } : {}) } });
   }
 
   sendText(c: CloudCreds, to: string, text: string, replyTo?: string) {

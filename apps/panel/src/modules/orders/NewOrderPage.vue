@@ -25,10 +25,15 @@ import { useDraftsStore } from '@/stores/drafts';
 import { chatApi } from '@/modules/chat/api';
 import { toast } from '@/stores/toast';
 import { CHANNEL_LABELS, ordersApi, type Quote } from './api';
+import { DEFAULT_TERMS, defaultValidDay, quotesApi, todayBogota } from './quotes';
 
 const route = useRoute();
 const router = useRouter();
 const locations = useLocationsStore();
+/** Misma pantalla para pedidos y cotizaciones (/pedidos/cotizaciones/nueva). */
+const isQuote = computed(() => route.name === 'quote-new');
+const validUntil = ref(defaultValidDay());
+const terms = ref(DEFAULT_TERMS);
 
 interface Line {
   key: string;
@@ -63,7 +68,7 @@ const saving = ref(false);
 const key = idempotencyKey();
 
 // Cliente
-const customer = ref<{ id?: string; name: string; phone: string } | null>(null);
+const customer = ref<{ id?: string; name: string; phone: string; email?: string } | null>(null);
 const customerQuery = ref('');
 const customerResults = ref<CustomerListItem[]>([]);
 const newCustomer = ref(false);
@@ -206,21 +211,53 @@ const requote = debounce(async () => {
   if (!itemsPayload.value.length) return (quote.value = null);
   quoting.value = true;
   try {
-    quote.value = await ordersApi.quote({ items: itemsPayload.value, delivery: deliveryPayload.value });
+    quote.value = await ordersApi.quote({ items: itemsPayload.value, delivery: deliveryPayload.value, customerId: customer.value?.id });
   } catch (e) {
     notifyError(e, 'No pudimos calcular el total');
   } finally {
     quoting.value = false;
   }
 }, 350);
-watch([itemsPayload, deliveryPayload], requote, { deep: true });
+// Con el cliente cambia la lista de precios (mayorista, etc.): se recalcula.
+watch([itemsPayload, deliveryPayload, () => customer.value?.id], requote, { deep: true });
 
 const isCounter = computed(() => channel.value === 'COUNTER');
 watch(channel, (c) => {
   if (c === 'COUNTER') delivery.type = 'PICKUP';
 });
 
+async function submitQuote() {
+  if (!itemsPayload.value.length) return toast.error('Agrega al menos un producto');
+  if (!customer.value) return toast.error('Elige o crea el cliente', 'La cotización va a nombre de un cliente.');
+  if (!customer.value.id && (customer.value.name.trim().length < 2 || !/^\+?[0-9 ()-]{7,20}$/.test(customer.value.phone)))
+    return toast.error('Escribe nombre y celular válidos del cliente');
+  const email = customer.value.email?.trim();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return toast.error('El correo del cliente no es válido');
+  if (delivery.type === 'DELIVERY' && !delivery.address.trim()) return toast.error('Escribe la dirección de entrega');
+  if (!validUntil.value) return toast.error('Elige hasta cuándo es válida la cotización');
+  saving.value = true;
+  try {
+    const { scheduledFor: _s, ...del } = deliveryPayload.value;
+    const q = await quotesApi.create({
+      items: itemsPayload.value,
+      ...(customer.value.id ? { customerId: customer.value.id } : { customer: { name: customer.value.name.trim(), phone: customer.value.phone.trim(), ...(email ? { email } : {}) } }),
+      delivery: del,
+      validUntil: validUntil.value,
+      notes: notes.value.trim() || undefined,
+      terms: terms.value.trim() || undefined,
+      conversationId,
+    });
+    toast.success(`Cotización No. ${q.number} creada`, 'Ahora puedes descargarla o enviarla al cliente.');
+    await router.replace({ name: 'quote', params: { id: q.id } });
+  } catch (e) {
+    notifyError(e, 'No se pudo crear la cotización');
+  } finally {
+    saving.value = false;
+  }
+}
+
 async function submit() {
+  if (isQuote.value) return submitQuote();
   if (!itemsPayload.value.length) return toast.error('Agrega al menos un producto');
   if (!customer.value && !isCounter.value) return toast.error('Elige o crea el cliente');
   if (customer.value && !customer.value.id && (customer.value.name.trim().length < 2 || !/^\+?[0-9 ()-]{7,20}$/.test(customer.value.phone)))
@@ -262,7 +299,14 @@ const lineQuote = (l: Line) => quote.value?.lines.find((q) => q.variantId === l.
 
 <template>
   <div class="page-container max-w-6xl">
-    <PageHeader title="Nuevo pedido" description="Venta de mostrador, por chat, WhatsApp o preventa. Los precios y totales siempre los calcula el servidor." :back="{ name: 'orders' }" back-label="Pedidos" />
+    <PageHeader
+      v-if="isQuote"
+      title="Nueva cotización"
+      description="Arma la cotización para tu cliente. Los precios, el IVA y los totales los calcula VendeYa con tus precios de hoy."
+      :back="{ name: 'quotes' }"
+      back-label="Cotizaciones"
+    />
+    <PageHeader v-else title="Nuevo pedido" description="Venta de mostrador, por chat, WhatsApp o preventa. Los precios y totales siempre los calcula el servidor." :back="{ name: 'orders' }" back-label="Pedidos" />
     <Alert v-if="chatDraftLoading" variant="info" class="mb-4">{{ route.query.draft === 'ai' ? 'La IA está leyendo la conversación…' : 'Armando el pedido con la conversación…' }}</Alert>
     <Alert v-else-if="chatDraft" :variant="chatDraft.count ? 'success' : 'warning'" class="mb-4" :title="chatDraft.count ? `Pedido armado ${CHAT_SOURCE[chatDraft.source] ?? ''}` : 'No encontré productos en el chat'">
       <template v-if="chatDraft.count">Revisa productos, cantidades, cliente y entrega antes de crearlo.</template>
@@ -317,6 +361,7 @@ const lineQuote = (l: Line) => quote.value?.lines.find((q) => q.variantId === l.
           <div v-else-if="newCustomer && customer" class="grid gap-3 sm:grid-cols-2">
             <FormField label="Nombre" for="nc-name"><Input id="nc-name" v-model="customer.name" maxlength="80" /></FormField>
             <FormField label="Celular" for="nc-phone"><Input id="nc-phone" v-model="customer.phone" type="tel" inputmode="tel" placeholder="300 123 4567" /></FormField>
+            <FormField v-if="isQuote" label="Correo" for="nc-email" optional hint="Para enviarle la cotización en PDF." class="sm:col-span-2"><Input id="nc-email" v-model="customer.email" type="email" inputmode="email" maxlength="120" placeholder="cliente@correo.com" /></FormField>
             <p class="text-xs text-fg-muted sm:col-span-2">Registraremos que el cliente autorizó el tratamiento de sus datos para gestionar el pedido (Ley 1581).</p>
             <Button variant="ghost" size="sm" class="w-fit" @click="(newCustomer = false), (customer = null)">Buscar cliente existente</Button>
           </div>
@@ -334,7 +379,7 @@ const lineQuote = (l: Line) => quote.value?.lines.find((q) => q.variantId === l.
             </ul>
             <div class="mt-3 flex flex-wrap items-center gap-2">
               <Button variant="outline" size="sm" @click="(newCustomer = true), (customer = { name: '', phone: customerQuery.replace(/[^\d+ ]/g, '') })"><UserPlus class="h-4 w-4" /> Cliente nuevo</Button>
-              <span v-if="isCounter" class="text-xs text-fg-muted">Opcional en mostrador.</span>
+              <span v-if="isCounter && !isQuote" class="text-xs text-fg-muted">Opcional en mostrador.</span>
             </div>
           </div>
         </Card>
@@ -363,7 +408,7 @@ const lineQuote = (l: Line) => quote.value?.lines.find((q) => q.variantId === l.
               <FormField label="Barrio" for="d-neigh"><Input id="d-neigh" v-model="delivery.neighborhood" maxlength="80" /></FormField>
               <FormField label="Zona de entrega" for="d-zone"><Select id="d-zone" v-model="delivery.zoneId" :options="zoneOptions" /></FormField>
             </template>
-            <FormField label="Programar para" for="d-when" optional hint="Hora de Colombia."><Input id="d-when" v-model="delivery.scheduledFor" type="datetime-local" /></FormField>
+            <FormField v-if="!isQuote" label="Programar para" for="d-when" optional hint="Hora de Colombia."><Input id="d-when" v-model="delivery.scheduledFor" type="datetime-local" /></FormField>
           </div>
         </Card>
       </div>
@@ -371,10 +416,19 @@ const lineQuote = (l: Line) => quote.value?.lines.find((q) => q.variantId === l.
       <div class="min-w-0 space-y-4 lg:sticky lg:top-20">
         <Card title="Resumen">
           <div class="space-y-4">
-            <FormField label="Canal" for="o-ch"><Select id="o-ch" v-model="channel" :options="channelOptions" /></FormField>
-            <FormField label="Método de pago" for="o-pm"><Select id="o-pm" v-model="paymentMethod" :options="methodOptions" placeholder="Sin definir" /></FormField>
-            <FormField label="Notas" for="o-notes" optional><Textarea id="o-notes" v-model="notes" :rows="2" maxlength="300" /></FormField>
-            <Checkbox v-if="isCounter" v-model="confirmNow">Confirmar y descontar inventario ya (venta de mostrador)</Checkbox>
+            <template v-if="isQuote">
+              <FormField label="Válida hasta" for="q-valid" hint="Por defecto, 15 días. Después de esa fecha la cotización queda vencida.">
+                <Input id="q-valid" v-model="validUntil" type="date" :min="todayBogota()" />
+              </FormField>
+              <FormField label="Notas para el cliente" for="o-notes" optional><Textarea id="o-notes" v-model="notes" :rows="2" maxlength="1000" placeholder="Ej.: Precio especial por volumen." /></FormField>
+              <FormField label="Condiciones" for="q-terms" optional hint="Aparecen al final del PDF. Ej.: forma de pago, tiempo de entrega."><Textarea id="q-terms" v-model="terms" :rows="3" maxlength="2000" /></FormField>
+            </template>
+            <template v-else>
+              <FormField label="Canal" for="o-ch"><Select id="o-ch" v-model="channel" :options="channelOptions" /></FormField>
+              <FormField label="Método de pago" for="o-pm"><Select id="o-pm" v-model="paymentMethod" :options="methodOptions" placeholder="Sin definir" /></FormField>
+              <FormField label="Notas" for="o-notes" optional><Textarea id="o-notes" v-model="notes" :rows="2" maxlength="300" /></FormField>
+              <Checkbox v-if="isCounter" v-model="confirmNow">Confirmar y descontar inventario ya (venta de mostrador)</Checkbox>
+            </template>
           </div>
           <dl class="mt-5 space-y-1.5 border-t border-border pt-4 text-sm" :class="quoting ? 'opacity-60' : ''" aria-live="polite">
             <div class="flex justify-between"><dt class="text-fg-muted">Subtotal</dt><dd class="tabular-nums">{{ formatCOP(quote?.subtotal ?? 0) }}</dd></div>
@@ -382,13 +436,14 @@ const lineQuote = (l: Line) => quote.value?.lines.find((q) => q.variantId === l.
             <div v-if="quote?.taxTotal" class="flex justify-between text-xs"><dt class="text-fg-muted">IVA incluido</dt><dd class="tabular-nums text-fg-muted">{{ formatCOP(quote.taxTotal) }}</dd></div>
             <div class="flex justify-between border-t border-border pt-2 text-lg font-semibold"><dt>Total</dt><dd class="tabular-nums">{{ formatCOP(quote?.total ?? 0) }}</dd></div>
           </dl>
-          <Alert v-if="quote?.issues.length" variant="warning" class="mt-3">
+          <Alert v-if="quote?.issues.length" :variant="isQuote ? 'info' : 'warning'" class="mt-3" :title="isQuote ? 'Puedes cotizar igual' : undefined">
+            <p v-if="isQuote" class="mb-1">La disponibilidad se revisa de nuevo cuando conviertas la cotización en pedido.</p>
             <ul class="list-disc pl-4">
               <li v-for="i in quote.issues" :key="i">{{ i }}</li>
             </ul>
           </Alert>
           <template #footer>
-            <Button block size="lg" :loading="saving" :disabled="!lines.length" @click="submit">Crear pedido</Button>
+            <Button block size="lg" :loading="saving" :disabled="!lines.length" @click="submit">{{ isQuote ? 'Crear cotización' : 'Crear pedido' }}</Button>
           </template>
         </Card>
       </div>

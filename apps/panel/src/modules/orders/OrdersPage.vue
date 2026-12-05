@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { EDOC_STATUS_LABELS, formatCOP, formatDateTime, ORDER_CHANNELS, ORDER_STATUS_LABELS, ORDER_STATUSES } from '@vendeya/shared';
-import { FileCheck2, Plus, Receipt, Search, X } from 'lucide-vue-next';
+import { FileCheck2, FileText, Plus, Receipt, Search, X } from 'lucide-vue-next';
 import { computed, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import PageHeader from '@/components/PageHeader.vue';
@@ -22,6 +22,7 @@ import { toast } from '@/stores/toast';
 import { edocVariant } from '@/modules/einvoicing/api';
 import { useEInvoicingStore } from '@/modules/einvoicing/store';
 import { channelLabel, ordersApi, PAYMENT_STATUS_LABELS, statusVariant, type OrderListItem } from './api';
+import SalesTabs from './SalesTabs.vue';
 
 const auth = useAuthStore();
 const locations = useLocationsStore();
@@ -85,8 +86,12 @@ useRealtime('payment.created', () => void list.load());
 <template>
   <div class="page-container">
     <PageHeader title="Pedidos" description="Todos tus pedidos de catálogo, WhatsApp, chat, mostrador, punto de venta y preventa.">
-      <template v-if="canSell" #actions><Button :to="{ name: 'order-new' }"><Plus class="h-4 w-4" /> Nuevo pedido</Button></template>
+      <template v-if="canSell" #actions>
+        <Button variant="outline" :to="{ name: 'quote-new' }"><FileText class="h-4 w-4" /> Nueva cotización</Button>
+        <Button :to="{ name: 'order-new' }"><Plus class="h-4 w-4" /> Nuevo pedido</Button>
+      </template>
     </PageHeader>
+    <SalesTabs active="orders" />
     <div class="scrollbar-none -mx-4 mb-3 flex gap-1.5 overflow-x-auto px-4">
       <button
         v-for="q in quick"
