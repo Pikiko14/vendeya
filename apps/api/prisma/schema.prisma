@@ -1052,9 +1052,23 @@ model AiUsageLog {
   success      Boolean
   cacheHit     String? // EXACT | SEMANTIC | LIBRARY
   error        String?
+  /// true = la llamada usó la llave de Claude del propio comercio (no descuenta créditos).
+  ownKey       Boolean  @default(false)
   createdAt    DateTime @default(now())
 
   @@index([merchantId, createdAt])
+}
+
+/// Ajustes de IA del comercio. Hoy: su propia llave de Claude (Anthropic), cifrada con AES-256-GCM
+/// (CryptoService). La llave nunca sale hacia el panel: solo los últimos 4 caracteres.
+model MerchantAiSettings {
+  merchantId          String    @id @db.Uuid
+  anthropicKeyEnc     String?
+  anthropicKeyLast4   String?
+  anthropicKeySetAt   DateTime?
+  anthropicKeySetById String?   @db.Uuid
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 }
 
 model AiCache {

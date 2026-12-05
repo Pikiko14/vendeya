@@ -34,12 +34,17 @@ export interface AIProviderPort {
 
 /** Adaptador real: API de Anthropic (Claude). */
 export class AnthropicProvider implements AIProviderPort {
-  readonly name = 'anthropic';
+  readonly name: string;
   private readonly client: Anthropic;
 
-  constructor() {
+  /**
+   * @param apiKey llave a usar; por defecto la de la plataforma (ANTHROPIC_API_KEY). La pasarela construye
+   *   uno con la llave propia del comercio cuando la tiene configurada.
+   */
+  constructor(apiKey: string | undefined = env().ANTHROPIC_API_KEY, name = 'anthropic') {
+    this.name = name;
     // Solo hacia api.anthropic.com (lista blanca de salida); timeout y reintentos acotados.
-    this.client = new Anthropic({ apiKey: env().ANTHROPIC_API_KEY, timeout: 60_000, maxRetries: 2 });
+    this.client = new Anthropic({ apiKey, timeout: 60_000, maxRetries: 2 });
   }
 
   async complete(req: AiRequest): Promise<AiResponse> {

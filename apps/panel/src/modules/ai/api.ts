@@ -9,6 +9,17 @@ export interface AiStatus {
   provider: string;
   usageLast30Days: { feature: string; calls: number; credits: number }[];
   packs: { code: string; credits: number; priceCOP: number }[];
+  /** null si el plan no tiene IA. */
+  ownKey: OwnKeyStatus | null;
+}
+
+/** Llave propia de Claude: el API nunca devuelve la llave, solo "sk-ant-…XXXX". */
+export interface OwnKeyStatus {
+  configured: boolean;
+  masked: string | null;
+  setAt: string | null;
+  canManage: boolean;
+  month: { calls: number; inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number };
 }
 
 export interface ProductSuggestion {
@@ -41,6 +52,7 @@ export interface UsageRow {
   credits: number;
   success: boolean;
   cacheHit: string | null;
+  ownKey?: boolean;
   createdAt: string;
 }
 
@@ -54,6 +66,8 @@ export const aiApi = {
   receipt: (paymentId: string, hint?: string) => http.post<ReceiptResult>(`/ai/receipts/${paymentId}`, hint ? { hint } : {}),
   marketing: (b: { goal: string; productId?: string; channel: string; tone?: string }) => http.post<{ texts: string[]; note: string }>('/ai/marketing-copy', b),
   usage: (params: Record<string, unknown>) => http.get<Paged<UsageRow>>('/ai/usage', { params }),
+  saveOwnKey: (apiKey: string) => http.put<OwnKeyStatus>('/ai/own-key', { apiKey }),
+  removeOwnKey: () => http.delete<OwnKeyStatus>('/ai/own-key'),
   purchase: (code: string) => http.post<{ ok: boolean; credits: number; balance: number }>('/ai/credits/purchase', { code }),
 };
 

@@ -8,12 +8,16 @@ import { RedisService } from '../common/redis.service';
 import { env } from '../config/env';
 import { PlansService } from '../plans/plans.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { AiOwnKeyService, ownKeyErrorMessage } from './ai-own-key.service';
 import { AiRequest, AiResponse, AIProviderPort, AnthropicProvider, MODEL_PRICING, SimulatedProvider } from './ai.port';
 
 export type AiFeature = 'bot' | 'extraction' | 'vision' | 'marketing' | 'image';
 
 /** Créditos por función si la configuración de la plataforma aún no la trae (planes existentes). */
 const DEFAULT_CREDIT_COST: Partial<Record<AiFeature, number>> = { image: 5 };
+
+/** Funciones que no usan Claude (fotos con OpenAI): siguen con créditos aunque haya llave propia. */
+const OWN_KEY_EXCLUDED: ReadonlySet<AiFeature> = new Set<AiFeature>(['image']);
 
 export class AiNotAllowedError extends ForbiddenException {
   constructor(message = 'La IA generativa solo está disponible en el plan Distribuidor') {
@@ -45,6 +49,7 @@ export class AiGatewayService {
     private readonly plans: PlansService,
     private readonly redis: RedisService,
     private readonly audit: AuditService,
+    private readonly ownKeys: AiOwnKeyService,
   ) {
     this.provider = env().AI_MODE === 'live' && env().ANTHROPIC_API_KEY ? new AnthropicProvider() : new SimulatedProvider();
   }
@@ -55,17 +60,19 @@ export class AiGatewayService {
   }
 
   /** Guard de IA (segunda barrera además del guard HTTP): plan Distribuidor + créditos + límite. */
-  async assertAllowed(feature: AiFeature): Promise<{ cost: number; model: string }> {
+  async assertAllowed(feature: AiFeature): Promise<{ cost: number; model: string; provider: AIProviderPort; ownKey: boolean }> {
     const merchantId = requireMerchantId();
     const plan = await this.plans.planFor(merchantId);
     if (!plan.features.includes('ai')) throw new AiNotAllowedError();
     const [models, costs] = await Promise.all([this.plans.platformSetting('aiModels'), this.plans.platformSetting('aiCreditCost')]);
     const cost = costs[feature] ?? DEFAULT_CREDIT_COST[feature] ?? 1;
-    if ((await this.balance(merchantId)) < cost) throw new AiNotAllowedError('No tienes créditos de IA suficientes. Compra un paquete adicional.');
+    // Llave propia de Claude: Anthropic le cobra directo al comercio, no se descuentan créditos.
+    const own = OWN_KEY_EXCLUDED.has(feature) ? null : await this.ownKeys.providerFor(merchantId);
+    if (!own && (await this.balance(merchantId)) < cost) throw new AiNotAllowedError('No tienes créditos de IA suficientes. Compra un paquete adicional.');
     // Rate limit por comercio: 30 llamadas/min.
     const n = await this.redis.hit(`ai-rate:${merchantId}`, 60);
     if (n > 30) throw new AiNotAllowedError('Demasiadas solicitudes de IA por minuto. Intenta en un momento.');
-    return { cost, model: (models as Record<string, string>)[feature] ?? 'claude-haiku-5-5' };
+    return { cost: own ? 0 : cost, model: (models as Record<string, string>)[feature] ?? 'claude-haiku-5-5', provider: own ?? this.provider, ownKey: !!own };
   }
 
   /** Ejecuta una llamada estructurada con caché y validación. */
@@ -80,14 +87,14 @@ export class AiGatewayService {
       library?: () => Promise<T | null>;
     },
   ): Promise<{ data: T; cached: string | null }> {
-    const { cost, model } = await this.assertAllowed(feature);
+    const { cost, model, provider, ownKey } = await this.assertAllowed(feature);
     const merchantId = requireMerchantId();
 
     // 1) Biblioteca (sin costo)
     if (opts.library) {
       const lib = await opts.library();
       if (lib) {
-        await this.log(feature, model, null, true, 'LIBRARY', 0);
+        await this.log(feature, model, null, true, 'LIBRARY', 0, undefined, undefined, ownKey);
         return { data: lib, cached: 'LIBRARY' };
       }
     }
@@ -100,7 +107,7 @@ export class AiGatewayService {
       if (hit) {
         const parsed = opts.schema.safeParse(hit.response);
         if (parsed.success) {
-          await this.log(feature, model, null, true, kind, 0);
+          await this.log(feature, model, null, true, kind, 0, undefined, undefined, ownKey);
           return { data: parsed.data, cached: kind };
         }
       }
@@ -108,9 +115,10 @@ export class AiGatewayService {
     // 4) Modelo
     let res: AiResponse;
     try {
-      res = await this.provider.complete(opts.build(model));
+      res = await provider.complete(opts.build(model));
     } catch (e) {
-      await this.log(feature, model, null, false, null, 0, (e as Error).message);
+      await this.log(feature, model, null, false, null, 0, (e as Error).message, undefined, ownKey);
+      this.throwOwnKeyError(ownKey, e);
       throw new ForbiddenException({ message: 'La IA no está disponible en este momento. Usa el flujo manual.', code: 'AI_UNAVAILABLE' });
     }
     // 5) Validación de salida con Zod (nunca se confía en la salida del modelo)
@@ -122,7 +130,7 @@ export class AiGatewayService {
     }
     const parsed = opts.schema.safeParse(raw);
     if (!parsed.success) {
-      await this.log(feature, model, res, false, null, 0, 'Salida inválida');
+      await this.log(feature, model, res, false, null, 0, 'Salida inválida', undefined, ownKey);
       throw new ForbiddenException({ message: 'La IA devolvió un resultado no válido. Usa el flujo manual.', code: 'AI_INVALID_OUTPUT' });
     }
     // 6) Guardar caché, 7) descontar créditos solo si fue exitoso, 8) registrar
@@ -136,23 +144,34 @@ export class AiGatewayService {
       });
     }
     await this.charge(cost, feature);
-    await this.log(feature, model, res, true, null, cost);
+    await this.log(feature, model, res, true, null, cost, undefined, undefined, ownKey);
     return { data: parsed.data, cached: null };
   }
 
   /** Llamada de conversación con herramientas (bot). Cobra créditos solo si responde. */
-  async converse(feature: AiFeature, build: (model: string) => AiRequest): Promise<{ res: AiResponse; model: string; cost: number }> {
-    const { cost, model } = await this.assertAllowed(feature);
+  async converse(feature: AiFeature, build: (model: string) => AiRequest): Promise<{ res: AiResponse; model: string; cost: number; ownKey: boolean }> {
+    const { cost, model, provider, ownKey } = await this.assertAllowed(feature);
     try {
-      const res = await this.provider.complete(build(model));
-      return { res, model, cost };
+      const res = await provider.complete(build(model));
+      return { res, model, cost, ownKey };
     } catch (e) {
-      await this.log(feature, model, null, false, null, 0, (e as Error).message);
+      await this.log(feature, model, null, false, null, 0, (e as Error).message, undefined, ownKey);
+      this.throwOwnKeyError(ownKey, e);
       throw e;
     }
   }
 
+  /**
+   * Falla de la llave propia (inválida, sin saldo, límite): mensaje claro al comercio. Nunca se cae
+   * silenciosamente a la llave de la plataforma.
+   */
+  private throwOwnKeyError(ownKey: boolean, e: unknown) {
+    const message = ownKey ? ownKeyErrorMessage(e) : null;
+    if (message) throw new ForbiddenException({ message, code: 'AI_OWN_KEY_ERROR' });
+  }
+
   async charge(cost: number, reference: string) {
+    if (cost <= 0) return; // llave propia: nada que descontar
     const merchantId = requireMerchantId();
     await this.prisma.tx(async (tx) => {
       // Serializa los descuentos del comercio para que el saldo nunca quede negativo.
@@ -176,7 +195,7 @@ export class AiGatewayService {
     );
   }
 
-  async log(feature: string, model: string, res: AiResponse | null, success: boolean, cacheHit: string | null, credits: number, error?: string, costUsdOverride?: number) {
+  async log(feature: string, model: string, res: AiResponse | null, success: boolean, cacheHit: string | null, credits: number, error?: string, costUsdOverride?: number, ownKey = false) {
     const p = MODEL_PRICING[model] ?? MODEL_PRICING['claude-haiku-5-5'];
     const u = res?.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const costUsd = costUsdOverride ?? (u.input * p.input + u.output * p.output + u.cacheRead * p.cacheRead + u.cacheWrite * p.input * 1.25) / 1_000_000;
@@ -192,8 +211,9 @@ export class AiGatewayService {
         success,
         cacheHit,
         error: error?.slice(0, 300),
+        ownKey,
       } as never,
     });
-    if (!cacheHit) await this.audit.log('ai.call', 'AiUsageLog', null, null, { feature, model, success, credits, provider: this.provider.name });
+    if (!cacheHit) await this.audit.log('ai.call', 'AiUsageLog', null, null, { feature, model, success, credits, provider: ownKey ? 'anthropic-own-key' : this.provider.name });
   }
 }

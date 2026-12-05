@@ -289,7 +289,7 @@ export class AiService implements AiBotFallback {
     let handoff = false;
     let checkout = false;
     for (let i = 0; i < 4; i++) {
-      const { res, model, cost } = await this.gateway.converse('bot', (m) => ({
+      const { res, model, cost, ownKey } = await this.gateway.converse('bot', (m) => ({
         model: m,
         maxTokens: 700,
         system: [SAFETY, catalog, history],
@@ -298,11 +298,11 @@ export class AiService implements AiBotFallback {
       }));
       if (res.stopReason !== 'tool_use' || !res.toolCalls.length) {
         await this.gateway.charge(cost, 'bot');
-        await this.gateway.log('bot', model, res, true, null, cost);
+        await this.gateway.log('bot', model, res, true, null, cost, undefined, undefined, ownKey);
         if (checkout) return [{ text: res.text || 'Te muestro el resumen para confirmar.', actions: [{ id: 'opt:1', title: 'Finalizar pedido' }] }].map((r) => ((session.options = [{ value: 'checkout', label: 'Finalizar pedido' }]), r));
         return res.text ? [{ text: res.text.slice(0, 1500), handoff }] : null;
       }
-      await this.gateway.log('bot', model, res, true, null, 0);
+      await this.gateway.log('bot', model, res, true, null, 0, undefined, undefined, ownKey);
       messages.push({ role: 'assistant', content: res.content as Anthropic.ContentBlockParam[] });
       const results: Anthropic.ToolResultBlockParam[] = [];
       for (const call of res.toolCalls) {

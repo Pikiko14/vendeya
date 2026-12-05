@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -13,6 +13,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { uploadOptions } from '../products/products.controller';
 import { WorkerExtension } from '../worker/worker-extensions';
 import { AiGatewayService } from './ai-gateway.service';
+import { AiOwnKeyService } from './ai-own-key.service';
 import { AiService } from './ai.service';
 import { ProductImagesAiService } from './product-images-ai.service';
 
@@ -35,6 +36,11 @@ class BulkImagesDto {
   @IsOptional() @IsArray() @ArrayMaxSize(200) @IsUUID('4', { each: true }) productIds?: string[];
 }
 
+class OwnKeyDto {
+  /** El formato exacto lo revisa AiOwnKeyService (mensaje amigable). */
+  @IsString() @Length(20, 260) apiKey: string;
+}
+
 class PackDto {
   @IsString() @Matches(/^[A-Z0-9_]{3,20}$/) code: string;
 }
@@ -49,6 +55,7 @@ export class AiController {
     private readonly plans: PlansService,
     private readonly prisma: PrismaService,
     private readonly productImages: ProductImagesAiService,
+    private readonly ownKeys: AiOwnKeyService,
   ) {}
 
   /** Foto de producto generada con IA (queda de portada, marcada como foto de referencia). */
@@ -84,7 +91,26 @@ export class AiController {
       provider: this.gateway.provider.name,
       usageLast30Days: usage.map((u) => ({ feature: u.feature, calls: u._count._all, credits: u._sum.credits ?? 0 })),
       packs: allowed ? await this.plans.platformSetting('aiCreditPacks') : [],
+      // Llave propia de Claude: solo la versión enmascarada (sk-ant-…XXXX), nunca la llave.
+      ownKey: allowed ? await this.ownKeys.status() : null,
     };
+  }
+
+  /** Prueba (llamada de solo lectura a Anthropic) y guarda cifrada la llave propia de Claude. Solo el propietario. */
+  @RequireFeature('ai')
+  @Roles('OWNER')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Put('own-key')
+  saveOwnKey(@Body() dto: OwnKeyDto) {
+    return this.ownKeys.save(dto.apiKey);
+  }
+
+  /** Quita la llave propia: la IA vuelve a usar los créditos de VendeYa. Solo el propietario. */
+  @RequireFeature('ai')
+  @Roles('OWNER')
+  @Delete('own-key')
+  removeOwnKey() {
+    return this.ownKeys.remove();
   }
 
   @RequireFeature('ai')

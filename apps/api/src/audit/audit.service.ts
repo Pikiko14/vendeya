@@ -5,7 +5,7 @@ import { RedisService } from '../common/redis.service';
 import { env } from '../config/env';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 
-const SENSITIVE_KEYS = /password|token|secret|credential|hash|mfa|document|enc$/i;
+const SENSITIVE_KEYS = /password|token|secret|credential|hash|mfa|document|apikey|api_key|enc$/i;
 
 function scrub(value: unknown): Prisma.InputJsonValue | undefined {
   if (value === undefined || value === null) return undefined;

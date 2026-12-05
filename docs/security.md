@@ -39,7 +39,7 @@ Internet ─▶ Cloudflare (WAF/CDN/DDoS) ─▶ Caddy (TLS, rate limit, CSP) �
 
 **A01 Control de acceso** — Guard global (todo autenticado salvo `@Public`), RBAC, permisos por sede, multi-tenant con extensión de Prisma + RLS (probado en `test/phase1-auth-tenancy.e2e.ts`: un comercio no lee ni modifica datos de otro, y RLS bloquea aunque se omita el filtro en código), guards de plan en backend.
 
-**A02 Criptografía** — argon2id (19 MiB, t=2) con rehash; AES-256-GCM con identificador de llave (`v1:<kid>:…`) para tokens de Meta, llaves de pasarela, credenciales de Baileys y documentos de identidad; exportaciones con celulares enmascarados por defecto; HTTPS/HSTS en Caddy; cookies Secure.
+**A02 Criptografía** — argon2id (19 MiB, t=2) con rehash; AES-256-GCM con identificador de llave (`v1:<kid>:…`) para tokens de Meta, llaves de pasarela, llaves propias de Claude de cada comercio (`MerchantAiSettings.anthropicKeyEnc`, nunca se devuelven al panel: solo `sk-ant-…XXXX`), credenciales de Baileys y documentos de identidad; exportaciones con celulares enmascarados por defecto; HTTPS/HSTS en Caddy; cookies Secure.
 
 **A03 Inyección** — Solo Prisma y `$queryRaw` con plantilla etiquetada (parametrizada). No existe `$queryRawUnsafe` con datos de usuario (solo en la limpieza de la base de pruebas). `ValidationPipe` con `whitelist`, `forbidNonWhitelisted` y `transform`; DTOs de entrada; selects explícitos de salida. El panel y el catálogo no usan `v-html` con contenido del usuario. Exportaciones Excel neutralizan fórmulas.
 
@@ -67,7 +67,7 @@ Internet ─▶ Cloudflare (WAF/CDN/DDoS) ─▶ Caddy (TLS, rate limit, CSP) �
 
 1. Generar una nueva llave (`openssl rand -base64 32`).
 2. Mover la actual a `APP_ENCRYPTION_KEY_PREVIOUS` y poner la nueva en `APP_ENCRYPTION_KEY`; desplegar. El servicio descifra con ambas (cada valor guarda el id de su llave) y cifra con la nueva.
-3. Re-cifrar: reguardar credenciales de WhatsApp/pasarela desde el panel (o ejecutar un script que recorra `Channel.credentialsEnc`, `Merchant.paymentGatewayEnc`, `Customer.documentEnc`, `User.mfaSecretEnc` usando `CryptoService.needsRotation`).
+3. Re-cifrar: reguardar credenciales de WhatsApp/pasarela desde el panel (o ejecutar un script que recorra `Channel.credentialsEnc`, `Merchant.paymentGatewayEnc`, `MerchantAiSettings.anthropicKeyEnc`, `Customer.documentEnc`, `User.mfaSecretEnc` usando `CryptoService.needsRotation`).
 4. Quitar `APP_ENCRYPTION_KEY_PREVIOUS` y desplegar.
 
 ## 5. Pendientes antes de producción
