@@ -2,6 +2,7 @@ import {
   CATEGORY_SHAPES,
   DEFAULT_SECTIONS,
   GLOBAL_TEXTS,
+  PRODUCT_PICK_SECTIONS,
   SECTION_TEXTS,
   findTemplate,
   SECTION_VARIANTS,
@@ -109,7 +110,13 @@ export const storeApi = {
   renameTemplate: (id: string, name: string) => http.patch<{ id: string; name: string }>(`/store/templates/${id}`, { name }),
   deleteTemplate: (id: string) => http.delete<{ ok: true }>(`/store/templates/${id}`),
   /** "Crear plantilla con IA" (usa créditos de IA; errores manejados con `aiTemplateError`). */
-  generateTemplate: (description: string, attempt = 0) => http.post<AiTemplateProposal>('/store/templates/ai', { description, attempt }, { silent: true }),
+  generateTemplate: (description: string, attempt = 0, opts: { images?: boolean } = {}) =>
+    http.post<AiTemplateProposal>('/store/templates/ai', { description, attempt, ...(opts.images ? { images: true } : {}) }, { silent: true }),
+  /** "Ajustar con IA" sobre el borrador: tienda completa, una sección (por id) o una sección nueva. */
+  adjustDesign: (b: { instruction: string; design: StoreDesign; scope: AiAdjustScope; sectionId?: string; position?: number }) =>
+    http.post<AiAdjustResult>('/store/templates/ai/adjust', b, { silent: true }),
+  /** Imágenes con IA para portada, banners y galería (créditos de imagen por cada una generada). */
+  generateImages: (b: { design: StoreDesign; description?: string; sectionId?: string }) => http.post<AiImagesResult>('/store/templates/ai/images', b, { silent: true }),
 };
 
 // ───────────── Mis plantillas y plantillas con IA ─────────────
@@ -125,17 +132,100 @@ export interface SavedTemplate {
   updatedAt: string;
 }
 
+/** Lo que incluye un diseño de la IA (para mostrarlo antes de usarlo). */
+export interface AiDesignSummary {
+  sections: { id: string; type: SectionType; title: string | null; enabled: boolean }[];
+  /** Productos reales del comercio que usa (destacados, ofertas, más vendidos). */
+  products: { id: string; name: string }[];
+  categories: { id: string; name: string }[];
+  brands: string[];
+  /** Fotos de productos usadas en portada, banners o galería. */
+  productPhotos: number;
+  /** Hay testimonios de ejemplo (ocultos) para reemplazar por opiniones reales. */
+  sampleTestimonials: boolean;
+}
+/** Estimado de imágenes con IA (antes de cobrar). */
+export interface AiImageEstimate {
+  slots: number;
+  creditsEach: number;
+  total: number;
+}
+
 export interface AiTemplateProposal {
   name: string;
-  design: StoreDesign;
+  design: EditableDesign;
   /** true = salió de la caché (misma descripción): no usó créditos. */
   cached: boolean;
+  /** Avisos: qué se omitió y por qué (sin ofertas, CSS fuera del plan…). */
+  notes?: string[];
+  summary?: AiDesignSummary;
+  images?: AiImageEstimate;
   /** Créditos de IA que quedan después de generar. */
   balance: number;
 }
 
+export type AiAdjustScope = 'store' | 'section' | 'newSection';
+export interface AiAdjustResult {
+  scope: AiAdjustScope;
+  /** Diseño completo (alcance «store»). */
+  design?: EditableDesign;
+  /** Sección nueva o modificada (alcances «section» y «newSection»). */
+  section?: EditableSection;
+  position?: number;
+  /** Id de la sección que se reemplaza (alcance «section»). */
+  replaces?: string | null;
+  notes: string[];
+  cached: boolean;
+  summary?: AiDesignSummary;
+  images?: AiImageEstimate;
+  balance: number;
+}
+export interface AiImagesResult {
+  design: EditableDesign;
+  generated: number;
+  failed: number;
+  credits: number;
+  balance: number;
+  message?: string;
+}
+
 /** Créditos que usa cada plantilla con IA (valor por defecto del API; el superadmin puede cambiarlo). */
 export const AI_TEMPLATE_CREDITS = 3;
+/** Créditos por sección con IA (nueva o cambiada). */
+export const AI_SECTION_CREDITS = 1;
+/** Créditos por imagen generada con IA (la llave propia de Claude no cubre imágenes). */
+export const AI_IMAGE_CREDITS = 5;
+/** Máximo de imágenes que genera una plantilla (portada, banners y galería). */
+export const AI_MAX_IMAGES = 6;
+
+/** Ejemplos de cambios para «Ajustar con IA». */
+export const AI_ADJUST_EXAMPLES = ['Pon todo en verde', 'Agrega preguntas frecuentes sobre domicilios', 'Quita el banner de ofertas', 'Cambia los textos a un tono más formal'];
+/** Ejemplos para «Nueva sección con IA». */
+export const AI_SECTION_EXAMPLES = ['Una sección de preguntas sobre domicilios', 'Un banner de ofertas de fin de mes', 'Mis productos más vendidos en carrusel', 'Las marcas que manejo'];
+/** Ejemplos para «Cambiar diseño con IA» de una sección. */
+export const AI_SECTION_EDIT_EXAMPLES = ['Hazla más llamativa', 'Cambia a 3 columnas', 'Fondo oscuro y texto más corto', 'Centra el texto'];
+
+/**
+ * Resumen en lenguaje sencillo de lo que cambió entre dos diseños (para el aviso después de ajustar
+ * con IA). Lista corta: secciones agregadas o quitadas, colores, letras y textos.
+ */
+export function describeDesignChanges(before: { tokens: ThemeTokens; sections: { id: string; type: SectionType; title?: string | null }[]; copy?: Record<string, string> }, after: typeof before): string[] {
+  const out: string[] = [];
+  const label = (s: { type: SectionType; title?: string | null }) => s.title?.trim() || SECTION_LABELS[s.type].split(' (')[0]!;
+  const ids = new Set(before.sections.map((s) => s.id));
+  const next = new Set(after.sections.map((s) => s.id));
+  const added = after.sections.filter((s) => !ids.has(s.id));
+  const removed = before.sections.filter((s) => !next.has(s.id));
+  if (added.length) out.push(`Agregó: ${added.map(label).join(', ')}`);
+  if (removed.length) out.push(`Quitó: ${removed.map(label).join(', ')}`);
+  if (before.tokens.primary !== after.tokens.primary || before.tokens.accent !== after.tokens.accent || before.tokens.background !== after.tokens.background || before.tokens.mode !== after.tokens.mode) out.push('Cambió los colores');
+  if (before.tokens.fontHeading !== after.tokens.fontHeading || before.tokens.fontBody !== after.tokens.fontBody) out.push('Cambió las letras');
+  if (JSON.stringify(before.copy ?? {}) !== JSON.stringify(after.copy ?? {})) out.push('Cambió textos de la tienda');
+  const kept = after.sections.filter((s) => ids.has(s.id));
+  const changed = kept.filter((s) => JSON.stringify(s) !== JSON.stringify(before.sections.find((b) => b.id === s.id)));
+  if (changed.length) out.push(`Ajustó: ${changed.map(label).join(', ')}`);
+  return out.length ? out : ['Sin cambios visibles'];
+}
 
 /** Ejemplos para inspirar al comercio (se pueden tocar para usarlos). */
 export const AI_TEMPLATE_EXAMPLES = [
@@ -592,6 +682,9 @@ export function cleanSections(sections: EditableSection[], opts: { keepEmptyItem
       if (hero) out.hero = hero;
     }
     if (s.type === 'categories' && s.categoryDisplay) out.categoryDisplay = categoryDisplayOf(s);
+    // Productos y categorías elegidos (por la IA o el comercio); vacío = automático.
+    if ((PRODUCT_PICK_SECTIONS as readonly string[]).includes(s.type) && s.productIds?.length) out.productIds = [...s.productIds];
+    if (s.type === 'categories' && s.categoryIds?.length) out.categoryIds = [...s.categoryIds];
     const allowed = Object.keys(SECTION_TEXTS[s.type]);
     const texts = Object.fromEntries(Object.entries(s.texts ?? {}).filter(([k, v]) => allowed.includes(k) && typeof v === 'string' && v.trim() !== '').map(([k, v]) => [k, v.trim()]));
     if (Object.keys(texts).length) out.texts = texts;

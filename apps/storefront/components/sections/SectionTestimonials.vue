@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { initials } from '~/utils/availability';
 import { Quote, Star } from 'lucide-vue-next';
-import { sectionVariant } from '@vendeya/shared';
+import { isSampleTestimonial, sectionVariant } from '@vendeya/shared';
 import type { StoreInfo, StoreSection } from '~/types/api';
 
 /**
@@ -12,7 +12,9 @@ import type { StoreInfo, StoreSection } from '~/types/api';
 const props = defineProps<{ section: StoreSection; store?: StoreInfo }>();
 const pv = usePreviewAttrs();
 const variant = computed(() => sectionVariant(props.section));
-const items = computed(() => props.section.items ?? []);
+// Los testimonios de ejemplo (plantilla con IA) solo se ven en la vista previa del editor, nunca al público.
+const preview = useVyPreview();
+const items = computed(() => (props.section.items ?? []).filter((t) => preview.value || !isSampleTestimonial(t)));
 const title = computed(() => props.section.title || 'Lo que dicen nuestros clientes');
 const indexed = computed(() => items.value.map((t, i) => ({ t, i })));
 /** Marquesina: con 4+ reseñas se reparten en dos filas (cada una aparece una sola vez). */

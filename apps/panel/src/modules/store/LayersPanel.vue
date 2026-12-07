@@ -25,6 +25,7 @@ import {
   RectangleHorizontal,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Star,
   Trash2,
   TrendingUp,
@@ -54,6 +55,8 @@ const emit = defineEmits<{
   duplicate: [index: number];
   remove: [index: number];
   add: [type: SectionType];
+  /** «Nueva sección con IA» (describe la sección y la IA la arma). */
+  addAi: [];
 }>();
 
 const SECTION_ICONS: Record<SectionType, Component> = {
@@ -189,6 +192,16 @@ const rowClass = (active: boolean) =>
         @click="adding = !adding"
       >
         <Plus class="h-4 w-4" aria-hidden="true" /> Agregar sección
+      </button>
+      <button
+        type="button"
+        class="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
+        data-testid="nueva-seccion-ia"
+        :disabled="sections.length >= MAX_SECTIONS"
+        title="Describe la sección que quieres y la IA la arma con tus productos"
+        @click="emit('addAi')"
+      >
+        <Sparkles class="h-4 w-4" aria-hidden="true" /> Nueva sección con IA
       </button>
       <ul v-if="adding" class="mt-1 max-h-80 space-y-0.5 overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-pop" aria-label="Tipos de sección">
         <li v-for="t in addable" :key="t">

@@ -40,7 +40,7 @@ const SETTINGS_SCHEMAS: Record<string, z.ZodTypeAny> = {
   waTariffs: z.object({ marketingCOP: z.number().int().min(0).max(10_000), utilityCOP: z.number().int().min(0).max(10_000), serviceCOP: z.number().int().min(0).max(10_000), freeServicePerMonth: z.number().int().min(0).max(1_000_000) }).strict(),
   aiCreditPacks: z.array(z.object({ code: z.string().regex(/^[A-Z0-9_]{3,20}$/), credits: z.number().int().min(1).max(1_000_000), priceCOP: z.number().int().min(0).max(100_000_000) }).strict()).max(10),
   aiModels: z.object({ bot: z.string().regex(/^claude-[a-z0-9-]+$/), extraction: z.string().regex(/^claude-[a-z0-9-]+$/), vision: z.string().regex(/^claude-[a-z0-9-]+$/), marketing: z.string().regex(/^claude-[a-z0-9-]+$/) }).strict(),
-  aiCreditCost: z.object({ bot: z.number().int().min(0).max(100), extraction: z.number().int().min(0).max(100), vision: z.number().int().min(0).max(100), marketing: z.number().int().min(0).max(100), image: z.number().int().min(0).max(100).optional(), storeTemplate: z.number().int().min(0).max(100).optional() }).strict(),
+  aiCreditCost: z.object({ bot: z.number().int().min(0).max(100), extraction: z.number().int().min(0).max(100), vision: z.number().int().min(0).max(100), marketing: z.number().int().min(0).max(100), image: z.number().int().min(0).max(100).optional(), storeTemplate: z.number().int().min(0).max(100).optional(), storeSection: z.number().int().min(0).max(100).optional() }).strict(),
 };
 
 /**

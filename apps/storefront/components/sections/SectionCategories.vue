@@ -15,7 +15,14 @@ import type { StoreInfo, StoreSection } from '~/types/api';
  */
 const props = defineProps<{ section: StoreSection; store: StoreInfo }>();
 const { to } = useStoreLinks();
-const roots = computed(() => props.store.categories.filter((c) => !c.parentId));
+/** Categorías elegidas (IA o comercio) en su orden; sin elección, todas las principales. */
+const roots = computed(() => {
+  const ids = props.section.categoryIds ?? [];
+  if (!ids.length) return props.store.categories.filter((c) => !c.parentId);
+  const byId = new Map(props.store.categories.map((c) => [c.id, c]));
+  const chosen = ids.map((id) => byId.get(id)).filter((c): c is NonNullable<typeof c> => !!c);
+  return chosen.length ? chosen : props.store.categories.filter((c) => !c.parentId);
+});
 const theme = useStoreTheme();
 const variant = computed(() => sectionVariant(props.section));
 const pattern = computed(() => theme.value.tokens.pattern);

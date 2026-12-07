@@ -449,6 +449,19 @@ export const categoryDisplaySchema = z
   .strict();
 export type CategoryDisplay = z.infer<typeof categoryDisplaySchema>;
 
+/** Secciones que pueden mostrar productos elegidos uno a uno (`productIds`). */
+export const PRODUCT_PICK_SECTIONS = ['featured', 'offers', 'bestsellers'] as const satisfies readonly SectionType[];
+
+/**
+ * Testimonios de ejemplo: la IA NUNCA inventa opiniones de clientes. Si propone la sección, va oculta
+ * y con textos que empiezan por este prefijo para que el comercio los reemplace por opiniones reales.
+ * El catálogo público no muestra un testimonio de ejemplo y el editor no deja publicarlo visible.
+ */
+export const SAMPLE_TESTIMONIAL_PREFIX = 'Ejemplo:';
+export function isSampleTestimonial(it: { title?: string | null; author?: string | null }): boolean {
+  return (it.title ?? '').trim().toLowerCase().startsWith(SAMPLE_TESTIMONIAL_PREFIX.toLowerCase());
+}
+
 export const storeSectionSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9-]{1,40}$/),
@@ -480,9 +493,25 @@ export const storeSectionSchema = z
     hero: heroOptionsSchema.optional(),
     /** Sección de categorías: imágenes o solo nombres, y forma. */
     categoryDisplay: categoryDisplaySchema.optional(),
+    /**
+     * Productos elegidos (destacados, ofertas, más vendidos) en el orden en que se muestran. Vacío =
+     * automático (marcados como destacados / con precio de oferta). Las ofertas siguen filtrando por
+     * precio de oferta vigente, así que una oferta vencida desaparece sola.
+     */
+    productIds: z.array(z.string().uuid()).max(12).optional(),
+    /** Categorías que muestra la sección de categorías, en su orden. Vacío = todas las principales. */
+    categoryIds: z.array(z.string().uuid()).max(20).optional(),
   })
   .strict()
   .superRefine((s, ctx) => {
+    if (s.productIds?.length && !(PRODUCT_PICK_SECTIONS as readonly string[]).includes(s.type)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['productIds'], message: 'Esta sección no muestra productos elegidos' });
+    }
+    if (s.categoryIds?.length && s.type !== 'categories') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['categoryIds'], message: 'Esta sección no muestra categorías elegidas' });
+    for (const k of ['productIds', 'categoryIds'] as const) {
+      const list = s[k] ?? [];
+      if (new Set(list).size !== list.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [k], message: 'Hay elementos repetidos' });
+    }
     if (s.variant && !(SECTION_VARIANTS[s.type] as readonly string[]).includes(s.variant)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['variant'], message: `Variante no válida para la sección ${s.type}` });
     }

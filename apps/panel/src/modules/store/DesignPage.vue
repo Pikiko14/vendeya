@@ -34,6 +34,7 @@ import {
   Trash2,
   Undo2,
   Upload,
+  Wand2,
 } from 'lucide-vue-next';
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
@@ -63,11 +64,15 @@ import {
   storeApi,
   STOREFRONT_URL,
   toDesignPayload,
+  type AiAdjustResult,
+  type AiAdjustScope,
+  type AiImagesResult,
   type CustomCss,
   type EditableDesign,
   type EditableSection,
   type SavedTemplate,
 } from './api';
+import AiAdjustDialog from './AiAdjustDialog.vue';
 import AiTemplateDialog from './AiTemplateDialog.vue';
 import MyTemplates from './MyTemplates.vue';
 import {
@@ -412,13 +417,51 @@ function openAi() {
 }
 /** Diseño actual (para guardarlo como plantilla propia). */
 const currentDesign = (): StoreDesign => payload.value;
-function useAiTemplate(p: { name: string; design: StoreDesign }) {
+function useAiTemplate(p: { name: string; design: EditableDesign }) {
   aiOpen.value = false;
   // Lo que pidió el comercio es el estilo de la IA: por defecto no se mezclan sus colores ni textos.
   keepColors.value = false;
   keepContent.value = false;
-  pendingExtra.value = { source: 'ai', copy: p.design.copy };
+  pendingExtra.value = { source: 'ai', copy: p.design.copy, customCss: p.design.customCss };
   pending.value = asStoreTemplate(p, { ai: true });
+}
+
+// ── IA sobre el borrador: ajustar la tienda, nueva sección o cambiar una sección ──
+const adjustOpen = ref(false);
+const adjustScope = ref<AiAdjustScope>('store');
+const adjustSection = ref<EditableSection | null>(null);
+const adjustPosition = ref<number | undefined>(undefined);
+function openAdjust(scope: AiAdjustScope, section: EditableSection | null = null) {
+  if (!auth.can('ai')) return ui.showUpgrade({ feature: 'ai' });
+  if (!validation.value.ok) return toast.error('Primero corrige los errores del diseño', 'La IA trabaja sobre tu borrador y este tiene campos por corregir.');
+  adjustScope.value = scope;
+  adjustSection.value = section;
+  if (scope === 'newSection') {
+    // Debajo de la sección seleccionada o, si no hay, antes del listado de productos.
+    const sel = sections.value.findIndex((x) => x.id === selectedId.value);
+    const prod = sections.value.findIndex((x) => x.type === 'products');
+    adjustPosition.value = sel >= 0 ? sel + 1 : prod >= 0 ? prod : sections.value.length;
+  }
+  adjustOpen.value = true;
+}
+/** Aplica el resultado de la IA como borrador (un solo paso de deshacer). */
+function applyAdjust(r: AiAdjustResult) {
+  commit();
+  if (r.design) applyDesign(r.design);
+  else if (r.section) {
+    const next = [...sections.value];
+    const i = r.replaces ? next.findIndex((x) => x.id === r.replaces) : -1;
+    if (i >= 0) next.splice(i, 1, r.section);
+    else next.splice(Math.min(r.position ?? next.length, next.length), 0, r.section);
+    sections.value = next;
+    view.value = { kind: 'layer', id: r.section.id };
+  }
+  commit();
+}
+function applyAiImages(r: AiImagesResult) {
+  commit();
+  applyDesign(r.design);
+  commit();
 }
 function useSavedTemplate(t: SavedTemplate) {
   keepColors.value = false;
@@ -652,6 +695,7 @@ const DEVICES = [
       <Button variant="ghost" size="icon" :disabled="!past.length" aria-label="Deshacer (Ctrl+Z)" title="Deshacer (Ctrl+Z)" @click="undo"><Undo2 class="h-4 w-4" /></Button>
       <Button variant="ghost" size="icon" :disabled="!future.length" aria-label="Rehacer (Ctrl+Shift+Z)" title="Rehacer (Ctrl+Shift+Z)" @click="redo"><Redo2 class="h-4 w-4" /></Button>
       <Button variant="outline" size="sm" :title="auth.can('ai') ? 'Describe tu tienda y la IA arma colores, textos y secciones' : 'Disponible en el plan Distribuidor'" @click="openAi"><Sparkles class="h-4 w-4 text-amber-500" /><span class="hidden sm:inline">Plantilla con IA</span></Button>
+      <Button variant="outline" size="sm" data-testid="ajustar-ia" :title="auth.can('ai') ? 'Escribe un cambio («pon todo en verde») y la IA lo aplica a tu borrador' : 'Disponible en el plan Distribuidor'" @click="openAdjust('store')"><Wand2 class="h-4 w-4 text-amber-500" /><span class="hidden sm:inline">Ajustar con IA</span></Button>
       <Button variant="outline" size="sm" :href="storeUrl" target="_blank" aria-label="Ver tienda (se abre en otra pestaña)"><ExternalLink class="h-4 w-4" /><span class="hidden sm:inline">Ver tienda</span></Button>
       <DropdownMenu align="end">
         <template #trigger>
@@ -659,6 +703,8 @@ const DEVICES = [
         </template>
         <DropdownItem :icon="LayoutTemplate" @select="galleryOpen = true">Cambiar plantilla</DropdownItem>
         <DropdownItem :icon="Sparkles" @select="openAi">Crear plantilla con IA</DropdownItem>
+        <DropdownItem :icon="Wand2" @select="openAdjust('store')">Ajustar con IA</DropdownItem>
+        <DropdownItem :icon="Sparkles" @select="openAdjust('newSection')">Nueva sección con IA</DropdownItem>
         <DropdownItem :icon="RotateCcw" :disabled="!currentTemplate" @select="resetTemplate">Restablecer plantilla</DropdownItem>
         <DropdownItem :icon="Trash2" :disabled="!hasDraft" danger @select="discard">Descartar cambios</DropdownItem>
       </DropdownMenu>
@@ -689,6 +735,7 @@ const DEVICES = [
           @duplicate="duplicateAt"
           @remove="removeAt"
           @add="addSection"
+          @add-ai="openAdjust('newSection')"
         />
       </aside>
 
@@ -750,6 +797,7 @@ const DEVICES = [
               @duplicate="duplicateAt"
               @remove="removeAt"
               @add="addSection"
+              @add-ai="openAdjust('newSection')"
             />
           </div>
         </details>
@@ -798,6 +846,7 @@ const DEVICES = [
               @duplicate="duplicateAt(sections.indexOf(selectedSection))"
               @remove="removeAt(sections.indexOf(selectedSection))"
               @reset="resetSelected"
+              @ai="openAdjust('section', selectedSection)"
             />
           </template>
           <p v-else class="text-sm text-fg-muted">Selecciona una capa a la izquierda o haz clic sobre un elemento de la vista previa.</p>
@@ -815,6 +864,7 @@ const DEVICES = [
     </Dialog>
 
     <AiTemplateDialog v-model:open="aiOpen" @apply="useAiTemplate" />
+    <AiAdjustDialog v-model:open="adjustOpen" :scope="adjustScope" :section="adjustSection" :position="adjustPosition" :get-design="currentDesign" @apply="applyAdjust" @images="applyAiImages" @undo="undo" />
     <Dialog v-model:open="applyOpen" :title="pending ? `Usar la plantilla «${pending.name}»` : ''" :description="pendingLabel" size="md">
       <div v-if="pending" class="space-y-4">
         <div class="overflow-hidden rounded-xl border border-border"><TemplateThumb :template="pending" /></div>

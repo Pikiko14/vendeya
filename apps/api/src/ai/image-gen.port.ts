@@ -86,3 +86,22 @@ export function productImagePrompt(p: { name: string; category?: string | null; 
   ];
   return parts.filter(Boolean).join(' ');
 }
+
+/**
+ * Instrucción para imágenes de la tienda (portada, banners, galería). Los datos del comercio se
+ * limpian y se tratan como descripción; se pide una foto publicitaria sin texto, logotipos, marcas ni
+ * personas reconocibles (no imita marcas registradas ni inventa clientes).
+ */
+export function storeImagePrompt(p: { storeName: string; businessType?: string | null; description?: string | null; label?: string | null; kind: 'hero' | 'banner' | 'gallery' }): string {
+  const clean = (s: string | null | undefined, n: number) => (s ?? '').replace(/[\r\n<>{}`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+  const what = p.kind === 'hero' ? 'Imagen de portada amplia para una tienda en línea' : p.kind === 'banner' ? 'Imagen promocional para un banner de una tienda en línea' : 'Fotografía de ambiente para la galería de una tienda en línea';
+  return [
+    `${what} colombiana${p.businessType ? ` (tipo de negocio: ${clean(p.businessType, 40)})` : ''}.`,
+    p.description ? `Estilo y productos del negocio: ${clean(p.description, 300)}.` : '',
+    p.label ? `Tema: ${clean(p.label, 120)}.` : '',
+    'Fotografía profesional, composición limpia con espacio libre para texto, iluminación natural, colores armoniosos.',
+    'Sin texto, sin letras, sin logotipos ni marcas visibles, sin personas reconocibles, sin marcas de agua.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}

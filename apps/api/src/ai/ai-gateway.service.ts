@@ -11,10 +11,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AiOwnKeyService, ownKeyErrorMessage } from './ai-own-key.service';
 import { AiRequest, AiResponse, AIProviderPort, AnthropicProvider, MODEL_PRICING, SimulatedProvider } from './ai.port';
 
-export type AiFeature = 'bot' | 'extraction' | 'vision' | 'marketing' | 'image' | 'storeTemplate';
+export type AiFeature = 'bot' | 'extraction' | 'vision' | 'marketing' | 'image' | 'storeTemplate' | 'storeSection';
 
 /** Créditos por función si la configuración de la plataforma aún no la trae (planes existentes). */
-const DEFAULT_CREDIT_COST: Partial<Record<AiFeature, number>> = { image: 5, storeTemplate: 3 };
+const DEFAULT_CREDIT_COST: Partial<Record<AiFeature, number>> = { image: 5, storeTemplate: 3, storeSection: 1 };
 
 /** Funciones que no usan Claude (fotos con OpenAI): siguen con créditos aunque haya llave propia. */
 const OWN_KEY_EXCLUDED: ReadonlySet<AiFeature> = new Set<AiFeature>(['image']);
@@ -57,6 +57,12 @@ export class AiGatewayService {
   async balance(merchantId = requireMerchantId()) {
     const last = await this.prisma.db.creditLedger.findFirst({ where: { merchantId }, orderBy: { createdAt: 'desc' }, select: { balanceAfter: true } });
     return last?.balanceAfter ?? 0;
+  }
+
+  /** Créditos que cuesta una función (solo lectura; para mostrar estimados antes de cobrar). */
+  async creditCost(feature: AiFeature): Promise<number> {
+    const costs = (await this.plans.platformSetting('aiCreditCost')) as Partial<Record<AiFeature, number>>;
+    return costs[feature] ?? DEFAULT_CREDIT_COST[feature] ?? 1;
   }
 
   /** Guard de IA (segunda barrera además del guard HTTP): plan Distribuidor + créditos + límite. */

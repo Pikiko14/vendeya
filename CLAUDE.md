@@ -82,8 +82,13 @@ Los e2e del API usan la base `vendeya_test` (ver `apps/api/test/setup-env.ts`); 
 - No hagas push ni despliegues sin que el usuario lo pida.
 
 ## Estado y pendientes (actualízalo al terminar algo grande)
-Hecho: catálogo y editor visual con plantillas, banners y CSS seguro, "Crear plantilla con IA" (3 créditos,
-salida saneada con listas blancas) y "Mis plantillas"; pedidos; inventario y kardex; POS con
+Hecho: catálogo y editor visual con plantillas, banners y CSS seguro; tienda con IA: "Crear plantilla con IA"
+(3 créditos; los 16 tipos de sección, todos los tokens y textos globales; productos, categorías, marcas, domicilios,
+pagos y horario REALES leídos en el API; ids ajenos descartados; ofertas solo con precio de oferta; CSS solo con
+plan; imágenes opcionales a 5 créditos c/u cobrando solo las generadas, si no fotos de sus productos), "Ajustar con
+IA" (3), "Nueva sección / Cambiar diseño con IA" (1 crédito, `aiCreditCost.storeSection`), todo saneado con
+listas blancas y validado antes de cobrar; testimonios: la IA nunca inventa opiniones (ejemplos «Ejemplo: …»
+ocultos, el catálogo no los muestra y el editor no deja publicarlos visibles); y "Mis plantillas"; pedidos; inventario y kardex; POS con
 caja, arqueo, ventas del turno y control de stock; Chat Center en tiempo real y bot (básico sin IA; IA solo
 plan Distribuidor); facturación DIAN (proveedor simulado); Wompi para planes y tiendas; R2 para archivos;
 contabilidad fases 1–3 (núcleo, compras y gastos, impuestos A y B); datos fiscales unificados; página promocional;
