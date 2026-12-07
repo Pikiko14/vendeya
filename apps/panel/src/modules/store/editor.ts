@@ -3,6 +3,7 @@ import {
   contrastRatio,
   findTemplate,
   GLOBAL_TEXTS,
+  isSampleTestimonial,
   readableOn,
   safeUrlSchema,
   SECTION_TEXTS,
@@ -56,6 +57,11 @@ export function validateDesign(
   // Reglas del editor más estrictas que el esquema: enlaces externos de banners solo con https.
   const extra: Record<string, string> = {};
   for (const s of sections) {
+    // Testimonios de ejemplo (de la IA): no se publican visibles hasta poner opiniones reales.
+    if (s.type === 'testimonials' && s.enabled !== false) {
+      const i = (s.items ?? []).findIndex((it) => isSampleTestimonial(it));
+      if (i >= 0) extra[`${s.id}.items.${i}.title`] = 'Reemplaza este texto de ejemplo por la opinión real de un cliente (o oculta la sección)';
+    }
     if (s.type !== 'imageBanner') continue;
     (s.slides ?? []).forEach((b, i) => {
       if (b.linkAction !== 'url') return;

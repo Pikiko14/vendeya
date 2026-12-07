@@ -149,7 +149,7 @@ export class PublicCatalogService {
     );
   }
 
-  async products(slug: string, q: { q?: string; category?: string; page?: number; pageSize?: number; featured?: boolean; offers?: boolean }) {
+  async products(slug: string, q: { q?: string; category?: string; page?: number; pageSize?: number; featured?: boolean; offers?: boolean; ids?: string }) {
     return this.withStore(slug, async (ref) => {
       const key = createHash('sha1').update(JSON.stringify(q)).digest('hex').slice(0, 16);
       return this.redis.cached(`store:${ref.id}:products:${key}`, 60, async () => {
@@ -157,6 +157,11 @@ export class PublicCatalogService {
         const page = Math.max(q.page ?? 1, 1);
         let ids: string[] | undefined;
         if (q.q) ids = (await this.search.search(q.q, 60, { publicOnly: true, channel: 'CATALOG' })).map((r) => r.id);
+        // Productos elegidos de una sección (en su orden). Solo los de esta tienda: RLS + filtros públicos.
+        if (q.ids) {
+          const picked = [...new Set(q.ids.split(',').map((x) => x.toLowerCase()))].slice(0, 24);
+          ids = ids ? picked.filter((x) => ids!.includes(x)) : picked;
+        }
         let categoryIds: string[] | undefined;
         if (q.category) {
           const all = await this.prisma.db.category.findMany({ where: { deletedAt: null }, select: { id: true, slug: true, parentId: true } });

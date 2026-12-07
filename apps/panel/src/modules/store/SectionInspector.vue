@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  isSampleTestimonial,
   SECTION_BACKGROUNDS,
   SECTION_VARIANTS,
   sectionVariant,
@@ -65,7 +66,7 @@ const props = defineProps<{
   index?: number;
   total?: number;
 }>();
-const emit = defineEmits<{ duplicate: []; remove: []; reset: []; move: [dir: -1 | 1] }>();
+const emit = defineEmits<{ duplicate: []; remove: []; reset: []; move: [dir: -1 | 1]; ai: [] }>();
 const tab = defineModel<InspectorTab>('tab', { default: 'content' });
 
 const s = computed(() => props.section);
@@ -79,6 +80,9 @@ const sub = (prefix: string) =>
 const fid = (k: string) => `si-${k}-${s.value.id}`;
 
 // ── Contenido ──
+const pickedProducts = computed(() => (has('featured', 'offers', 'bestsellers') ? (s.value.productIds?.length ?? 0) : 0));
+const pickedCategories = computed(() => (has('categories') ? (s.value.categoryIds?.length ?? 0) : 0));
+const sampleTestimonials = computed(() => has('testimonials') && (s.value.items ?? []).some((i) => isSampleTestimonial(i)));
 const isBanner = computed(() => has('imageBanner'));
 const textHidden = computed(() => has('hero') && !!s.value.hero?.hideText);
 const showText = computed(() => !isBanner.value);
@@ -175,6 +179,7 @@ const errorList = computed(() => Object.entries(props.errors));
         <Eye v-if="s.enabled" class="h-4 w-4" /><EyeOff v-else class="h-4 w-4" />
       </Button>
       <span class="flex-1" />
+      <Button variant="ghost" size="sm" class="text-primary" data-testid="seccion-ia" title="Describe el cambio y la IA rediseña solo esta sección" @click="emit('ai')"><Sparkles class="h-4 w-4" /> Cambiar con IA</Button>
       <Button variant="ghost" size="icon-sm" class="text-danger" aria-label="Eliminar sección" title="Eliminar sección" @click="emit('remove')"><Trash2 class="h-4 w-4" /></Button>
     </div>
 
@@ -194,6 +199,18 @@ const errorList = computed(() => Object.entries(props.errors));
 
     <!-- ─────────── Contenido ─────────── -->
     <div v-show="tab === 'content'" class="space-y-4">
+      <!-- Productos y categorías elegidos (por la IA o por ti); sin elección se muestran solos -->
+      <div v-if="pickedProducts" class="flex items-center justify-between gap-2 rounded-lg bg-muted/50 p-2.5 text-xs text-fg-muted" data-testid="productos-elegidos">
+        <span>Muestra {{ pickedProducts }} {{ pickedProducts === 1 ? 'producto elegido' : 'productos elegidos' }}.</span>
+        <Button variant="ghost" size="sm" @click="s.productIds = undefined">Mostrar automáticamente</Button>
+      </div>
+      <div v-if="pickedCategories" class="flex items-center justify-between gap-2 rounded-lg bg-muted/50 p-2.5 text-xs text-fg-muted">
+        <span>Muestra {{ pickedCategories }} {{ pickedCategories === 1 ? 'categoría elegida' : 'categorías elegidas' }}.</span>
+        <Button variant="ghost" size="sm" @click="s.categoryIds = undefined">Mostrar todas</Button>
+      </div>
+      <Alert v-if="sampleTestimonials" variant="warning" class="text-xs" data-testid="testimonios-ejemplo">
+        Estos testimonios son <strong>textos de ejemplo</strong>. Reemplázalos por opiniones reales de tus clientes antes de mostrar la sección; mientras tengan ejemplos, no se publican.
+      </Alert>
       <BannerEditor v-if="isBanner" :section="s" :categories="categories" :errors="sub('slides')" />
 
       <!-- Portada: imagen primero, con el interruptor de «solo imagen» a la mano -->

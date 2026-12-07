@@ -1030,7 +1030,7 @@ export function findTemplate(id: string): StoreTemplate | undefined {
 }
 
 /** Campos de contenido que el comercio ya escribió y que se conservan al cambiar de plantilla. */
-const CONTENT_KEYS = ['title', 'subtitle', 'ctaLabel', 'mediaKey', 'mediaUrl', 'endsAt', 'items'] as const;
+const CONTENT_KEYS = ['title', 'subtitle', 'ctaLabel', 'mediaKey', 'mediaUrl', 'endsAt', 'items', 'productIds', 'categoryIds'] as const;
 
 export interface ApplyTemplateOptions {
   /** Conserva los colores de marca actuales (principal, acento, fondo). */

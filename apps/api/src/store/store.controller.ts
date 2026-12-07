@@ -30,6 +30,8 @@ class PublicProductsQuery {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(60) pageSize?: number;
   @IsOptional() @Transform(({ value }) => value === 'true' || value === true) @IsBoolean() featured?: boolean;
   @IsOptional() @Transform(({ value }) => value === 'true' || value === true) @IsBoolean() offers?: boolean;
+  /** Productos elegidos de una sección (ids separados por coma, en orden). */
+  @IsOptional() @IsString() @Matches(/^[0-9a-f-]{36}(,[0-9a-f-]{36}){0,23}$/i) ids?: string;
 }
 
 class EventDto {

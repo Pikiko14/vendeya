@@ -15,10 +15,15 @@ const { get } = useApi();
 const theme = useStoreTheme();
 const pv = usePreviewAttrs();
 const kind = computed(() => props.section.type);
-const query = computed(() => (kind.value === 'offers' ? { offers: true } : { featured: true }));
+/** Productos elegidos (IA o comercio) en su orden; las ofertas siguen exigiendo precio de oferta vigente. */
+const picked = computed(() => (props.section.productIds ?? []).slice(0, 12));
+const query = computed(() => {
+  if (picked.value.length) return { ids: picked.value.join(','), ...(kind.value === 'offers' ? { offers: true } : {}) };
+  return kind.value === 'offers' ? { offers: true } : { featured: true };
+});
 
 const { data, status } = await useAsyncData(
-  () => `hl:${slug.value}:${props.section.id}`,
+  () => `hl:${slug.value}:${props.section.id}:${picked.value.join(',')}`,
   () => get<ProductList>(`/public/stores/${slug.value}/products`, { ...query.value, pageSize: 10 }),
   { default: () => null },
 );
