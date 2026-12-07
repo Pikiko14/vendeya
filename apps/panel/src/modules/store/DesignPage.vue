@@ -651,6 +651,7 @@ const DEVICES = [
 
       <Button variant="ghost" size="icon" :disabled="!past.length" aria-label="Deshacer (Ctrl+Z)" title="Deshacer (Ctrl+Z)" @click="undo"><Undo2 class="h-4 w-4" /></Button>
       <Button variant="ghost" size="icon" :disabled="!future.length" aria-label="Rehacer (Ctrl+Shift+Z)" title="Rehacer (Ctrl+Shift+Z)" @click="redo"><Redo2 class="h-4 w-4" /></Button>
+      <Button variant="outline" size="sm" :title="auth.can('ai') ? 'Describe tu tienda y la IA arma colores, textos y secciones' : 'Disponible en el plan Distribuidor'" @click="openAi"><Sparkles class="h-4 w-4 text-amber-500" /><span class="hidden sm:inline">Plantilla con IA</span></Button>
       <Button variant="outline" size="sm" :href="storeUrl" target="_blank" aria-label="Ver tienda (se abre en otra pestaña)"><ExternalLink class="h-4 w-4" /><span class="hidden sm:inline">Ver tienda</span></Button>
       <DropdownMenu align="end">
         <template #trigger>
