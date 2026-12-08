@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Moon, Sun } from 'lucide-vue-next';
+import { LANDING_TOPICS } from '~/utils/landing-topics';
 
 /** Marco de la página promocional y las páginas legales: encabezado, contenido y pie. */
 
@@ -61,7 +62,7 @@ onBeforeUnmount(() => {
         </NuxtLink>
         <nav class="lp-nav" aria-label="Secciones">
           <a :href="anchor('funciones')">Funciones</a>
-          <a :href="anchor('como-funciona')">Cómo funciona</a>
+          <a :href="anchor('soluciones')">Soluciones</a>
           <a :href="anchor('precios')">Precios</a>
           <a :href="anchor('preguntas')">Preguntas</a>
         </nav>
@@ -96,6 +97,12 @@ onBeforeUnmount(() => {
               <li><a :href="anchor('funciones')">Funciones</a></li>
               <li><a :href="anchor('precios')">Precios</a></li>
               <li><a :href="anchor('preguntas')">Preguntas frecuentes</a></li>
+            </ul>
+          </div>
+          <div>
+            <h2>Soluciones</h2>
+            <ul>
+              <li v-for="t in LANDING_TOPICS" :key="t.slug"><NuxtLink :to="`/${t.slug}`">{{ t.linkText }}</NuxtLink></li>
             </ul>
           </div>
           <div>

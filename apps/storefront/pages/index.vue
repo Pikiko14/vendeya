@@ -3,6 +3,7 @@ import {
   BarChart3,
   Boxes,
   Check,
+  ChevronRight,
   CircleCheck,
   DatabaseBackup,
   FileCheck2,
@@ -26,6 +27,7 @@ import {
 } from 'lucide-vue-next';
 import type { LandingData } from '~/utils/landing';
 import { cop } from '~/utils/landing';
+import { LANDING_TOPICS } from '~/utils/landing-topics';
 
 /**
  * Página promocional en la raíz del dominio público (solo en el host principal: en dominios propios y
@@ -43,13 +45,13 @@ const free = computed(() => plans.value.find((p) => p.priceMonthly <= 0));
 const demoUrl = computed(() => (data.value?.demoStore ? `${links.siteOrigin}/t/${data.value.demoStore}` : null));
 
 const siteUrl = String(config.siteUrl || '').replace(/\/$/, '');
-const title = 'VendeYa: vende por WhatsApp, catálogo, POS e inventario en un solo lugar';
+const title = 'VendeYa: catálogo digital, POS y contabilidad para vender por internet';
 const description =
-  'Crea gratis la tienda en línea de tu negocio, recibe pedidos por WhatsApp, vende en mostrador aunque se caiga el internet, controla tu inventario y factura electrónicamente ante la DIAN. Hecho para comercios de Colombia.';
+  'Catálogo digital gratis, pedidos por WhatsApp, sistema POS que funciona sin internet, inventario, factura DIAN y contabilidad automática. Para emprendedores y comercios de Colombia.';
 useSeoMeta({
   title,
   description,
-  robots: 'index, follow',
+  robots: 'index, follow, max-image-preview:large',
   ogType: 'website',
   ogSiteName: 'VendeYa',
   ogLocale: 'es_CO',
@@ -74,26 +76,56 @@ useHead(() => ({
       // Datos estructurados: sin reseñas ni calificaciones (no las tenemos).
       innerHTML: JSON.stringify({
         '@context': 'https://schema.org',
-        '@type': 'SoftwareApplication',
-        name: 'VendeYa',
-        applicationCategory: 'BusinessApplication',
-        operatingSystem: 'Web, Android, iOS, Windows, macOS',
-        url: `${siteUrl}/`,
-        image: `${siteUrl}/landing/og.jpg`,
-        description,
-        inLanguage: 'es-CO',
-        areaServed: { '@type': 'Country', name: 'Colombia' },
-        ...(plans.value.length
-          ? {
-              offers: {
-                '@type': 'AggregateOffer',
-                priceCurrency: 'COP',
-                lowPrice: Math.min(...plans.value.map((p) => p.priceMonthly)),
-                highPrice: Math.max(...plans.value.map((p) => p.priceMonthly)),
-                offerCount: plans.value.length,
-              },
-            }
-          : {}),
+        '@graph': [
+          {
+            '@type': 'Organization',
+            '@id': `${siteUrl}/#organizacion`,
+            name: 'VendeYa',
+            url: `${siteUrl}/`,
+            logo: `${siteUrl}/landing/logo-512.png`,
+            email: links.email,
+            areaServed: { '@type': 'Country', name: 'Colombia' },
+          },
+          {
+            '@type': 'WebSite',
+            '@id': `${siteUrl}/#sitio`,
+            url: `${siteUrl}/`,
+            name: 'VendeYa',
+            inLanguage: 'es-CO',
+            publisher: { '@id': `${siteUrl}/#organizacion` },
+          },
+          {
+            '@type': 'SoftwareApplication',
+            '@id': `${siteUrl}/#app`,
+            name: 'VendeYa',
+            applicationCategory: 'BusinessApplication',
+            applicationSubCategory: 'Catálogo digital, punto de venta (POS) y contabilidad',
+            operatingSystem: 'Web, Android, iOS, Windows, macOS',
+            url: `${siteUrl}/`,
+            image: `${siteUrl}/landing/og.jpg`,
+            description,
+            inLanguage: 'es-CO',
+            areaServed: { '@type': 'Country', name: 'Colombia' },
+            publisher: { '@id': `${siteUrl}/#organizacion` },
+            featureList: LANDING_TOPICS.map((t) => t.linkText),
+            ...(plans.value.length
+              ? {
+                  offers: {
+                    '@type': 'AggregateOffer',
+                    priceCurrency: 'COP',
+                    lowPrice: Math.min(...plans.value.map((p) => p.priceMonthly)),
+                    highPrice: Math.max(...plans.value.map((p) => p.priceMonthly)),
+                    offerCount: plans.value.length,
+                  },
+                }
+              : {}),
+          },
+          {
+            '@type': 'FAQPage',
+            '@id': `${siteUrl}/#preguntas`,
+            mainEntity: faqs.value.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
+          },
+        ],
       }).replace(/</g, '\\u003c'),
     },
   ],
@@ -226,8 +258,8 @@ const faqs = computed(() => [
         <div class="lp-intro">
           <p v-if="accountingPlan" class="lp-pill"><b>Nuevo</b> Contabilidad automática desde el plan {{ accountingPlan }}</p>
           <p v-else class="lp-pill"><b>Colombia</b> Nequi, Bre-B y factura electrónica DIAN</p>
-          <h1 id="lp-title" class="lp-h1">Vende por WhatsApp, en línea y en tu local, <span class="lp-grad">todo en un solo lugar</span></h1>
-          <p class="lp-lead">Catálogo con tu marca, pedidos por WhatsApp, punto de venta, inventario, facturación DIAN y contabilidad. Hecho para tiendas, restaurantes, emprendedores y distribuidores de Colombia.</p>
+          <h1 id="lp-title" class="lp-h1">Vende por internet y en tu local con <span class="lp-grad">catálogo digital, POS y contabilidad</span></h1>
+          <p class="lp-lead">Tu catálogo digital gratis, pedidos por WhatsApp, un sistema POS que funciona sin internet, inventario, factura electrónica DIAN y contabilidad automática. Hecho para emprendedores, tiendas, restaurantes y distribuidores de Colombia.</p>
           <div class="lp-cta-row">
             <a :href="links.register" class="lp-btn lp-btn-primary">Crear mi tienda gratis</a>
             <a v-if="demoUrl" :href="demoUrl" class="lp-btn lp-btn-ghost">Ver una tienda de ejemplo</a>
@@ -319,6 +351,24 @@ const faqs = computed(() => [
               </div>
             </div>
           </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Soluciones: enlaces internos a las páginas por necesidad (SEO) -->
+    <section id="soluciones" class="lp-section" style="padding-bottom: 0" aria-labelledby="lp-solutions">
+      <div class="lp-wrap">
+        <div class="lp-head lp-reveal">
+          <p class="lp-eyebrow">Soluciones</p>
+          <h2 id="lp-solutions" class="lp-h2">¿Qué necesita tu negocio hoy?</h2>
+          <p class="lp-lead">Empieza por lo que más te urge. Todo queda conectado en el mismo lugar.</p>
+        </div>
+        <div class="lp-cards">
+          <NuxtLink v-for="t in LANDING_TOPICS" :key="t.slug" :to="`/${t.slug}`" class="lp-card lp-card-link lp-reveal">
+            <h3 class="lp-h3">{{ t.linkText }}</h3>
+            <p class="lp-text">{{ t.teaser }}</p>
+            <span class="lp-more">Ver más <ChevronRight aria-hidden="true" /></span>
+          </NuxtLink>
         </div>
       </div>
     </section>
