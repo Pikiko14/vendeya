@@ -27,6 +27,8 @@ Las fuentes de CSP que dependen del despliegue se agregan en tiempo de ejecució
 
 `/t/[slug]` inicio (secciones en orden) · `/p/[productSlug]` · `/c/[category]` · `/buscar` · `/checkout` · `/pedido/[token]` · `/t/[slug]/sitemap.xml` · `/robots.txt` · `/healthz`.
 
+**Sitemap para Google** (host principal): `/sitemap.xml` es un índice con `/sitemap-sitio.xml` (página promocional) y el `/t/{slug}/sitemap.xml` de cada tienda activa con productos públicos (`GET /public/stores-sitemap`; las tiendas con dominio propio verificado se indexan en su dominio). En Search Console se registra solo `https://vendeloya.tech/sitemap.xml`.
+
 **Dominio propio / subdominio**: `server/middleware/host.ts` resuelve el slug con `GET /public/resolve?host=` cuando el host no está en `NUXT_PUBLIC_MAIN_HOSTS`; `app/router.options.ts` monta las mismas páginas en la raíz (`/`, `/p/:slug`, `/checkout`, …) y `/sitemap.xml` usa el slug resuelto. Host desconocido → 404.
 
 ## Decisiones

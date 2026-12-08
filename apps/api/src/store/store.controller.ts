@@ -176,6 +176,12 @@ export class StoreController {
 export class PublicStoreController {
   constructor(private readonly catalog: PublicCatalogService) {}
 
+  /** Tiendas públicas para el sitemap del dominio principal (solo slug y fecha). */
+  @Get('stores-sitemap')
+  storesSitemap() {
+    return this.catalog.storesSitemap();
+  }
+
   @Get('stores/:slug')
   info(@Param('slug') slug: string) {
     return this.catalog.info(slug);

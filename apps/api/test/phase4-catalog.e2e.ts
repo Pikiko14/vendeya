@@ -91,6 +91,14 @@ describe('Fase 4 — disponibilidad, búsqueda, tema y catálogo público', () =
     await http.get(`/api/public/stores/../../etc`).expect(404);
   });
 
+  it('sitemap del dominio principal: tiendas con productos públicos, solo slug y fecha', async () => {
+    const r = await http.get('/api/public/stores-sitemap').expect(200);
+    const mine = r.body.find((s: { slug: string }) => s.slug === slug);
+    expect(mine).toBeTruthy();
+    expect(Object.keys(mine).sort()).toEqual(['slug', 'updatedAt']);
+    expect(Number.isNaN(Date.parse(mine.updatedAt))).toBe(false);
+  });
+
   it('búsqueda con sinónimos y errores de escritura: "una pola" y "cerbesa"', async () => {
     const r1 = await http.get(`/api/public/stores/${slug}/products?q=una%20pola`).expect(200);
     expect(r1.body.items[0]?.name).toBe('Cerveza Águila Lata');

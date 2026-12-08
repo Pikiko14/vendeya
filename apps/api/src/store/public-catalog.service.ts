@@ -335,6 +335,33 @@ export class PublicCatalogService {
     });
   }
 
+  /**
+   * Índice de tiendas para el sitemap del dominio principal: solo slug y última actualización de
+   * comercios activos con al menos un producto público en el catálogo. Las tiendas con dominio
+   * propio verificado se excluyen: se indexan en su dominio (su propio /sitemap.xml).
+   */
+  async storesSitemap() {
+    return this.redis.cached('public:stores-sitemap', 600, async () => {
+      const groups = await this.prisma.system.product.groupBy({
+        by: ['merchantId'],
+        where: { deletedAt: null, status: { in: PUBLIC_STATUSES }, channels: { has: 'CATALOG' } },
+        _max: { updatedAt: true },
+      });
+      const lastByMerchant = new Map(groups.map((g) => [g.merchantId, g._max.updatedAt]));
+      const merchants = await this.prisma.system.merchant.findMany({
+        where: { id: { in: [...lastByMerchant.keys()] }, status: 'ACTIVE', deletedAt: null, customDomainVerified: false },
+        select: { id: true, slug: true, updatedAt: true },
+        orderBy: { slug: 'asc' },
+        take: 45000,
+      });
+      return merchants.map((m) => {
+        const p = lastByMerchant.get(m.id);
+        const last = p && p > m.updatedAt ? p : m.updatedAt;
+        return { slug: m.slug, updatedAt: last.toISOString() };
+      });
+    });
+  }
+
   /** Embudo del catálogo (contadores diarios, sin datos personales). */
   async track(slug: string, type: 'VISIT' | 'ADD_TO_CART' | 'CHECKOUT') {
     return this.withStore(slug, async () => {
