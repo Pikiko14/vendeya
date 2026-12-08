@@ -68,68 +68,6 @@ useSeoMeta({
   twitterImage: `${siteUrl}/landing/og.jpg`,
   themeColor: '#4f46e5',
 });
-useHead(() => ({
-  link: [{ rel: 'canonical', href: `${siteUrl}/` }],
-  script: [
-    {
-      type: 'application/ld+json',
-      // Datos estructurados: sin reseñas ni calificaciones (no las tenemos).
-      innerHTML: JSON.stringify({
-        '@context': 'https://schema.org',
-        '@graph': [
-          {
-            '@type': 'Organization',
-            '@id': `${siteUrl}/#organizacion`,
-            name: 'VendeYa',
-            url: `${siteUrl}/`,
-            logo: `${siteUrl}/landing/logo-512.png`,
-            email: links.email,
-            areaServed: { '@type': 'Country', name: 'Colombia' },
-          },
-          {
-            '@type': 'WebSite',
-            '@id': `${siteUrl}/#sitio`,
-            url: `${siteUrl}/`,
-            name: 'VendeYa',
-            inLanguage: 'es-CO',
-            publisher: { '@id': `${siteUrl}/#organizacion` },
-          },
-          {
-            '@type': 'SoftwareApplication',
-            '@id': `${siteUrl}/#app`,
-            name: 'VendeYa',
-            applicationCategory: 'BusinessApplication',
-            applicationSubCategory: 'Catálogo digital, punto de venta (POS) y contabilidad',
-            operatingSystem: 'Web, Android, iOS, Windows, macOS',
-            url: `${siteUrl}/`,
-            image: `${siteUrl}/landing/og.jpg`,
-            description,
-            inLanguage: 'es-CO',
-            areaServed: { '@type': 'Country', name: 'Colombia' },
-            publisher: { '@id': `${siteUrl}/#organizacion` },
-            featureList: LANDING_TOPICS.map((t) => t.linkText),
-            ...(plans.value.length
-              ? {
-                  offers: {
-                    '@type': 'AggregateOffer',
-                    priceCurrency: 'COP',
-                    lowPrice: Math.min(...plans.value.map((p) => p.priceMonthly)),
-                    highPrice: Math.max(...plans.value.map((p) => p.priceMonthly)),
-                    offerCount: plans.value.length,
-                  },
-                }
-              : {}),
-          },
-          {
-            '@type': 'FAQPage',
-            '@id': `${siteUrl}/#preguntas`,
-            mainEntity: faqs.value.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
-          },
-        ],
-      }).replace(/</g, '\\u003c'),
-    },
-  ],
-}));
 
 const benefits = [
   { icon: Store, title: 'Catálogo con tu marca', text: 'Una tienda en línea bonita, con tus colores, logo y fotos. Tus clientes piden desde el celular.' },
@@ -247,6 +185,70 @@ const faqs = computed(() => [
     a: 'Sí. Usamos conexión cifrada, guardamos cifrada la información sensible y cumplimos la Ley 1581 de 2012. Puedes leer nuestra política de datos en esta misma página.',
   },
 ]);
+
+// Después de `faqs`: en el cliente useHead evalúa la función al instante.
+useHead(() => ({
+  link: [{ rel: 'canonical', href: `${siteUrl}/` }],
+  script: [
+    {
+      type: 'application/ld+json',
+      // Datos estructurados: sin reseñas ni calificaciones (no las tenemos).
+      innerHTML: JSON.stringify({
+        '@context': 'https://schema.org',
+        '@graph': [
+          {
+            '@type': 'Organization',
+            '@id': `${siteUrl}/#organizacion`,
+            name: 'VendeYa',
+            url: `${siteUrl}/`,
+            logo: `${siteUrl}/landing/logo-512.png`,
+            email: links.email,
+            areaServed: { '@type': 'Country', name: 'Colombia' },
+          },
+          {
+            '@type': 'WebSite',
+            '@id': `${siteUrl}/#sitio`,
+            url: `${siteUrl}/`,
+            name: 'VendeYa',
+            inLanguage: 'es-CO',
+            publisher: { '@id': `${siteUrl}/#organizacion` },
+          },
+          {
+            '@type': 'SoftwareApplication',
+            '@id': `${siteUrl}/#app`,
+            name: 'VendeYa',
+            applicationCategory: 'BusinessApplication',
+            applicationSubCategory: 'Catálogo digital, punto de venta (POS) y contabilidad',
+            operatingSystem: 'Web, Android, iOS, Windows, macOS',
+            url: `${siteUrl}/`,
+            image: `${siteUrl}/landing/og.jpg`,
+            description,
+            inLanguage: 'es-CO',
+            areaServed: { '@type': 'Country', name: 'Colombia' },
+            publisher: { '@id': `${siteUrl}/#organizacion` },
+            featureList: LANDING_TOPICS.map((t) => t.linkText),
+            ...(plans.value.length
+              ? {
+                  offers: {
+                    '@type': 'AggregateOffer',
+                    priceCurrency: 'COP',
+                    lowPrice: Math.min(...plans.value.map((p) => p.priceMonthly)),
+                    highPrice: Math.max(...plans.value.map((p) => p.priceMonthly)),
+                    offerCount: plans.value.length,
+                  },
+                }
+              : {}),
+          },
+          {
+            '@type': 'FAQPage',
+            '@id': `${siteUrl}/#preguntas`,
+            mainEntity: faqs.value.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
+          },
+        ],
+      }).replace(/</g, '\\u003c'),
+    },
+  ],
+}));
 </script>
 
 <template>
