@@ -10,6 +10,7 @@ import { reportsModule } from './reports/routes';
 import { chatModule } from './chat/routes';
 import { dashboardModule } from './dashboard/routes';
 import { einvoicingModule } from './einvoicing/routes';
+import { helpModule } from './help/routes';
 import { onboardingModule } from './onboarding/routes';
 import { ordersModule } from './orders/routes';
 import { posModule } from './pos/routes';
@@ -26,7 +27,7 @@ import { taxesModule } from './taxes/routes';
  *   1. Crea `src/modules/<area>/routes.ts` exportando un `PanelModule`.
  *   2. Impórtalo y agrégalo a esta lista. Rutas, navegación y comandos se conectan solos.
  */
-export const modules: PanelModule[] = [authModule, onboardingModule, dashboardModule, ordersModule, posModule, chatModule, productsModule, inventoryModule, storeModule, assistantModule, campaignsModule, einvoicingModule, accountingModule, taxesModule, purchasesModule, reportsModule, aiModule, billingModule, settingsModule, profileModule, platformModule];
+export const modules: PanelModule[] = [authModule, onboardingModule, dashboardModule, ordersModule, posModule, chatModule, productsModule, inventoryModule, storeModule, assistantModule, campaignsModule, einvoicingModule, accountingModule, taxesModule, purchasesModule, reportsModule, aiModule, billingModule, settingsModule, helpModule, profileModule, platformModule];
 
 export const navItems: NavItem[] = modules.flatMap((m) => m.nav ?? []).sort((a, b) => a.order - b.order);
 

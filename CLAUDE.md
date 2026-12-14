@@ -93,6 +93,9 @@ caja, arqueo, ventas del turno y control de stock; Chat Center en tiempo real y 
 plan Distribuidor); facturación DIAN (proveedor simulado); Wompi para planes y tiendas; R2 para archivos;
 contabilidad fases 1–3 (núcleo, compras y gastos, impuestos A y B); datos fiscales unificados; página promocional;
 cotizaciones (PDF, correo y WhatsApp, convertir en pedido); SEO del sitio principal (sitemap índice con todas las tiendas, páginas de soluciones en `utils/landing-topics.ts` con FAQ y datos estructurados); llave propia de Claude por comercio (sin créditos).
+Ayuda en el panel: recorrido guiado (se ofrece una vez por usuario, guardado en `User.tourStatus`; filtra por rol y
+marca con candado lo que no está en el plan) y centro de ayuda `/ayuda` con guías, buscador y enlaces "Ir a…". **Si cambias
+una pantalla, actualiza su guía en `apps/panel/src/modules/help/guides.ts`** y, si agregas una opción al menú, su texto en `help/tour.ts`.
 
 Pendiente:
 - Contabilidad fase 4 (bancos y conciliación, cartera por edades, anticipos, flujo de caja), fase 5 (libros

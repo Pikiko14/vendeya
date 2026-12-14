@@ -1,5 +1,5 @@
 import { CSRF_HEADER, http } from '@/lib/api';
-import type { AuthSession, LoginResponse, MeResponse, TokenResponse } from '@/lib/types';
+import type { AuthSession, LoginResponse, MeResponse, TokenResponse, TourStatus } from '@/lib/types';
 
 export interface RegisterInput {
   name: string;
@@ -20,6 +20,7 @@ export const authApi = {
   refresh: () => http.post<TokenResponse>('/auth/refresh', undefined, { ...withCsrf, silent: true }),
   logout: () => http.post<void>('/auth/logout', undefined, { ...withCsrf, silent: true }),
   me: () => http.get<MeResponse>('/auth/me'),
+  setTour: (status: TourStatus) => http.post<{ tourStatus: TourStatus; tourAt: string }>('/auth/me/tour', { status }),
   switchMerchant: (merchantId: string) => http.post<TokenResponse>('/auth/switch-merchant', { merchantId }),
   sessions: () => http.get<AuthSession[]>('/auth/sessions'),
   revokeSession: (id: string) => http.delete(`/auth/sessions/${id}`),

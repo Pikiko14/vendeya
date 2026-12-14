@@ -8,7 +8,12 @@ export interface MeUser {
   emailVerifiedAt: string | null;
   mfaEnabled: boolean;
   isPlatformAdmin: boolean;
+  /** Recorrido guiado del panel: null si aún no lo ha visto. */
+  tourStatus?: TourStatus | null;
+  tourAt?: string | null;
 }
+
+export type TourStatus = 'COMPLETED' | 'SKIPPED';
 
 export interface MeMerchant {
   id: string;

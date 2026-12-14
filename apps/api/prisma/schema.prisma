@@ -191,6 +191,9 @@ model User {
   failedLogins    Int           @default(0)
   lockedUntil     DateTime?
   lastLoginAt     DateTime?
+  /// Recorrido guiado del panel: COMPLETED (lo terminó) | SKIPPED (lo saltó) | null (aún no lo ve).
+  tourStatus      String?
+  tourAt          DateTime?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
   deletedAt       DateTime?

@@ -2,7 +2,7 @@ import type { PlanFeature, Role } from '@vendeya/shared';
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef } from 'vue';
 import { authApi, type RegisterInput } from '@/modules/auth/api';
-import type { MeResponse, TokenResponse } from '@/lib/types';
+import type { MeResponse, TokenResponse, TourStatus } from '@/lib/types';
 import { decodeJwtPayload } from '@/lib/utils';
 
 /**
@@ -131,6 +131,13 @@ export const useAuthStore = defineStore('auth', () => {
     if (m) m.onboardingDone = true;
   }
 
+  /** Guarda que el usuario terminó o saltó el recorrido guiado (no se vuelve a ofrecer solo). */
+  async function setTourStatus(status: TourStatus) {
+    if (me.value) me.value.user.tourStatus = status;
+    const r = await authApi.setTour(status);
+    if (me.value) Object.assign(me.value.user, r);
+  }
+
   async function logout() {
     try {
       await authApi.logout();
@@ -172,6 +179,7 @@ export const useAuthStore = defineStore('auth', () => {
     register,
     switchMerchant,
     markOnboardingDone,
+    setTourStatus,
     logout,
     clear,
   };

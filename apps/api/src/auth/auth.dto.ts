@@ -57,6 +57,11 @@ export class ChangePasswordDto {
   @IsString() @Matches(PASSWORD_RULE, { message: PASSWORD_MSG }) newPassword: string;
 }
 
+/** Estado del recorrido guiado del panel. */
+export class TourStatusDto {
+  @IsIn(['COMPLETED', 'SKIPPED']) status: 'COMPLETED' | 'SKIPPED';
+}
+
 export class SwitchMerchantDto {
   @IsUUID() merchantId: string;
 }

@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { ROLE_LABELS } from '@vendeya/shared';
-import { Keyboard, LogOut, Monitor, Moon, Sun, UserRound } from 'lucide-vue-next';
+import { CircleHelp, Compass, Keyboard, LogOut, Monitor, Moon, Sun, UserRound } from 'lucide-vue-next';
 import { useRouter } from 'vue-router';
 import Avatar from '@/components/ui/Avatar.vue';
 import DropdownItem from '@/components/ui/DropdownItem.vue';
 import DropdownMenu from '@/components/ui/DropdownMenu.vue';
 import { cn } from '@/lib/utils';
+import { useTourStore } from '@/modules/help/tourStore';
 import { useAuthStore } from '@/stores/auth';
 import { useUiStore, type ThemePref } from '@/stores/ui';
 
 const auth = useAuthStore();
 const ui = useUiStore();
 const router = useRouter();
+const tour = useTourStore();
 
 const themes: { value: ThemePref; label: string; icon: unknown }[] = [
   { value: 'light', label: 'Claro', icon: Sun },
@@ -39,6 +41,8 @@ async function logout() {
     </div>
     <div class="my-1 h-px bg-border" />
     <DropdownItem :icon="UserRound" :to="{ name: 'profile' }">Mi perfil y seguridad</DropdownItem>
+    <DropdownItem :icon="CircleHelp" :to="{ name: 'help' }">Centro de ayuda</DropdownItem>
+    <DropdownItem :icon="Compass" @select="tour.start()">Ver el recorrido guiado</DropdownItem>
     <DropdownItem :icon="Keyboard" shortcut="?" @select="ui.shortcutsOpen = true">Atajos de teclado</DropdownItem>
     <div class="my-1 h-px bg-border" />
     <div class="px-2.5 py-1.5">

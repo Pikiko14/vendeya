@@ -339,7 +339,7 @@ export class AuthService {
     const c = ctx();
     const user = await this.prisma.system.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { id: true, email: true, name: true, phone: true, emailVerifiedAt: true, mfaEnabled: true, isPlatformAdmin: true },
+      select: { id: true, email: true, name: true, phone: true, emailVerifiedAt: true, mfaEnabled: true, isPlatformAdmin: true, tourStatus: true, tourAt: true },
     });
     const memberships = await this.prisma.system.membership.findMany({
       where: { userId, active: true, merchant: { deletedAt: null } },
@@ -359,6 +359,12 @@ export class AuthService {
       mfaRecommended: !!current && ['OWNER', 'ADMIN'].includes(current.role) && !user.mfaEnabled,
       mfaEnforced: env().MFA_ENFORCED && !!current && ['OWNER', 'ADMIN'].includes(current.role) && !user.mfaEnabled,
     };
+  }
+
+  /** Guarda que el usuario terminó o saltó el recorrido guiado (por usuario, en cualquier equipo). */
+  async setTourStatus(userId: string, status: 'COMPLETED' | 'SKIPPED') {
+    const user = await this.prisma.system.user.update({ where: { id: userId }, data: { tourStatus: status, tourAt: new Date() }, select: { tourStatus: true, tourAt: true } });
+    return user;
   }
 
   async changePassword(userId: string, sessionId: string | undefined, current: string, next: string) {

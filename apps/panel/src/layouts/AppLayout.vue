@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Lock, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-vue-next';
+import { CircleHelp, Lock, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import Logo from '@/components/Logo.vue';
@@ -9,6 +9,9 @@ import UpgradeDialog from '@/components/UpgradeDialog.vue';
 import Button from '@/components/ui/Button.vue';
 import CommandPalette from '@/components/ui/CommandPalette.vue';
 import Sheet from '@/components/ui/Sheet.vue';
+import TourOverlay from '@/modules/help/components/TourOverlay.vue';
+import { helpTargetFor } from '@/modules/help/guides';
+import { useTourStore } from '@/modules/help/tourStore';
 import { useNav, type VisibleNavItem } from '@/composables/useNav';
 import { useShortcuts } from '@/composables/useShortcuts';
 import { cn, isMac } from '@/lib/utils';
@@ -33,6 +36,16 @@ const auth = useAuthStore();
 const realtime = useRealtimeStore();
 const locations = useLocationsStore();
 onMounted(() => realtime.start());
+
+// Recorrido guiado: se ofrece una sola vez por usuario (lo puede repetir desde Ayuda).
+const tour = useTourStore();
+onMounted(() => tour.offerIfNew());
+watch(
+  () => [auth.user?.id, auth.currentMerchantId, auth.onboardingPending],
+  () => tour.offerIfNew(),
+);
+/** El botón de ayuda abre la guía de la pantalla actual (si hay una) o el centro de ayuda. */
+const helpTarget = computed(() => helpTargetFor(route.path));
 onBeforeUnmount(() => realtime.stop());
 watch(
   () => auth.currentMerchantId,
@@ -96,6 +109,7 @@ const moreActive = computed(() => nav.mobileMore.value.some((i: VisibleNavItem) 
             <li v-for="item in g.items" :key="item.id">
               <RouterLink
                 :to="item.to"
+                :data-tour="`nav-${item.id}`"
                 :title="ui.sidebarCollapsed ? item.label : undefined"
                 :aria-current="isActive(item.to) ? 'page' : undefined"
                 :class="
@@ -149,6 +163,9 @@ const moreActive = computed(() => nav.mobileMore.value.some((i: VisibleNavItem) 
         <Button variant="ghost" size="icon" class="md:hidden" aria-label="Buscar" @click="ui.commandOpen = true">
           <Search class="h-4 w-4" />
         </Button>
+        <Button variant="ghost" size="icon" :to="helpTarget" aria-label="Ayuda" title="Ayuda" data-tour="help-button">
+          <CircleHelp class="h-[18px] w-[18px]" />
+        </Button>
         <ThemeToggle />
         <UserMenu />
       </header>
@@ -169,6 +186,7 @@ const moreActive = computed(() => nav.mobileMore.value.some((i: VisibleNavItem) 
         <li v-for="item in nav.mobilePrimary.value" :key="item.id" class="flex-1">
           <RouterLink
             :to="item.to"
+            :data-tour="`nav-${item.id}`"
             :aria-current="isActive(item.to) ? 'page' : undefined"
             :class="cn('flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium', isActive(item.to) ? 'text-primary' : 'text-fg-muted')"
           >
@@ -181,6 +199,7 @@ const moreActive = computed(() => nav.mobileMore.value.some((i: VisibleNavItem) 
             type="button"
             :class="cn('flex h-16 w-full flex-col items-center justify-center gap-1 text-[11px] font-medium', moreActive ? 'text-primary' : 'text-fg-muted')"
             :aria-expanded="moreOpen"
+            data-tour="nav-more"
             @click="moreOpen = true"
           >
             <MoreHorizontal class="h-5 w-5" aria-hidden="true" />
@@ -208,5 +227,6 @@ const moreActive = computed(() => nav.mobileMore.value.some((i: VisibleNavItem) 
     <CommandPalette />
     <ShortcutsDialog />
     <UpgradeDialog />
+    <TourOverlay />
   </div>
 </template>

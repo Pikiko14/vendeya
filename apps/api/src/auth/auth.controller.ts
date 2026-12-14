@@ -16,6 +16,7 @@ import {
   ResetPasswordDto,
   SwitchMerchantDto,
   TokenDto,
+  TourStatusDto,
 } from './auth.dto';
 import { AuthService, Tokens } from './auth.service';
 
@@ -108,6 +109,13 @@ export class AuthController {
   @Get('me')
   me() {
     return this.auth.me(ctx().userId!);
+  }
+
+  @NoMerchant()
+  @Post('me/tour')
+  @HttpCode(200)
+  tour(@Body() dto: TourStatusDto) {
+    return this.auth.setTourStatus(ctx().userId!, dto.status);
   }
 
   @NoMerchant()
