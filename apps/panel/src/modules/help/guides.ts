@@ -22,15 +22,17 @@ import {
   Users,
 } from 'lucide-vue-next';
 import type { RouteLocationRaw } from 'vue-router';
+import { MODULE_GUIDES } from './guides-modulos';
 import { guideForPath, type Guide } from './search';
 
 /**
  * Guías del centro de ayuda. Todo lo que dicen debe coincidir con lo que el panel hace HOY: si cambias una pantalla
  * (botones, pasos, planes o roles), actualiza su guía. Texto plano (sin HTML), en español sencillo de Colombia.
  */
-export const GUIDES: Guide[] = [
+const BASE_GUIDES: Guide[] = [
   {
     slug: 'primeros-pasos',
+    module: 'Empezar',
     title: 'Primeros pasos',
     summary: 'Configura tu negocio en 5 pasos y deja lista tu tienda para vender.',
     icon: Rocket,
@@ -78,6 +80,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'tienda',
+    module: 'Tienda y catálogo',
     title: 'Crear y diseñar tu tienda',
     summary: 'Elige una plantilla, ajusta colores y secciones, publica y comparte el enlace.',
     icon: Palette,
@@ -128,6 +131,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'tienda-con-ia',
+    module: 'Tienda y catálogo',
     title: 'Tu tienda con inteligencia artificial',
     summary: 'Describe tu negocio y la IA arma una tienda completa con tus productos reales; luego la ajustas por partes.',
     icon: Wand2,
@@ -168,6 +172,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'productos',
+    module: 'Tienda y catálogo',
     title: 'Subir productos (también desde Excel)',
     summary: 'Crea productos con fotos, precios y variantes, o súbelos todos de una vez con la plantilla de Excel.',
     icon: Package,
@@ -220,6 +225,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'pedidos',
+    module: 'Ventas y clientes',
     title: 'Recibir y atender pedidos',
     summary: 'Cómo llegan los pedidos, cómo pasarlos de estado y cómo hacer pedidos y cotizaciones a mano.',
     icon: Receipt,
@@ -244,7 +250,7 @@ export const GUIDES: Guide[] = [
       },
       {
         title: 'Registrar el pago',
-        text: 'En el detalle del pedido toca "Registrar pago". Puedes adjuntar el comprobante (pantallazo de Nequi, por ejemplo) y descargar el recibo en PDF o enviarlo por WhatsApp.',
+        text: 'En el detalle del pedido toca "Registrar pago". Puedes adjuntar el comprobante (pantallazo de Nequi, por ejemplo) y descargar el recibo con "Recibo PDF" para enviárselo al cliente.',
         example: 'pedido de $48.000 + domicilio de $5.000 = $53.000. Si el cliente te transfiere $53.000, regístralo como pago y el pedido queda pagado.',
       },
       {
@@ -277,6 +283,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'cotizaciones',
+    module: 'Ventas y clientes',
     title: 'Cotizaciones',
     summary: 'Arma una propuesta de precios, envíala en PDF por WhatsApp o correo y conviértela en pedido.',
     icon: FileText,
@@ -315,6 +322,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'clientes',
+    module: 'Ventas y clientes',
     title: 'Clientes',
     summary: 'Tu lista de clientes con su historial, etiquetas, precios especiales y autorizaciones de datos.',
     icon: Contact,
@@ -348,6 +356,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'whatsapp',
+    module: 'WhatsApp y chat',
     title: 'Conectar WhatsApp, Chat y Asistente',
     summary: 'Conecta tu número, atiende chats desde el panel y deja que el asistente responda lo básico.',
     icon: MessageCircle,
@@ -399,6 +408,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'chat',
+    module: 'WhatsApp y chat',
     title: 'Atender en el Chat (fotos, audios y pedidos)',
     summary: 'Responde, envía fotos y notas de voz, cita mensajes, reenvía los que fallaron y arma el pedido desde la conversación.',
     icon: MessagesSquare,
@@ -452,6 +462,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'punto-de-venta',
+    module: 'Punto de venta',
     title: 'Vender en el punto de venta (POS)',
     summary: 'Abre la caja con la base, vende (también sin internet), cuenta la plata y cierra el turno.',
     icon: Store,
@@ -517,6 +528,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'inventario',
+    module: 'Inventario',
     title: 'Inventario y sedes',
     summary: 'Controla cuánto tienes en cada sede: entradas, ajustes, traslados, conteos y alertas.',
     icon: Boxes,
@@ -569,6 +581,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'facturacion',
+    module: 'Facturación electrónica',
     title: 'Facturación electrónica',
     summary: 'Registra tu resolución, emite facturas desde tus pedidos y corrige con notas crédito.',
     icon: ReceiptText,
@@ -616,6 +629,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'contabilidad',
+    module: 'Contabilidad',
     title: 'Contabilidad automática y modo contador',
     summary: 'Tus ventas, compras y gastos se contabilizan solos. Así lo activas y lo revisas.',
     icon: Landmark,
@@ -661,6 +675,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'compras',
+    module: 'Compras y gastos',
     title: 'Compras, gastos y caja menor',
     summary: 'Registra lo que compras y gastas, carga facturas de proveedores y controla lo que debes.',
     icon: ShoppingCart,
@@ -708,6 +723,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'impuestos',
+    module: 'Impuestos',
     title: 'Impuestos',
     summary: 'Cuánto IVA, retención, ICA o impuesto al consumo te toca pagar y cuándo vence.',
     icon: BadgePercent,
@@ -744,6 +760,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'campanas',
+    module: 'WhatsApp y chat',
     title: 'Campañas por WhatsApp',
     summary: 'Envía promociones a los clientes que aceptaron recibirlas, con tope de presupuesto.',
     icon: Megaphone,
@@ -783,6 +800,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'usuarios',
+    module: 'Configuración y cuenta',
     title: 'Usuarios y roles',
     summary: 'Invita a tu equipo y dale a cada persona solo lo que necesita.',
     icon: Users,
@@ -824,6 +842,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'configuracion',
+    module: 'Configuración y cuenta',
     title: 'Configuración del negocio',
     summary: 'Datos del negocio y fiscales, zonas de entrega, formas de pago, ajustes y tu plan.',
     icon: Settings,
@@ -862,6 +881,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'ia',
+    module: 'IA y reportes',
     title: 'Inteligencia artificial y créditos',
     summary: 'Crea productos con una foto, lee listas de precios, interpreta pedidos, escribe textos y controla tus créditos o usa tu propia llave.',
     icon: Sparkles,
@@ -909,6 +929,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'reportes',
+    module: 'IA y reportes',
     title: 'Reportes',
     summary: 'Ventas con margen, ventas por sede, canal, producto o vendedor, inventario, embudo del catálogo y campañas.',
     icon: BarChart3,
@@ -944,6 +965,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'mi-perfil',
+    module: 'Configuración y cuenta',
     title: 'Mi perfil y seguridad',
     summary: 'Cambia tu nombre y el de la tienda, tu contraseña, activa la verificación en dos pasos y cierra sesiones.',
     icon: ShieldCheck,
@@ -985,6 +1007,9 @@ export const GUIDES: Guide[] = [
     links: [{ label: 'Ir a Mi perfil', route: 'profile' }],
   },
 ];
+
+/** Todas las guías: las generales de cada módulo y las de cada acción (carpeta guides-modulos). */
+export const GUIDES: Guide[] = [...BASE_GUIDES, ...MODULE_GUIDES];
 
 /** A dónde lleva el botón "?" del encabezado: la guía de la pantalla actual, o el centro de ayuda. */
 export function helpTargetFor(path: string): RouteLocationRaw {

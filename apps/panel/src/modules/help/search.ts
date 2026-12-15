@@ -23,8 +23,28 @@ export interface GuideLink {
   query?: Record<string, string>;
 }
 
+/** Módulos del centro de ayuda, en el orden en que se muestran. */
+export const HELP_MODULES = [
+  'Empezar',
+  'Ventas y clientes',
+  'Tienda y catálogo',
+  'WhatsApp y chat',
+  'Inventario',
+  'Punto de venta',
+  'Facturación electrónica',
+  'Compras y gastos',
+  'Contabilidad',
+  'Impuestos',
+  'IA y reportes',
+  'Configuración y cuenta',
+  'Plataforma',
+] as const;
+export type HelpModule = (typeof HELP_MODULES)[number];
+
 export interface Guide {
   slug: string;
+  /** Módulo donde se agrupa en el centro de ayuda. */
+  module: HelpModule;
   title: string;
   summary: string;
   icon: Component;

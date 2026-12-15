@@ -29,7 +29,11 @@ function allowed(link: GuideLink) {
   }
 }
 const links = computed(() => (guide.value?.links ?? []).filter(allowed));
-const others = computed(() => GUIDES.filter((g) => g.slug !== guide.value?.slug).slice(0, 6));
+// Otras guías: primero las del mismo módulo, luego las demás.
+const others = computed(() => {
+  const rest = GUIDES.filter((g) => g.slug !== guide.value?.slug);
+  return [...rest.filter((g) => g.module === guide.value?.module), ...rest.filter((g) => g.module !== guide.value?.module)].slice(0, 6);
+});
 </script>
 
 <template>
@@ -88,7 +92,7 @@ const others = computed(() => GUIDES.filter((g) => g.slug !== guide.value?.slug)
             <p class="mt-1 text-fg-muted">{{ roleNames }}.</p>
           </div>
           <div class="rounded-xl border border-border bg-surface p-4 shadow-card">
-            <h2 class="text-sm font-semibold text-fg">Otras guías</h2>
+            <h2 class="text-sm font-semibold text-fg">Más guías de {{ guide.module }}</h2>
             <ul class="mt-2 space-y-1">
               <li v-for="g in others" :key="g.slug">
                 <RouterLink :to="{ name: 'help-guide', params: { slug: g.slug } }" class="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-fg-muted hover:bg-muted hover:text-fg">

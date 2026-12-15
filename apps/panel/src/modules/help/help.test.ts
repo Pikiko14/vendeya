@@ -4,7 +4,7 @@ import type { VisibleNavItem } from '@/composables/useNav';
 import type { RouteRecordRaw } from 'vue-router';
 import { modules, navItems } from '..';
 import { GUIDES, helpTargetFor } from './guides';
-import { guideForPath, normalize, searchFaqs, searchGuides, type Guide } from './search';
+import { guideForPath, HELP_MODULES, normalize, searchFaqs, searchGuides, type Guide } from './search';
 import { buildTourSteps, placeCard, TOUR_TEXTS } from './tour';
 
 const item = (id: string, over: Partial<VisibleNavItem> = {}): VisibleNavItem => ({ id, label: id, to: '/', icon: Home, order: 0, locked: false, ...over });
@@ -46,7 +46,7 @@ describe('recorrido guiado', () => {
 
 describe('buscador de ayuda', () => {
   const g = (slug: string, title: string, keywords: string[], faq = 'x'): Guide => ({
-    slug, title, summary: '', icon: Package, keywords, sections: [{ title: 'Paso', text: `texto de ${slug}` }], faqs: [{ q: faq, a: 'respuesta' }], links: [],
+    slug, module: 'Empezar', title, summary: '', icon: Package, keywords, sections: [{ title: 'Paso', text: `texto de ${slug}` }], faqs: [{ q: faq, a: 'respuesta' }], links: [],
   });
   const list = [g('a', 'Productos', ['excel', 'catálogo']), g('b', 'Facturación electrónica', ['dian'], '¿Qué es el CUFE?'), g('c', 'Tienda', ['diseño'])];
 
@@ -91,6 +91,14 @@ describe('guías del centro de ayuda', () => {
     expect(new Set(slugs).size).toBe(slugs.length);
   });
 
+  it('cada guía está en un módulo y ninguna pantalla tiene dos guías para el botón "?"', () => {
+    expect(GUIDES.filter((x) => !HELP_MODULES.includes(x.module)).map((x) => x.slug)).toEqual([]);
+    const paths = GUIDES.flatMap((x) => x.paths ?? []);
+    expect(paths.filter((p, i) => paths.indexOf(p) !== i)).toEqual([]);
+    // Cada módulo del panel (menú) tiene guías.
+    for (const m of HELP_MODULES.filter((x) => x !== 'Plataforma')) expect(GUIDES.some((x) => x.module === m), m).toBe(true);
+  });
+
   it('cada enlace "Ir a…" lleva a una pantalla que existe', () => {
     const broken = GUIDES.flatMap((x) => x.links.filter((l) => !routeNames.has(l.route)).map((l) => `${x.slug} → ${l.route}`));
     expect(broken).toEqual([]);
@@ -106,16 +114,16 @@ describe('guías del centro de ayuda', () => {
   });
 
   it('el botón de ayuda abre la guía de la pantalla actual', () => {
-    expect(helpTargetFor('/productos/importar')).toEqual({ name: 'help-guide', params: { slug: 'productos' } });
+    expect(helpTargetFor('/productos/importar')).toEqual({ name: 'help-guide', params: { slug: 'importar-productos-excel' } });
     expect(helpTargetFor('/punto-de-venta')).toEqual({ name: 'help-guide', params: { slug: 'punto-de-venta' } });
     expect(helpTargetFor('/ayuda')).toEqual({ name: 'help' });
     expect(helpTargetFor('/perfil')).toEqual({ name: 'help-guide', params: { slug: 'mi-perfil' } });
-    expect(helpTargetFor('/pedidos/cotizaciones/nueva')).toEqual({ name: 'help-guide', params: { slug: 'cotizaciones' } });
+    expect(helpTargetFor('/pedidos/cotizaciones/nueva')).toEqual({ name: 'help-guide', params: { slug: 'cotizacion-crear' } });
     expect(helpTargetFor('/pedidos/123')).toEqual({ name: 'help-guide', params: { slug: 'pedidos' } });
-    expect(helpTargetFor('/chat/metricas')).toEqual({ name: 'help-guide', params: { slug: 'chat' } });
+    expect(helpTargetFor('/chat/metricas')).toEqual({ name: 'help-guide', params: { slug: 'chat-metricas' } });
     expect(helpTargetFor('/clientes/abc')).toEqual({ name: 'help-guide', params: { slug: 'clientes' } });
     expect(helpTargetFor('/ia')).toEqual({ name: 'help-guide', params: { slug: 'ia' } });
     expect(helpTargetFor('/reportes')).toEqual({ name: 'help-guide', params: { slug: 'reportes' } });
-    expect(helpTargetFor('/plataforma')).toEqual({ name: 'help' });
+    expect(helpTargetFor('/plataforma')).toEqual({ name: 'help-guide', params: { slug: 'plataforma-administrar-comercios' } });
   });
 });
