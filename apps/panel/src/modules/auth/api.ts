@@ -20,6 +20,8 @@ export const authApi = {
   refresh: () => http.post<TokenResponse>('/auth/refresh', undefined, { ...withCsrf, silent: true }),
   logout: () => http.post<void>('/auth/logout', undefined, { ...withCsrf, silent: true }),
   me: () => http.get<MeResponse>('/auth/me'),
+  /** Cambiar el nombre propio. */
+  updateMe: (name: string) => http.patch<{ id: string; name: string }>('/auth/me', { name }),
   setTour: (status: TourStatus) => http.post<{ tourStatus: TourStatus; tourAt: string }>('/auth/me/tour', { status }),
   switchMerchant: (merchantId: string) => http.post<TokenResponse>('/auth/switch-merchant', { merchantId }),
   sessions: () => http.get<AuthSession[]>('/auth/sessions'),

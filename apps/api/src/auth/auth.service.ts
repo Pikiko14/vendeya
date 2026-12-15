@@ -362,6 +362,13 @@ export class AuthService {
   }
 
   /** Guarda que el usuario terminó o saltó el recorrido guiado (por usuario, en cualquier equipo). */
+  async updateName(userId: string, name: string) {
+    const user = await this.prisma.system.user.update({ where: { id: userId }, data: { name }, select: { id: true, name: true } });
+    // Los permisos cacheados llevan el nombre (auditoría, Chat Center): se refrescan.
+    await this.redis.delPrefix(`principal:${userId}:`);
+    return user;
+  }
+
   async setTourStatus(userId: string, status: 'COMPLETED' | 'SKIPPED') {
     const user = await this.prisma.system.user.update({ where: { id: userId }, data: { tourStatus: status, tourAt: new Date() }, select: { tourStatus: true, tourAt: true } });
     return user;

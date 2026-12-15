@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Param, ParseUUIDPipe, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Req, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { CookieOptions, Request, Response } from 'express';
@@ -17,6 +17,7 @@ import {
   SwitchMerchantDto,
   TokenDto,
   TourStatusDto,
+  UpdateMeDto,
 } from './auth.dto';
 import { AuthService, Tokens } from './auth.service';
 
@@ -109,6 +110,14 @@ export class AuthController {
   @Get('me')
   me() {
     return this.auth.me(ctx().userId!);
+  }
+
+  /** Cambiar el nombre propio (cualquier usuario, sobre su propia cuenta). */
+  @NoMerchant()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Patch('me')
+  updateMe(@Body() dto: UpdateMeDto) {
+    return this.auth.updateName(ctx().userId!, dto.name);
   }
 
   @NoMerchant()

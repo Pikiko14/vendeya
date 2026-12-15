@@ -58,6 +58,15 @@ export class ChangePasswordDto {
 }
 
 /** Estado del recorrido guiado del panel. */
+/** Cambiar el nombre propio desde "Mi perfil". */
+export class UpdateMeDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : value))
+  @IsString()
+  @Length(2, 80)
+  @Matches(/^[^<>{}\[\]\\`$]*$/, { message: 'El nombre tiene caracteres no permitidos' })
+  name: string;
+}
+
 export class TourStatusDto {
   @IsIn(['COMPLETED', 'SKIPPED']) status: 'COMPLETED' | 'SKIPPED';
 }

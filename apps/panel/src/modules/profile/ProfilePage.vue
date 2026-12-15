@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { formatDateTime } from '@vendeya/shared';
 import { toTypedSchema } from '@vee-validate/zod';
-import { CheckCircle2, KeyRound, LogOut, Monitor, ShieldCheck, ShieldOff, Smartphone } from 'lucide-vue-next';
+import { CheckCircle2, KeyRound, LogOut, Monitor, Pencil, ShieldCheck, ShieldOff, Smartphone, Store } from 'lucide-vue-next';
 import { useForm } from 'vee-validate';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { z } from 'zod';
 import PageHeader from '@/components/PageHeader.vue';
@@ -24,11 +24,44 @@ import type { AuthSession } from '@/lib/types';
 import { describeUserAgent } from '@/lib/utils';
 import { otpSchema, passwordSchema } from '@/lib/validation';
 import { authApi } from '../auth/api';
+import { merchantApi } from '@/modules/settings/api';
 import { useAuthStore } from '@/stores/auth';
 import { toast } from '@/stores/toast';
 
 const auth = useAuthStore();
 const router = useRouter();
+
+// ── Nombre y nombre de la tienda ──
+const canEditStore = computed(() => !!auth.currentMerchant && auth.hasRole('OWNER', 'ADMIN'));
+const editing = ref(false);
+const savingNames = ref(false);
+const names = ref({ user: '', store: '' });
+const nameErr = ref<{ user?: string; store?: string }>({});
+function startEdit() {
+  names.value = { user: auth.user?.name ?? '', store: auth.currentMerchant?.name ?? '' };
+  nameErr.value = {};
+  editing.value = true;
+}
+async function saveNames() {
+  const user = names.value.user.replace(/\s+/g, ' ').trim();
+  const store = names.value.store.replace(/\s+/g, ' ').trim();
+  nameErr.value = {};
+  if (user.length < 2) nameErr.value.user = 'Escribe tu nombre (mínimo 2 letras)';
+  if (canEditStore.value && store.length < 2) nameErr.value.store = 'Escribe el nombre de la tienda (mínimo 2 letras)';
+  if (nameErr.value.user || nameErr.value.store) return;
+  savingNames.value = true;
+  try {
+    if (user !== auth.user?.name) await authApi.updateMe(user);
+    if (canEditStore.value && store !== auth.currentMerchant?.name) await merchantApi.update({ name: store });
+    await auth.loadMe();
+    editing.value = false;
+    toast.success('Datos actualizados');
+  } catch (e) {
+    notifyError(e, 'No se pudo guardar');
+  } finally {
+    savingNames.value = false;
+  }
+}
 
 // ── Contraseña ──
 const pwd = useForm({
@@ -172,7 +205,24 @@ const isMobileUa = (ua: string | null) => !!ua && /Android|iPhone|iPad|Mobile/.t
         </div>
         <Badge v-if="auth.emailVerified" variant="success"><CheckCircle2 class="h-3 w-3" aria-hidden="true" /> Correo verificado</Badge>
         <Badge v-else variant="warning">Correo sin verificar</Badge>
+        <Button v-if="!editing" variant="outline" size="sm" @click="startEdit"><Pencil class="h-4 w-4" /> Editar</Button>
       </div>
+      <p v-if="!editing && auth.currentMerchant" class="mt-3 flex items-center gap-2 border-t border-border pt-3 text-sm text-fg-muted">
+        <Store class="h-4 w-4" aria-hidden="true" /> Tienda: <span class="font-medium text-fg">{{ auth.currentMerchant.name }}</span>
+      </p>
+      <form v-if="editing" class="mt-4 grid gap-4 border-t border-border pt-4 sm:grid-cols-2" novalidate @submit.prevent="saveNames">
+        <FormField label="Tu nombre" for="me-name" :error="nameErr.user">
+          <Input id="me-name" v-model="names.user" maxlength="80" autocomplete="name" />
+        </FormField>
+        <FormField v-if="canEditStore" label="Nombre de la tienda" for="me-store" :error="nameErr.store" hint="Así la ven tus clientes en el catálogo, WhatsApp y facturas.">
+          <Input id="me-store" v-model="names.store" maxlength="80" autocomplete="organization" />
+        </FormField>
+        <p v-else-if="auth.currentMerchant" class="text-sm text-fg-muted sm:pt-7">Solo el dueño o un administrador puede cambiar el nombre de la tienda.</p>
+        <div class="flex justify-end gap-2 sm:col-span-2">
+          <Button type="button" variant="outline" @click="editing = false">Cancelar</Button>
+          <Button type="submit" :loading="savingNames">Guardar</Button>
+        </div>
+      </form>
     </Card>
 
     <form novalidate @submit="changePassword">
