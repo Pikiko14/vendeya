@@ -1,5 +1,12 @@
 import {
   BadgePercent,
+  BarChart3,
+  Contact,
+  FileText,
+  MessagesSquare,
+  ShieldCheck,
+  Sparkles,
+  Wand2,
   Boxes,
   Landmark,
   Megaphone,
@@ -120,6 +127,46 @@ export const GUIDES: Guide[] = [
     ],
   },
   {
+    slug: 'tienda-con-ia',
+    title: 'Tu tienda con inteligencia artificial',
+    summary: 'Describe tu negocio y la IA arma una tienda completa con tus productos reales; luego la ajustas por partes.',
+    icon: Wand2,
+    roles: ['OWNER', 'ADMIN'],
+    feature: 'ai',
+    keywords: ['plantilla con ia', 'ia', 'inteligencia artificial', 'diseño automatico', 'ajustar con ia', 'nueva seccion', 'cambiar diseño', 'mis plantillas', 'creditos'],
+    sections: [
+      {
+        title: 'Crear la plantilla con IA',
+        steps: [
+          'Entra a Tienda y toca "Plantilla con IA" en la barra de arriba del editor.',
+          'Escribe cómo es tu negocio y cómo quieres que se vea (colores, estilo, lo que vendes). Puedes tocar una de las "Ideas para empezar".',
+          'Si quieres, marca imágenes creadas con IA (cada una cuesta 5 créditos). Si no, usamos las fotos de tus productos.',
+          'Toca "Crear plantilla". En unos segundos ves qué incluye: secciones, tus productos, categorías, marcas y estilos.',
+          'Si no te gusta, toca "Otra idea" (gasta créditos de nuevo). Si te gusta, toca "Usar en mi tienda".',
+        ],
+        tip: 'Tus productos, categorías, domicilios, formas de pago y horario los tomamos de tu tienda: la IA no inventa precios ni productos.',
+        example: 'crear la plantilla cuesta 3 créditos; con 2 imágenes de IA son 3 + 10 = 13 créditos.',
+      },
+      {
+        title: 'Ajustar partes con IA',
+        text: '"Ajustar con IA" (3 créditos) cambia toda la tienda con una instrucción, por ejemplo "hazla más elegante, en tonos negro y dorado". En cada sección también puedes tocar "Cambiar diseño con IA", y con "Nueva sección con IA" pides una sección nueva (1 crédito cada una).',
+        tip: 'Todo queda en tu borrador: nada se publica hasta que tocas "Publicar". Si no te gusta, toca "Deshacer".',
+      },
+      {
+        title: 'Testimonios y Mis plantillas',
+        text: 'La IA nunca inventa opiniones de clientes: los testimonios quedan ocultos con textos de ejemplo hasta que pongas opiniones reales. Cuando tengas un diseño que te guste, guárdalo en la galería de plantillas › "Mis plantillas" › "Guardar mi diseño actual" para volver a usarlo.',
+      },
+    ],
+    faqs: [
+      { q: '¿Necesito un plan especial?', a: 'Sí, diseñar con IA está en el plan Distribuidor, que incluye 1.000 créditos al mes. En los demás planes puedes usar todas las plantillas listas de la galería.' },
+      { q: '¿Y si se me acaban los créditos?', a: 'El propietario puede comprar más en IA › "Comprar créditos adicionales", o poner su propia llave de Claude (ver la guía de IA).' },
+    ],
+    links: [
+      { label: 'Ir al diseño de la tienda', route: 'store-design' },
+      { label: 'Ver mis créditos de IA', route: 'ai' },
+    ],
+  },
+  {
     slug: 'productos',
     title: 'Subir productos (también desde Excel)',
     summary: 'Crea productos con fotos, precios y variantes, o súbelos todos de una vez con la plantilla de Excel.',
@@ -177,7 +224,7 @@ export const GUIDES: Guide[] = [
     summary: 'Cómo llegan los pedidos, cómo pasarlos de estado y cómo hacer pedidos y cotizaciones a mano.',
     icon: Receipt,
     roles: ['OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT'],
-    paths: ['/pedidos', '/clientes'],
+    paths: ['/pedidos'],
     keywords: ['pedido', 'venta', 'domicilio', 'estado', 'confirmar', 'despachar', 'entregado', 'cancelar', 'devolucion', 'cotizacion', 'pago', 'clientes', 'recibo'],
     sections: [
       {
@@ -229,12 +276,83 @@ export const GUIDES: Guide[] = [
     ],
   },
   {
+    slug: 'cotizaciones',
+    title: 'Cotizaciones',
+    summary: 'Arma una propuesta de precios, envíala en PDF por WhatsApp o correo y conviértela en pedido.',
+    icon: FileText,
+    roles: ['OWNER', 'ADMIN', 'SELLER'],
+    paths: ['/pedidos/cotizaciones'],
+    keywords: ['cotizacion', 'cotizar', 'presupuesto', 'propuesta', 'pdf', 'proforma', 'convertir en pedido'],
+    sections: [
+      {
+        title: 'Crear una cotización',
+        steps: [
+          'Entra a Pedidos y abre la pestaña Cotizaciones. Toca "Nueva cotización".',
+          'Agrega los productos con su cantidad (aunque no tengas stock: se revisa al convertirla en pedido).',
+          'Elige o crea el cliente, cómo se entrega y escribe notas o condiciones si quieres.',
+          'Toca "Crear cotización". Vale 15 días por defecto.',
+        ],
+        example: '10 cajas de aceite a $42.000 + domicilio de $8.000 = $428.000 en la cotización.',
+      },
+      {
+        title: 'Enviarla al cliente',
+        text: 'En el detalle, en "Enviar al cliente", toca "Por WhatsApp" (le llega el PDF como documento), "Por correo" (va con tu logo y el PDF adjunto) o "Copiar enlace". También puedes "Descargar PDF".',
+        tip: 'Si no se pudo enviar por WhatsApp (por ejemplo, el cliente no te ha escrito en 24 horas), te damos "Abrir en mi WhatsApp" o "Copiar texto y enlace" para mandarlo tú.',
+      },
+      {
+        title: 'Cuando el cliente acepta',
+        text: 'En "¿Qué respondió el cliente?" toca "Aceptó" o "No la aceptó". Para venderla toca "Convertir en pedido": se crea el pedido sin volver a escribir nada. Si los precios cambiaron desde que cotizaste, te avisamos: el pedido sale con los precios de hoy.',
+      },
+    ],
+    faqs: [
+      { q: '¿Una cotización descuenta inventario?', a: 'No. El inventario solo se mueve cuando la conviertes en pedido y lo confirmas.' },
+      { q: '¿Qué pasa cuando vence?', a: 'Queda vencida sola y ya no se puede convertir en pedido. Toca "Duplicar" para hacer una nueva con los precios de hoy.' },
+    ],
+    links: [
+      { label: 'Ir a Cotizaciones', route: 'quotes' },
+      { label: 'Nueva cotización', route: 'quote-new' },
+    ],
+  },
+  {
+    slug: 'clientes',
+    title: 'Clientes',
+    summary: 'Tu lista de clientes con su historial, etiquetas, precios especiales y autorizaciones de datos.',
+    icon: Contact,
+    roles: ['OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT'],
+    paths: ['/clientes'],
+    keywords: ['clientes', 'contactos', 'ficha', 'etiquetas', 'mayorista', 'cupo', 'credito', 'ley 1581', 'habeas data', 'consentimiento', 'marketing', 'anonimizar', 'exportar'],
+    sections: [
+      {
+        title: 'Cómo se crean',
+        text: 'Los clientes se crean solos con cada pedido del catálogo, de WhatsApp o del chat. También puedes tocar "Nuevo cliente" y escribir su nombre y celular.',
+      },
+      {
+        title: 'La ficha del cliente',
+        text: 'Al abrir un cliente ves sus pedidos, cuánto te ha comprado, el ticket promedio y su última compra. En "Datos del cliente" cambias nombre, celular, correo, documento, barrio, lista de precios, cupo de crédito, días de visita (preventa), etiquetas y notas internas. Toca "Guardar cambios".',
+        example: 'si a un cliente mayorista le asignas la lista "Mayoristas", una gaseosa de $3.000 le sale a $2.500 cuando le haces un pedido.',
+        tip: 'Usa etiquetas como "mayorista" o "vip" para filtrarlos en la lista y en las campañas.',
+      },
+      {
+        title: 'Datos personales (Ley 1581)',
+        text: 'En "Consentimientos" ves y cambias si el cliente autorizó el tratamiento de sus datos y si acepta recibir promociones. Cada cambio queda en el historial. Si un cliente pide sus datos, toca "Exportar datos"; si pide que lo borres, toca "Anonimizar cliente": se borran sus datos personales y sus pedidos quedan para tu contabilidad sin identificarlo.',
+      },
+    ],
+    faqs: [
+      { q: '¿Por qué un cliente no me sale en las campañas?', a: 'Porque no ha aceptado recibir promociones. Márcalo en su ficha solo si te dio la autorización.' },
+      { q: '¿Puedo sacar la lista de clientes a Excel?', a: 'Sí, en Clientes toca "Exportar" y se descarga un archivo de Excel.' },
+    ],
+    links: [
+      { label: 'Ir a Clientes', route: 'customers' },
+      { label: 'Listas de precios', route: 'price-lists' },
+    ],
+  },
+  {
     slug: 'whatsapp',
     title: 'Conectar WhatsApp, Chat y Asistente',
     summary: 'Conecta tu número, atiende chats desde el panel y deja que el asistente responda lo básico.',
     icon: MessageCircle,
     roles: ['OWNER', 'ADMIN', 'CHAT_AGENT', 'SELLER'],
-    paths: ['/chat', '/asistente', '/configuracion/whatsapp'],
+    paths: ['/asistente', '/configuracion/whatsapp'],
     keywords: ['whatsapp', 'qr', 'meta', 'cloud api', 'chat', 'bot', 'asistente', 'mensajes', 'plantillas', 'respuestas rapidas', 'conversaciones'],
     sections: [
       {
@@ -270,11 +388,65 @@ export const GUIDES: Guide[] = [
       { q: '¿Por qué no puedo responder un chat viejo?', a: 'Porque pasaron más de 24 horas desde el último mensaje del cliente. WhatsApp solo permite enviarle una plantilla aprobada.' },
       { q: '¿Cómo creo respuestas rápidas?', a: 'En Chat › "Respuestas rápidas y etiquetas". Luego, al escribir, usa "/" para insertarlas.' },
       { q: '¿Me avisa cuando llega un mensaje?', a: 'Sí, si tocas "Activar notificaciones" en el Chat y das permiso en tu navegador.' },
+      { q: 'Se me venció el token de Meta, ¿qué hago?', a: 'En Configuración › WhatsApp toca "Editar" en tu conexión, pega el token nuevo y guarda. Tus chats siguen en el mismo número; los mensajes que fallaron los reenvías desde el Chat con "Reenviar".' },
     ],
     links: [
       { label: 'Conectar WhatsApp', route: 'settings-whatsapp' },
       { label: 'Ir al Chat', route: 'chat' },
       { label: 'Ir al Asistente', route: 'assistant' },
+      { label: 'Respuestas rápidas', route: 'chat-settings' },
+    ],
+  },
+  {
+    slug: 'chat',
+    title: 'Atender en el Chat (fotos, audios y pedidos)',
+    summary: 'Responde, envía fotos y notas de voz, cita mensajes, reenvía los que fallaron y arma el pedido desde la conversación.',
+    icon: MessagesSquare,
+    roles: ['OWNER', 'ADMIN', 'CHAT_AGENT', 'SELLER'],
+    paths: ['/chat'],
+    keywords: ['chat', 'chat center', 'conversaciones', 'responder', 'citar', 'foto', 'imagen', 'audio', 'nota de voz', 'documento', 'reenviar', 'error al enviar', 'pedido desde el chat', 'metricas', 'etiquetas', 'notas internas', 'tomar control'],
+    sections: [
+      {
+        title: 'La bandeja',
+        text: 'A la izquierda están las conversaciones de WhatsApp y del chat web, en tiempo real. Búscalas por nombre o celular y filtra por estado, asignación, bot o persona, canal, etiqueta o "Solo sin leer". Toca la campana para recibir avisos en tu navegador.',
+      },
+      {
+        title: 'Responder',
+        steps: [
+          'Abre la conversación y toca "Tomar control" para que el bot deje de responder.',
+          'Escribe y presiona Enter (Shift + Enter para otra línea). Escribe "/" para usar una respuesta rápida.',
+          'Para contestar un mensaje en particular, pasa el mouse sobre él (en el celular, tócalo) y toca la flecha "Responder" que aparece al lado: tu mensaje sale citando el del cliente.',
+          'Cambia a "Nota interna" para dejar un comentario que solo ve tu equipo.',
+          'Cuando termines, toca "Devolver al bot" o "Resolver".',
+        ],
+      },
+      {
+        title: 'Fotos, audios y documentos',
+        text: 'Tus clientes te pueden mandar fotos, stickers, notas de voz, audios, videos y documentos (hasta 16 MB): los ves y escuchas ahí mismo. Tú puedes enviar fotos con el clip (lo que escribas va como pie de foto) y notas de voz con el micrófono: graba y toca enviar.',
+        tip: 'En la conexión por QR también puedes enviar fotos y audios.',
+      },
+      {
+        title: 'Si un mensaje no se envió',
+        text: 'Los mensajes que fallan quedan marcados en rojo con el motivo. Toca "Reenviar" para intentarlo otra vez. Si falla por la conexión (por ejemplo, el token de Meta venció), arréglala en Configuración › WhatsApp › "Editar" y luego reenvía.',
+      },
+      {
+        title: 'Crear el pedido desde la conversación',
+        text: 'En el panel de datos del cliente (a la derecha) toca "Crear pedido desde el chat": armamos el pedido con el carrito del bot o con los productos que el cliente nombró. En el plan Distribuidor también tienes "Armar pedido con IA", que lee toda la conversación y propone productos, cantidades y cliente. Siempre revisas antes de crear el pedido.',
+        example: 'si el cliente escribió "mándame 2 arroces Diana y una panela", el pedido sale con 2 × arroz ($3.800) y 1 × panela ($2.500) = $10.100 para que lo confirmes.',
+      },
+      {
+        title: 'Métricas del chat',
+        text: 'En el ícono de Métricas ves las conversaciones por canal, el tiempo promedio de primera respuesta, cuántas resolvió el bot y cuántas tu equipo, y las ventas que salieron del chat.',
+      },
+    ],
+    faqs: [
+      { q: '¿Por qué me salen todos en "error al enviar"?', a: 'Casi siempre es la conexión: un token de Meta vencido o una conexión eliminada. Revisa Configuración › WhatsApp, edita la conexión y luego usa "Reenviar".' },
+      { q: '¿Por qué no puedo escribirle a un cliente?', a: 'Si pasaron más de 24 horas desde su último mensaje, WhatsApp solo deja enviar una plantilla aprobada: toca "Enviar plantilla".' },
+      { q: '¿Cómo le asigno un chat a un compañero?', a: 'En el panel de datos del cliente, en "Asignación", elige a la persona.' },
+    ],
+    links: [
+      { label: 'Ir al Chat', route: 'chat' },
+      { label: 'Métricas del chat', route: 'chat-metrics' },
       { label: 'Respuestas rápidas', route: 'chat-settings' },
     ],
   },
@@ -687,6 +859,130 @@ export const GUIDES: Guide[] = [
       { label: 'Métodos de pago', route: 'settings-payments' },
       { label: 'Mi plan', route: 'settings-plan' },
     ],
+  },
+  {
+    slug: 'ia',
+    title: 'Inteligencia artificial y créditos',
+    summary: 'Crea productos con una foto, lee listas de precios, interpreta pedidos, escribe textos y controla tus créditos o usa tu propia llave.',
+    icon: Sparkles,
+    roles: ['OWNER', 'ADMIN', 'SELLER', 'CHAT_AGENT', 'WAREHOUSE'],
+    feature: 'ai',
+    paths: ['/ia'],
+    keywords: ['ia', 'inteligencia artificial', 'creditos', 'comprar creditos', 'llave', 'api key', 'claude', 'anthropic', 'foto del producto', 'lista de precios del proveedor', 'interpretar pedido', 'textos', 'marketing', 'saldo'],
+    sections: [
+      {
+        title: 'Qué puedes hacer',
+        steps: [
+          'Foto del producto: toma o sube una foto del empaque o la prenda y toca "Analizar con IA". Te propone nombre, marca, categoría, descripción y variantes; revisa y toca "Crear producto con esta sugerencia".',
+          'Importar lista de precios del proveedor: sube un PDF o foto (hasta 8 MB) y te devuelve una tabla de producto, unidad y precio para copiar a la plantilla de Excel.',
+          'Interpretar pedido: pega el mensaje del cliente (o lo que dijo en el audio), toca "Interpretar pedido" y luego "Abrir como nuevo pedido".',
+          'Textos de marketing: escribe qué quieres comunicar, elige canal y tono, y toca "Generar textos". Te da hasta 5 opciones para copiar.',
+        ],
+        tip: 'Si escribes el código de barras al crear un producto, primero lo buscamos en la biblioteca de VendeYa y ahorras créditos.',
+      },
+      {
+        title: 'Créditos',
+        text: 'Cada uso descuenta créditos y queda en el "Registro de uso". El plan Distribuidor trae 1.000 créditos al mes. En "Saldo" ves cuántos te quedan y en "Últimos 30 días" en qué los usaste. El propietario puede comprar más en "Comprar créditos adicionales".',
+        example: 'una consulta de texto gasta 1 crédito, una plantilla de tienda 3 y una imagen creada con IA 5. Con 1.000 créditos alcanzas, por ejemplo, para 900 consultas y 20 imágenes.',
+      },
+      {
+        title: 'Tu propia llave de Claude (opcional)',
+        text: 'Si prefieres pagarle directo a Anthropic, pon tu llave y no se gastan tus créditos de VendeYa (salvo las imágenes, que siguen usando créditos).',
+        steps: [
+          'Entra a console.anthropic.com y crea tu cuenta o inicia sesión.',
+          'En Billing agrega una tarjeta y recarga saldo (por ejemplo US$ 5).',
+          'En API Keys toca Create Key, ponle un nombre (por ejemplo "VendeYa") y cópiala. Empieza por sk-ant-.',
+          'En VendeYa, en IA › "Tu propia llave de Claude", pégala y toca "Probar y guardar".',
+        ],
+        tip: 'La guardamos cifrada y solo mostramos los últimos 4 caracteres. Solo el propietario puede ponerla, cambiarla o quitarla.',
+      },
+    ],
+    faqs: [
+      { q: '¿Mis datos se usan para entrenar la IA?', a: 'No. Tus datos no se usan para entrenar modelos.' },
+      { q: '¿Siempre tengo que revisar lo que propone la IA?', a: 'Sí. Todo lo que hace la IA es una sugerencia: nada se guarda ni se publica hasta que tú lo confirmas.' },
+      { q: 'No veo el menú IA, ¿por qué?', a: 'La IA está en el plan Distribuidor. Con otro plan aparece con candado; míralo en Configuración › Plan.' },
+    ],
+    links: [
+      { label: 'Ir a IA', route: 'ai' },
+      { label: 'Mi plan', route: 'settings-plan' },
+    ],
+  },
+  {
+    slug: 'reportes',
+    title: 'Reportes',
+    summary: 'Ventas con margen, ventas por sede, canal, producto o vendedor, inventario, embudo del catálogo y campañas.',
+    icon: BarChart3,
+    roles: ['OWNER', 'ADMIN', 'ACCOUNTANT', 'READONLY', 'SELLER'],
+    paths: ['/reportes'],
+    keywords: ['reportes', 'informes', 'estadisticas', 'ventas', 'margen', 'ganancia', 'ticket promedio', 'excel', 'inventario', 'sin movimiento', 'embudo', 'conversion', 'vendedor'],
+    sections: [
+      {
+        title: 'Ver tus ventas',
+        steps: [
+          'Entra a Reportes y elige las fechas "Desde" y "Hasta".',
+          'Arriba ves Ventas, Margen, Pedidos y Ticket promedio, y un gráfico de ventas y costo por día.',
+          'En "Agrupar por" eliges ver las ventas por sede, canal, producto o vendedor.',
+          'Toca "Exportar Excel" para descargarlo.',
+        ],
+        example: 'si vendiste $2.000.000 y tus productos te costaron $1.300.000, tu margen es $700.000 (35 %). Si fueron 80 pedidos, tu ticket promedio es $25.000.',
+        tip: 'El margen solo es correcto si llenas el costo de cada producto.',
+      },
+      {
+        title: 'Inventario',
+        text: '"Valorización del inventario" te dice cuánto vale lo que tienes en bodega (también en Excel). "Productos sin movimiento" muestra lo que no se ha vendido en los días que elijas y cuánto capital tienes quieto ahí.',
+      },
+      {
+        title: 'Catálogo y campañas',
+        text: 'El "Embudo del catálogo público" muestra cuántas personas visitaron, agregaron al carrito, empezaron a pagar e hicieron el pedido, y tu porcentaje de conversión. "Campañas enviadas" muestra destinatarios, leídos, fallidos y costo de cada campaña.',
+      },
+    ],
+    faqs: [
+      { q: '¿Las cifras incluyen el POS?', a: 'Sí. Ventas incluye catálogo, WhatsApp, chat y punto de venta; agrupa por canal para verlos por separado.' },
+      { q: '¿En qué hora se cuentan los días?', a: 'En hora de Colombia.' },
+    ],
+    links: [{ label: 'Ir a Reportes', route: 'reports' }],
+  },
+  {
+    slug: 'mi-perfil',
+    title: 'Mi perfil y seguridad',
+    summary: 'Cambia tu nombre y el de la tienda, tu contraseña, activa la verificación en dos pasos y cierra sesiones.',
+    icon: ShieldCheck,
+    paths: ['/perfil'],
+    keywords: ['perfil', 'mi cuenta', 'nombre', 'cambiar nombre', 'nombre de la tienda', 'contraseña', 'clave', 'dos pasos', '2fa', 'authenticator', 'sesiones', 'cerrar sesion', 'seguridad'],
+    sections: [
+      {
+        title: 'Cambiar tu nombre o el de la tienda',
+        steps: [
+          'Toca tu foto o iniciales (arriba a la derecha) y entra a Mi perfil.',
+          'En la tarjeta con tu nombre toca "Editar".',
+          'Cambia "Tu nombre" y, si eres dueño o administrador, el "Nombre de la tienda".',
+          'Toca "Guardar".',
+        ],
+        tip: 'El nombre de la tienda es el que ven tus clientes en el catálogo, WhatsApp y facturas.',
+      },
+      {
+        title: 'Cambiar la contraseña',
+        text: 'Escribe tu contraseña actual y la nueva dos veces (mínimo 10 caracteres, con letras y números) y toca "Cambiar contraseña". Cerramos tu cuenta en los otros dispositivos por seguridad.',
+      },
+      {
+        title: 'Verificación en dos pasos',
+        steps: [
+          'Instala en tu celular Google Authenticator, Microsoft Authenticator o Authy.',
+          'En Mi perfil toca "Activar" y escanea el código QR con la app.',
+          'Escribe el código de 6 dígitos que aparece en la app y toca "Activar".',
+        ],
+        tip: 'Es muy recomendada para dueños y administradores: aunque alguien sepa tu contraseña, no puede entrar sin tu celular.',
+      },
+      {
+        title: 'Sesiones activas',
+        text: 'Ves los dispositivos donde tu cuenta está abierta. Si no reconoces alguno, toca "Cerrar" en esa sesión y cambia tu contraseña.',
+      },
+    ],
+    faqs: [
+      { q: 'Olvidé mi contraseña', a: 'En la pantalla de entrada toca "¿Olvidaste tu contraseña?" y te enviamos un enlace a tu correo.' },
+      { q: 'Cambié de celular y no tengo la app de autenticación', a: 'Pídele al propietario del negocio o a soporte de VendeYa que te ayude a recuperar el acceso.' },
+    ],
+    links: [{ label: 'Ir a Mi perfil', route: 'profile' }],
   },
 ];
 

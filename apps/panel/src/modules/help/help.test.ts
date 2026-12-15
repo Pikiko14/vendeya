@@ -109,6 +109,13 @@ describe('guías del centro de ayuda', () => {
     expect(helpTargetFor('/productos/importar')).toEqual({ name: 'help-guide', params: { slug: 'productos' } });
     expect(helpTargetFor('/punto-de-venta')).toEqual({ name: 'help-guide', params: { slug: 'punto-de-venta' } });
     expect(helpTargetFor('/ayuda')).toEqual({ name: 'help' });
-    expect(helpTargetFor('/perfil')).toEqual({ name: 'help' });
+    expect(helpTargetFor('/perfil')).toEqual({ name: 'help-guide', params: { slug: 'mi-perfil' } });
+    expect(helpTargetFor('/pedidos/cotizaciones/nueva')).toEqual({ name: 'help-guide', params: { slug: 'cotizaciones' } });
+    expect(helpTargetFor('/pedidos/123')).toEqual({ name: 'help-guide', params: { slug: 'pedidos' } });
+    expect(helpTargetFor('/chat/metricas')).toEqual({ name: 'help-guide', params: { slug: 'chat' } });
+    expect(helpTargetFor('/clientes/abc')).toEqual({ name: 'help-guide', params: { slug: 'clientes' } });
+    expect(helpTargetFor('/ia')).toEqual({ name: 'help-guide', params: { slug: 'ia' } });
+    expect(helpTargetFor('/reportes')).toEqual({ name: 'help-guide', params: { slug: 'reportes' } });
+    expect(helpTargetFor('/plataforma')).toEqual({ name: 'help' });
   });
 });
