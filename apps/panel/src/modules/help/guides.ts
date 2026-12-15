@@ -21,9 +21,8 @@ import {
   Store,
   Users,
 } from 'lucide-vue-next';
-import type { RouteLocationRaw } from 'vue-router';
 import { MODULE_GUIDES } from './guides-modulos';
-import { guideForPath, type Guide } from './search';
+import type { Guide } from './search';
 
 /**
  * Guías del centro de ayuda. Todo lo que dicen debe coincidir con lo que el panel hace HOY: si cambias una pantalla
@@ -1011,9 +1010,4 @@ const BASE_GUIDES: Guide[] = [
 /** Todas las guías: las generales de cada módulo y las de cada acción (carpeta guides-modulos). */
 export const GUIDES: Guide[] = [...BASE_GUIDES, ...MODULE_GUIDES];
 
-/** A dónde lleva el botón "?" del encabezado: la guía de la pantalla actual, o el centro de ayuda. */
-export function helpTargetFor(path: string): RouteLocationRaw {
-  if (path === '/ayuda' || path.startsWith('/ayuda/')) return { name: 'help' };
-  const g = guideForPath(GUIDES, path);
-  return g ? { name: 'help-guide', params: { slug: g.slug } } : { name: 'help' };
-}
+export { helpTargetFor } from './paths';

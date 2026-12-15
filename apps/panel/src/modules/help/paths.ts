@@ -1,0 +1,108 @@
+import type { RouteLocationRaw } from 'vue-router';
+
+/**
+ * Qué guía abre el botón "?" en cada pantalla (prefijo de ruta → slug). Es una copia liviana de los `paths` de las
+ * guías para que el menú no cargue el texto de todas las guías; help.test.ts verifica que coincida con GUIDES.
+ */
+export const HELP_PATHS: ReadonlyArray<readonly [string, string]> = [
+  ['/', 'primeros-pasos'],
+  ['/asistente', 'whatsapp'],
+  ['/bienvenida', 'primeros-pasos'],
+  ['/campanas', 'campanas'],
+  ['/campanas/nueva', 'campanas-crear-audiencia'],
+  ['/chat', 'chat'],
+  ['/chat/metricas', 'chat-metricas'],
+  ['/chat/respuestas', 'chat-respuestas-rapidas-etiquetas'],
+  ['/clientes', 'clientes'],
+  ['/compras', 'compras'],
+  ['/compras/caja-menor', 'caja-menor-manejar'],
+  ['/compras/configuracion', 'retenciones-y-categorias-compras'],
+  ['/compras/documento-soporte', 'documento-soporte-compra'],
+  ['/compras/entradas-sin-factura', 'entradas-sin-factura-convertir'],
+  ['/compras/facturas-electronicas', 'cargar-factura-electronica-proveedor'],
+  ['/compras/gastos', 'registrar-gasto'],
+  ['/compras/nueva', 'registrar-compra-proveedor'],
+  ['/compras/por-pagar', 'pagarle-a-proveedor'],
+  ['/compras/por-recibir', 'recibir-mercancia-compra'],
+  ['/compras/proveedores', 'proveedores-crear-consultar'],
+  ['/configuracion', 'configuracion'],
+  ['/configuracion/ajustes', 'ajustes-de-operacion'],
+  ['/configuracion/auditoria', 'revisar-la-auditoria'],
+  ['/configuracion/equipo', 'usuarios'],
+  ['/configuracion/fiscal', 'completar-datos-fiscales-asistente'],
+  ['/configuracion/negocio', 'editar-datos-del-negocio'],
+  ['/configuracion/pagos', 'activar-nequi-daviplata-transferencia'],
+  ['/configuracion/plan', 'mejorar-tu-plan-y-pagar'],
+  ['/configuracion/sedes', 'inventario'],
+  ['/configuracion/whatsapp', 'whatsapp'],
+  ['/configuracion/zonas', 'zonas-de-entrega-por-barrio'],
+  ['/contabilidad', 'contabilidad'],
+  ['/contabilidad/centros-de-costo', 'centros-de-costo'],
+  ['/contabilidad/movimientos', 'revisar-movimientos-contables'],
+  ['/contabilidad/movimientos/nuevo', 'movimiento-contable-manual'],
+  ['/contabilidad/pendientes', 'pendientes-por-contabilizar'],
+  ['/contabilidad/periodos', 'cerrar-reabrir-mes-contable'],
+  ['/contabilidad/plan-de-cuentas', 'plan-de-cuentas-crear-cuenta'],
+  ['/contabilidad/reglas', 'reglas-de-contabilizacion'],
+  ['/contabilidad/reportes', 'reportes-contables-descargar'],
+  ['/contabilidad/terceros', 'terceros-contabilidad'],
+  ['/facturacion', 'facturacion'],
+  ['/facturacion/configuracion', 'facturacion-configurar-proveedor'],
+  ['/facturacion/emitir', 'facturacion-emitir-factura-manual'],
+  ['/facturacion/facturas', 'facturacion-estados-dian'],
+  ['/facturacion/habilitacion', 'facturacion-habilitacion-paso-a-paso'],
+  ['/facturacion/reportes', 'facturacion-reportes'],
+  ['/facturacion/resoluciones', 'facturacion-registrar-resolucion'],
+  ['/ia', 'ia'],
+  ['/impuestos', 'impuestos'],
+  ['/impuestos/bolsas', 'impuestos-bolsas-plasticas'],
+  ['/impuestos/calendario', 'impuestos-calendario-tributario'],
+  ['/impuestos/certificados', 'impuestos-certificados-retencion'],
+  ['/impuestos/configuracion', 'impuestos-configuracion-perfil-tributario'],
+  ['/impuestos/consumo', 'impuestos-impuesto-al-consumo'],
+  ['/impuestos/ica', 'impuestos-ica-por-ciudad'],
+  ['/impuestos/iva', 'impuestos-preparar-iva'],
+  ['/impuestos/reteica', 'impuestos-reteica'],
+  ['/impuestos/retenciones', 'impuestos-retencion-en-la-fuente'],
+  ['/impuestos/retenciones-sufridas', 'impuestos-retenciones-sufridas'],
+  ['/impuestos/simple', 'impuestos-regimen-simple'],
+  ['/inventario', 'inventario'],
+  ['/inventario/ajustes', 'inventario-ajuste-merma'],
+  ['/inventario/alertas', 'inventario-alertas-stock-bajo'],
+  ['/inventario/conteos', 'inventario-conteo-fisico'],
+  ['/inventario/entradas', 'inventario-registrar-entrada'],
+  ['/inventario/kardex', 'inventario-kardex'],
+  ['/inventario/proveedores', 'inventario-crear-proveedor'],
+  ['/inventario/traslados', 'inventario-trasladar-sedes'],
+  ['/pedidos', 'pedidos'],
+  ['/pedidos/cotizaciones', 'cotizaciones'],
+  ['/pedidos/cotizaciones/nueva', 'cotizacion-crear'],
+  ['/pedidos/nuevo', 'pedido-crear-a-mano'],
+  ['/perfil', 'mi-perfil'],
+  ['/plataforma', 'plataforma-administrar-comercios'],
+  ['/productos', 'productos'],
+  ['/productos/categorias', 'categorias-y-subcategorias'],
+  ['/productos/importar', 'importar-productos-excel'],
+  ['/productos/listas-de-precios', 'lista-de-precios-mayoristas'],
+  ['/productos/nuevo', 'crear-producto-paso-a-paso'],
+  ['/punto-de-venta', 'punto-de-venta'],
+  ['/punto-de-venta/cajas', 'pos-preparar-caja'],
+  ['/punto-de-venta/configuracion', 'pos-configuracion'],
+  ['/punto-de-venta/reportes', 'pos-reportes'],
+  ['/punto-de-venta/turnos', 'pos-turnos-y-arqueos'],
+  ['/reportes', 'reportes'],
+  ['/tienda', 'tienda'],
+  ['/tienda/dominio', 'dominio-propio-paso-a-paso'],
+];
+
+/** A dónde lleva el botón "?" del encabezado: la guía de la pantalla actual (prefijo más largo), o el centro de ayuda. */
+export function helpTargetFor(path: string): RouteLocationRaw {
+  if (path === '/ayuda' || path.startsWith('/ayuda/')) return { name: 'help' };
+  let best: readonly [string, string] | null = null;
+  for (const entry of HELP_PATHS) {
+    const p = entry[0];
+    const match = p === '/' ? path === '/' : path === p || path.startsWith(`${p}/`);
+    if (match && (!best || p.length > best[0].length)) best = entry;
+  }
+  return best ? { name: 'help-guide', params: { slug: best[1] } } : { name: 'help' };
+}

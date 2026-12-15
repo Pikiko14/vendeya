@@ -4,6 +4,7 @@ import type { VisibleNavItem } from '@/composables/useNav';
 import type { RouteRecordRaw } from 'vue-router';
 import { modules, navItems } from '..';
 import { GUIDES, helpTargetFor } from './guides';
+import { HELP_PATHS } from './paths';
 import { guideForPath, HELP_MODULES, normalize, searchFaqs, searchGuides, type Guide } from './search';
 import { buildTourSteps, placeCard, TOUR_TEXTS } from './tour';
 
@@ -97,6 +98,11 @@ describe('guías del centro de ayuda', () => {
     expect(paths.filter((p, i) => paths.indexOf(p) !== i)).toEqual([]);
     // Cada módulo del panel (menú) tiene guías.
     for (const m of HELP_MODULES.filter((x) => x !== 'Plataforma')) expect(GUIDES.some((x) => x.module === m), m).toBe(true);
+  });
+
+  it('el mapa liviano del botón "?" coincide con los paths de las guías', () => {
+    const fromGuides = GUIDES.flatMap((x) => (x.paths ?? []).map((p) => `${p} ${x.slug}`)).sort();
+    expect(HELP_PATHS.map(([p, s]) => `${p} ${s}`).sort()).toEqual(fromGuides);
   });
 
   it('cada enlace "Ir a…" lleva a una pantalla que existe', () => {

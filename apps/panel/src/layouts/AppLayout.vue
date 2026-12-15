@@ -10,7 +10,7 @@ import Button from '@/components/ui/Button.vue';
 import CommandPalette from '@/components/ui/CommandPalette.vue';
 import Sheet from '@/components/ui/Sheet.vue';
 import TourOverlay from '@/modules/help/components/TourOverlay.vue';
-import { helpTargetFor } from '@/modules/help/guides';
+import { helpTargetFor } from '@/modules/help/paths';
 import { useTourStore } from '@/modules/help/tourStore';
 import { useNav, type VisibleNavItem } from '@/composables/useNav';
 import { useShortcuts } from '@/composables/useShortcuts';
